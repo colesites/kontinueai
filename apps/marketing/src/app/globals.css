@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* Loaded from Google Fonts in the root layout. */
+:root {
+	--font-ui-display:
+		"Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+	--font-ui-body: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
+	--font-ui-mono:
+		"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 /* =========================================================================
    Kontinue AI — refined monochrome design system
    Warm off-white canvas, near-black ink, a single restrained cobalt accent.

@@ -1,5 +1,5 @@
+import type { PortableTextBlock } from "@portabletext/react";
 import type { SanityImageSource } from "@sanity/image-url";
-import type { PortableTextBlock } from "next-sanity";
 
 /**
  * Hand-written result types for the blog queries.

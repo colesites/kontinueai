@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowLeft, Home } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useRef } from "react";
+import Link from "swift-rust/link";
+import { useRouter } from "swift-rust/router";
 import { Button } from "@/components/ui/button";
 import { gsap, useGSAP } from "@/lib/gsap";
 

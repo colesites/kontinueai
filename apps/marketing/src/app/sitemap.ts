@@ -1,4 +1,4 @@
-import type { MetadataRoute } from "next";
+import type { MetadataRoute } from "swift-rust";
 import { SITE_URL } from "@/lib/metadata";
 import { sanityFetch } from "@/sanity/lib/fetch";
 import { SITEMAP_POSTS_QUERY } from "@/sanity/lib/queries";

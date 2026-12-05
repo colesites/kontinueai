@@ -1,12 +1,6 @@
-import { GoogleTagManager } from "@next/third-parties/google";
-import { Analytics } from "@vercel/analytics/next";
-import type { Metadata, Viewport } from "next";
-import {
-	Bricolage_Grotesque,
-	Hanken_Grotesk,
-	JetBrains_Mono,
-} from "next/font/google";
+import type { Metadata, Viewport } from "swift-rust";
 import { JsonLd } from "@/components/marketing/JsonLd";
+import { SentryInit } from "@/components/SentryInit";
 import { SmoothScroll } from "@/components/SmoothScroll";
 import { product } from "@/data/product";
 import {
@@ -16,26 +10,16 @@ import {
 	SITE_URL,
 } from "@/lib/metadata";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
-import "./globals.css";
 
-const display = Bricolage_Grotesque({
-	variable: "--font-ui-display",
-	subsets: ["latin"],
-	display: "swap",
-});
+// Display, body and mono faces with their full weight ranges; globals.css maps
+// them to --font-ui-display, --font-ui-body and --font-ui-mono.
+const FONTS_URL =
+	"https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=Hanken+Grotesk:wght@100..900&family=JetBrains+Mono:wght@400;500&display=swap";
 
-const body = Hanken_Grotesk({
-	variable: "--font-ui-body",
-	subsets: ["latin"],
-	display: "swap",
-});
-
-const mono = JetBrains_Mono({
-	variable: "--font-ui-mono",
-	subsets: ["latin"],
-	weight: ["400", "500"],
-	display: "swap",
-});
+function googleTagManager(id: string): string {
+	const gtm = JSON.stringify(id).replace(/</g, "\\u003c");
+	return `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer',${gtm});`;
+}
 
 // Defaults for pages without their own; matches the homepage.
 const siteTitle =
@@ -125,11 +109,25 @@ export default function RootLayout({
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
+	const gtmId = process.env.GTM;
 	return (
 		<html lang="en" suppressHydrationWarning>
-			<body
-				className={`${body.variable} ${display.variable} ${mono.variable} antialiased`}
-			>
+			<head>
+				<link rel="preconnect" href="https://fonts.googleapis.com" />
+				<link
+					rel="preconnect"
+					href="https://fonts.gstatic.com"
+					crossOrigin="anonymous"
+				/>
+				<link rel="stylesheet" href={FONTS_URL} />
+				{gtmId ? (
+					<script
+						// biome-ignore lint/security/noDangerouslySetInnerHtml: Google Tag Manager bootstrap; the id is JSON-escaped
+						dangerouslySetInnerHTML={{ __html: googleTagManager(gtmId) }}
+					/>
+				) : null}
+			</head>
+			<body className="antialiased">
 				{/* Flag JS presence before paint so scroll-reveal elements start hidden. */}
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: tiny inline bootstrap flag, no dynamic data
@@ -137,11 +135,10 @@ export default function RootLayout({
 						__html: "document.documentElement.classList.add('gsap')",
 					}}
 				/>
-				{process.env.GTM ? <GoogleTagManager gtmId={process.env.GTM} /> : null}
 				<JsonLd data={organizationSchema} />
 				<JsonLd data={websiteSchema} />
+				<SentryInit />
 				<SmoothScroll>{children}</SmoothScroll>
-				<Analytics />
 			</body>
 		</html>
 	);

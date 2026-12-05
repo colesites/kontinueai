@@ -1,7 +1,7 @@
 import { ArrowRight, Check, Link2, Mic } from "lucide-react";
-import Image from "next/image";
-import Link from "next/link";
+import Link from "swift-rust/link";
 import { Reveal } from "@/components/anim/Reveal";
+import { Image } from "@/components/ui/image";
 
 const sources = [
 	{ name: "ChatGPT", src: "/openai.svg" },

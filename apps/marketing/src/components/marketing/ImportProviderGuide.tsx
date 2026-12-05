@@ -1,5 +1,4 @@
-import Image from "next/image";
-import Link from "next/link";
+import Link from "swift-rust/link";
 import {
 	ContentSection,
 	FAQList,
@@ -7,6 +6,7 @@ import {
 	PageHero,
 	ProductCTA,
 } from "@/components/marketing/PagePrimitives";
+import { Image } from "@/components/ui/image";
 import type { ImportSource } from "@/data/product";
 import { appLinks } from "@/data/product";
 

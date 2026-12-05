@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata } from "swift-rust";
 import { product } from "@/data/product";
 
 export const SITE_URL = product.company.website;

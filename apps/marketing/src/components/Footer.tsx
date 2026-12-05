@@ -1,6 +1,6 @@
-import Image from "next/image";
-import Link from "next/link";
+import Link from "swift-rust/link";
 import { ParticleWordmark } from "@/components/ParticleWordmark";
+import { Image } from "@/components/ui/image";
 import { appLinks, product } from "@/data/product";
 
 const columns = [

@@ -1,12 +1,14 @@
+"use bun";
+
 import { ArrowRight } from "lucide-react";
-import type { Metadata } from "next";
-import Image from "next/image";
-import Link from "next/link";
+import type { Metadata } from "swift-rust";
+import Link from "swift-rust/link";
 import { BlogSearch, type SearchItem } from "@/components/blog/BlogSearch";
 import { NewsletterForm } from "@/components/blog/NewsletterForm";
 import { StoryCard } from "@/components/blog/StoryCard";
 import { StripeField } from "@/components/blog/StripeField";
 import { JsonLd } from "@/components/marketing/JsonLd";
+import { Image } from "@/components/ui/image";
 import { formatDate } from "@/lib/blog";
 import { pageMetadata } from "@/lib/metadata";
 import { blogSchema, breadcrumbSchema } from "@/lib/structured-data";
@@ -22,8 +24,6 @@ export const metadata: Metadata = pageMetadata({
 		"Product notes, engineering stories, AI model guides, tutorials, research and company updates from Kontinue AI.",
 	path: "/blog",
 });
-
-export const revalidate = 60;
 
 // Mono label styling. We avoid the global `.eyebrow` class here because it
 // hardcodes a muted grey color that can't be overridden (e.g. for white labels

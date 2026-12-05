@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
-import Link from "next/link";
+import type { Metadata } from "swift-rust";
+import Link from "swift-rust/link";
 import {
 	ContentSection,
 	FAQList,

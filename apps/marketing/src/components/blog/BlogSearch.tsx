@@ -1,8 +1,8 @@
 "use client";
 
 import { Search } from "lucide-react";
-import Link from "next/link";
 import { useMemo, useState } from "react";
+import Link from "swift-rust/link";
 
 export type SearchItem = {
 	title: string;

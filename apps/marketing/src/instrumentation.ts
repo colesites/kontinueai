@@ -1,13 +1,23 @@
-import * as Sentry from "@sentry/nextjs";
+import * as Sentry from "@sentry/bun";
+import { SENTRY_DSN } from "@/lib/sentry";
 
 export async function register() {
-	if (process.env.NEXT_RUNTIME === "nodejs") {
-		await import("../sentry.server.config");
-	}
-
-	if (process.env.NEXT_RUNTIME === "edge") {
-		await import("../sentry.edge.config");
-	}
+	Sentry.init({
+		dsn: SENTRY_DSN,
+		// Production builds only, so local development doesn't report.
+		enabled: process.env.NODE_ENV === "production",
+		tracesSampleRate: 1,
+		enableLogs: true,
+		sendDefaultPii: true,
+	});
 }
 
-export const onRequestError = Sentry.captureRequestError;
+export function onRequestError(
+	error: unknown,
+	request: Request,
+	context: { routePath?: string },
+) {
+	Sentry.captureException(error, {
+		extra: { method: request.method, routePath: context?.routePath },
+	});
+}

@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowUp, Check, Copy, Link2, Share } from "lucide-react";
-import Image from "next/image";
 import { useRef } from "react";
 import { TrackedLink } from "@/components/marketing/TrackedLink";
+import { Image } from "@/components/ui/image";
 import { appLinks } from "@/data/product";
 import { gsap, ScrollTrigger, useGSAP } from "@/lib/gsap";
 

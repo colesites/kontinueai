@@ -1,6 +1,5 @@
-import type { Metadata } from "next";
-import Image from "next/image";
-import Link from "next/link";
+import type { Metadata } from "swift-rust";
+import Link from "swift-rust/link";
 import {
 	ContentSection,
 	FAQList,
@@ -8,6 +7,7 @@ import {
 	PageHero,
 	ProductCTA,
 } from "@/components/marketing/PagePrimitives";
+import { Image } from "@/components/ui/image";
 import { appLinks, importSources } from "@/data/product";
 import { pageMetadata } from "@/lib/metadata";
 

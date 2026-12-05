@@ -1,25 +1,25 @@
-import { type NextRequest, NextResponse } from "next/server";
+import type { RouteHandlerContext } from "swift-rust";
 
 // The Multi-model Memo audience in Multivrs Mail (configured via env, not hardcoded).
 const AUDIENCE_ID = process.env.MULTIVRS_NEWSLETTER_AUDIENCE_ID;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export async function POST(req: NextRequest) {
+export async function POST({ body: payload }: RouteHandlerContext) {
 	if (!process.env.MULTIVRS_MAIL_KEY || !AUDIENCE_ID) {
-		return NextResponse.json(
+		return Response.json(
 			{ ok: false, error: "Newsletter is not configured yet." },
 			{ status: 500 },
 		);
 	}
 
-	const body = (await req.json().catch(() => null)) as {
+	const body = (payload && typeof payload === "object" ? payload : null) as {
 		email?: string;
 	} | null;
 	const email = body?.email?.trim().toLowerCase();
 
 	if (!email || !EMAIL_RE.test(email)) {
-		return NextResponse.json(
+		return Response.json(
 			{ ok: false, error: "Enter a valid email address." },
 			{ status: 400 },
 		);
@@ -44,18 +44,18 @@ export async function POST(req: NextRequest) {
 
 			// Already-subscribed contacts are fine — treat them as success.
 			if (/already|exist/i.test(errorText)) {
-				return NextResponse.json({ ok: true, alreadySubscribed: true });
+				return Response.json({ ok: true, alreadySubscribed: true });
 			}
-			return NextResponse.json(
+			return Response.json(
 				{ ok: false, error: "Could not subscribe right now. Try again." },
 				{ status: 502 },
 			);
 		}
 
-		return NextResponse.json({ ok: true });
+		return Response.json({ ok: true });
 	} catch (error) {
 		console.error("[newsletter] unexpected error:", error);
-		return NextResponse.json(
+		return Response.json(
 			{ ok: false, error: "Something went wrong. Try again." },
 			{ status: 500 },
 		);

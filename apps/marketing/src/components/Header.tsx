@@ -1,11 +1,11 @@
 "use client";
 
 import { Menu, Star, X } from "lucide-react";
-import Image from "next/image";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import Link from "swift-rust/link";
+import { usePathname } from "swift-rust/router";
 import { Button } from "@/components/ui/button";
+import { Image } from "@/components/ui/image";
 import { appLinks } from "@/data/product";
 
 const REPO_URL = "https://github.com/colesites/kontinueai";

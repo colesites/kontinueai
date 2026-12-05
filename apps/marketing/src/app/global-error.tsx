@@ -1,7 +1,6 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
-import NextError from "next/error";
+import * as Sentry from "@sentry/react";
 import { useEffect } from "react";
 
 export default function GlobalError({
@@ -15,12 +14,23 @@ export default function GlobalError({
 
 	return (
 		<html lang="en">
-			<body>
-				{/* `NextError` is the default Next.js error page component. Its type
-        definition requires a `statusCode` prop. However, since the App Router
-        does not expose status codes for errors, we simply pass 0 to render a
-        generic error message. */}
-				<NextError statusCode={0} />
+			<body
+				style={{
+					fontFamily: "system-ui, sans-serif",
+					display: "grid",
+					placeItems: "center",
+					minHeight: "100vh",
+					margin: 0,
+				}}
+			>
+				<main style={{ textAlign: "center" }}>
+					<h1 style={{ fontSize: 24, fontWeight: 600 }}>
+						Something went wrong
+					</h1>
+					<p style={{ color: "#555" }}>
+						An unexpected error occurred. Please try again.
+					</p>
+				</main>
 			</body>
 		</html>
 	);

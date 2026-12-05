@@ -3,18 +3,17 @@
 // download starts without leaving the page and links never change between
 // versions. Falls back to the releases page if the file isn't found.
 
-import { NextResponse } from "next/server";
+import type { RouteHandlerContext } from "swift-rust";
 import {
 	getDesktopRelease,
 	isDesktopPlatform,
 	RELEASES_URL,
 } from "@/lib/desktop-release";
 
-export async function GET(
-	_request: Request,
-	{ params }: { params: Promise<{ platform: string }> },
-) {
-	const { platform } = await params;
+export async function GET({
+	params,
+}: RouteHandlerContext<{ platform: string }>) {
+	const { platform } = params;
 	const release = isDesktopPlatform(platform)
 		? await getDesktopRelease()
 		: null;
@@ -23,11 +22,12 @@ export async function GET(
 			? release.files[platform]
 			: undefined;
 
-	const response = NextResponse.redirect(
-		file?.url ?? `${RELEASES_URL}/latest`,
-		302,
-	);
 	// The target changes with each release; don't let browsers or CDNs keep it.
-	response.headers.set("Cache-Control", "no-store");
-	return response;
+	return new Response(null, {
+		status: 302,
+		headers: {
+			Location: file?.url ?? `${RELEASES_URL}/latest`,
+			"Cache-Control": "no-store",
+		},
+	});
 }

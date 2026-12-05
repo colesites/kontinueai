@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import { useRef } from "react";
 import { DesktopDownloadButton } from "@/components/marketing/DesktopDownloadButton";
 import { ParticleLogos } from "@/components/marketing/ParticleLogos";
 import { TrackedLink } from "@/components/marketing/TrackedLink";
+import { Image } from "@/components/ui/image";
 import { modelLogos } from "@/data/models";
 import { appLinks } from "@/data/product";
 import { gsap, useGSAP } from "@/lib/gsap";

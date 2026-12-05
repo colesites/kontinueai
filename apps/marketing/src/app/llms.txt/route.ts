@@ -5,8 +5,6 @@
 import { appLinks, formatUsd, plans, product } from "@/data/product";
 import { SITE_URL } from "@/lib/metadata";
 
-export const revalidate = 86400;
-
 export function GET() {
 	const url = (path: string) => new URL(path, SITE_URL).toString();
 	const priceList = plans

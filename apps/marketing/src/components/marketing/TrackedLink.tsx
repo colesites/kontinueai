@@ -1,9 +1,9 @@
 "use client";
 
-import { track } from "@vercel/analytics";
-import Link from "next/link";
 import type { ComponentProps } from "react";
+import Link from "swift-rust/link";
 import { buttonVariants } from "@/components/ui/button";
+import { track } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 
 type TrackedLinkProps = ComponentProps<typeof Link> & {

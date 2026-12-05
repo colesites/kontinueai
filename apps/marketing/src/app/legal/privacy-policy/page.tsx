@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata } from "swift-rust";
 import { pageMetadata } from "@/lib/metadata";
 
 export const metadata: Metadata = pageMetadata({

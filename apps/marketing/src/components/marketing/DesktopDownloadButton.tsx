@@ -4,11 +4,11 @@
 // /download/<platform> (which redirects to the latest installer, so the
 // download starts in place) and lists the other systems underneath.
 
-import { track } from "@vercel/analytics";
 import { ArrowUpRight } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { OsIcon } from "@/components/marketing/OsIcon";
 import { Button } from "@/components/ui/button";
+import { track } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 
 type Os = "mac" | "windows" | "linux" | "mobile" | "unknown";

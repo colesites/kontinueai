@@ -1,10 +1,12 @@
+"use bun";
+
 import { ArrowUpRight, Smartphone } from "lucide-react";
-import type { Metadata } from "next";
-import Image from "next/image";
+import type { Metadata } from "swift-rust";
 import { Reveal } from "@/components/anim/Reveal";
 import { DesktopDownloadButton } from "@/components/marketing/DesktopDownloadButton";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { OsIcon, type OsName } from "@/components/marketing/OsIcon";
+import { Image } from "@/components/ui/image";
 import {
 	type DesktopPlatform,
 	type DesktopRelease,
@@ -14,9 +16,6 @@ import {
 	SHOW_DOWNLOADS_FROM,
 } from "@/lib/desktop-release";
 import { pageMetadata, SITE_URL } from "@/lib/metadata";
-
-// Picks up a new release within 15 minutes of it being published.
-export const revalidate = 900;
 
 export const metadata: Metadata = pageMetadata({
 	title: "Download Kontinue AI for Mac, Windows and Linux",

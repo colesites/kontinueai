@@ -13,9 +13,9 @@
 # testing
 /coverage
 
-# next.js
-/.next/
-/out/
+# swift-rust
+/dist/
+/.swift-rust/
 
 # production
 /build
@@ -38,7 +38,6 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
-next-env.d.ts
 
 # Sentry Config File
 .env.sentry-build-plugin
