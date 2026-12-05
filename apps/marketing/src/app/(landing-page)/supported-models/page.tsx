@@ -1,10 +1,10 @@
-import type { Metadata } from "next";
-import Image from "next/image";
+import type { Metadata } from "swift-rust";
 import {
 	ContentSection,
 	PageHero,
 	ProductCTA,
 } from "@/components/marketing/PagePrimitives";
+import { Image } from "@/components/ui/image";
 import { supportedModelGroups } from "@/data/product";
 import { pageMetadata } from "@/lib/metadata";
 

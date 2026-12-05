@@ -17,7 +17,7 @@
         "-lc",
         "cd apps/marketing && bun run dev"
       ],
-      "port": 3002
+      "port": 3210
     },
     {
       "name": "launch-video",

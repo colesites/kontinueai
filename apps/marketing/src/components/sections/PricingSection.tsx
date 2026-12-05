@@ -1,5 +1,5 @@
 import { ArrowRight } from "lucide-react";
-import Link from "next/link";
+import Link from "swift-rust/link";
 import { Reveal } from "@/components/anim/Reveal";
 import { TrackedLink } from "@/components/marketing/TrackedLink";
 import type { PricingTier } from "@/data/pricing";

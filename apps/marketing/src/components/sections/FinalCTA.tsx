@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "swift-rust/link";
 import { Reveal } from "@/components/anim/Reveal";
 import { Button } from "@/components/ui/button";
 import { APP_URL } from "@/lib/structured-data";

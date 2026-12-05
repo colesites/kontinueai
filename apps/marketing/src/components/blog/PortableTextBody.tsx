@@ -1,9 +1,9 @@
-import Image from "next/image";
 import {
 	PortableText,
 	type PortableTextBlock,
 	type PortableTextComponents,
-} from "next-sanity";
+} from "@portabletext/react";
+import { Image } from "@/components/ui/image";
 import { slugify } from "@/lib/toc";
 import { urlFor } from "@/sanity/lib/image";
 

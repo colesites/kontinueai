@@ -1,6 +1,6 @@
 import { ArrowRight } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
+import Link from "swift-rust/link";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { TrackedLink } from "@/components/marketing/TrackedLink";
 import { appLinks } from "@/data/product";

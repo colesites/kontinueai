@@ -1,19 +1,19 @@
-import type { Metadata } from "next";
-import Image from "next/image";
-import Link from "next/link";
-import { notFound } from "next/navigation";
+"use bun";
+
+import type { Metadata } from "swift-rust";
+import Link from "swift-rust/link";
+import { notFound } from "swift-rust/router";
 import { StoryCard } from "@/components/blog/StoryCard";
 import { Breadcrumbs } from "@/components/marketing/PagePrimitives";
+import { Image } from "@/components/ui/image";
 import { product } from "@/data/product";
 import { pageMetadata } from "@/lib/metadata";
 import { sanityFetch } from "@/sanity/lib/fetch";
 import { urlFor } from "@/sanity/lib/image";
-import { AUTHOR_QUERY, AUTHORS_QUERY } from "@/sanity/lib/queries";
-import type { Author, AuthorPage } from "@/sanity/lib/types";
+import { AUTHOR_QUERY } from "@/sanity/lib/queries";
+import type { AuthorPage } from "@/sanity/lib/types";
 
 type Props = { params: Promise<{ slug: string }> };
-
-export const revalidate = 60;
 
 const founderSlug = "aderibigbe-adedamola";
 const founderFallback: AuthorPage = {
@@ -23,20 +23,6 @@ const founderFallback: AuthorPage = {
 	slug: founderSlug,
 	posts: [],
 };
-
-export async function generateStaticParams() {
-	try {
-		const authors = await sanityFetch<Author[]>({ query: AUTHORS_QUERY });
-		return Array.from(
-			new Set([
-				founderSlug,
-				...authors.flatMap((author) => (author.slug ? [author.slug] : [])),
-			]),
-		).map((slug) => ({ slug }));
-	} catch {
-		return [{ slug: founderSlug }];
-	}
-}
 
 async function getAuthor(slug: string) {
 	try {

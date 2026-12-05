@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata } from "swift-rust";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { FAQSection } from "@/components/sections/FAQSection";
 import { FeaturesSection } from "@/components/sections/FeaturesSection";

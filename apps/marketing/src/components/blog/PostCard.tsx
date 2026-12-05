@@ -1,5 +1,5 @@
-import Image from "next/image";
-import Link from "next/link";
+import Link from "swift-rust/link";
+import { Image } from "@/components/ui/image";
 import { formatDate } from "@/lib/blog";
 import { urlFor } from "@/sanity/lib/image";
 import type { PostCard as PostCardType } from "@/sanity/lib/types";

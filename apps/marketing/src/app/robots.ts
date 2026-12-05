@@ -1,4 +1,4 @@
-import type { MetadataRoute } from "next";
+import type { MetadataRoute } from "swift-rust";
 import { SITE_URL } from "@/lib/metadata";
 
 export default function robots(): MetadataRoute.Robots {

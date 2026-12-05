@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata } from "swift-rust";
 import { ImportProviderGuide } from "@/components/marketing/ImportProviderGuide";
 import { getImportSource } from "@/data/product";
 import { pageMetadata } from "@/lib/metadata";

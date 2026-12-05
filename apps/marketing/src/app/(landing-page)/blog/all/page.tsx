@@ -1,6 +1,8 @@
+"use bun";
+
 import { ArrowLeft } from "lucide-react";
-import type { Metadata } from "next";
-import Link from "next/link";
+import type { Metadata } from "swift-rust";
+import Link from "swift-rust/link";
 import { AllPostsBrowser } from "@/components/blog/AllPostsBrowser";
 import { pageMetadata } from "@/lib/metadata";
 import { sanityFetch } from "@/sanity/lib/fetch";
@@ -12,8 +14,6 @@ export const metadata: Metadata = pageMetadata({
 	description: "Every published story from The Kontinue Journal, newest first.",
 	path: "/blog/all",
 });
-
-export const revalidate = 60;
 
 type Props = { searchParams: Promise<{ author?: string }> };
 

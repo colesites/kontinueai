@@ -1,8 +1,9 @@
+"use bun";
+
 import { ArrowLeft, Linkedin } from "lucide-react";
-import type { Metadata } from "next";
-import Image from "next/image";
-import Link from "next/link";
-import { notFound } from "next/navigation";
+import type { Metadata } from "swift-rust";
+import Link from "swift-rust/link";
+import { notFound } from "swift-rust/router";
 import { CommentsSection } from "@/components/blog/CommentsSection";
 import { PortableTextBody } from "@/components/blog/PortableTextBody";
 import { StoryCard } from "@/components/blog/StoryCard";
@@ -10,6 +11,7 @@ import { TableOfContents } from "@/components/blog/TableOfContents";
 import { ViewTracker } from "@/components/blog/ViewTracker";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { TrackedLink } from "@/components/marketing/TrackedLink";
+import { Image } from "@/components/ui/image";
 import { formatDate, readingTime } from "@/lib/blog";
 import { pageMetadata } from "@/lib/metadata";
 import { articleSchema, breadcrumbSchema } from "@/lib/structured-data";
@@ -19,14 +21,11 @@ import { urlFor } from "@/sanity/lib/image";
 import {
 	POST_COMMENTS_QUERY,
 	POST_QUERY,
-	POST_SLUGS_QUERY,
 	RELATED_POSTS_QUERY,
 } from "@/sanity/lib/queries";
 import type { Post, PostCard, PostComment } from "@/sanity/lib/types";
 
 type Props = { params: Promise<{ slug: string }> };
-
-export const revalidate = 60;
 
 function initialsOf(name?: string): string {
 	if (!name) return "K";
@@ -36,13 +35,6 @@ function initialsOf(name?: string): string {
 		.slice(0, 2)
 		.join("")
 		.toUpperCase();
-}
-
-export async function generateStaticParams() {
-	const slugs = await sanityFetch<{ slug: string }[]>({
-		query: POST_SLUGS_QUERY,
-	});
-	return slugs.map(({ slug }) => ({ slug }));
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
