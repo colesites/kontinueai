@@ -2,6 +2,11 @@
 // turn: slash commands, attachments, the Kode agent or a CLI agent, saving the
 // messages, usage limits and failures.
 
+import { recordTurnCheckpoint } from "@/lib/kode-checkpoints";
+import { isAllowedByRule } from "@/lib/kode-permissions";
+import { buildMemoryTool } from "@/lib/kode-memory";
+import { buildPersonalContext } from "@/lib/kode-personal";
+import { highestEffort, KODE_SAVER_PROMPT, KODE_ULTRA_PROMPT, KODE_ULTRA_STEPS } from "@/lib/kode-ultra";
 import { canUseKodeModel } from "@repo/ai/lib/kode";
 import { useMutation } from "convex/react";
 import { type StagedAttachment } from "@/components/chat/ChatInput";
@@ -9,7 +14,7 @@ import { CHAT_APPROVABLE_TOOLS } from "@/components/chat/KodeComposerPrompt";
 import { getSettings, useAppSettings } from "@/lib/app-settings";
 import { getScopedSettings } from "@/lib/kode-scoped-settings";
 import { moveChatPrefs, setChatPrefs, useChatPrefs } from "@/lib/kode-chat-prefs";
-import { getModelControls, rememberModelWindow } from "@/lib/model-controls";
+import { getModelControls, rememberModelEfforts, rememberModelWindow } from "@/lib/model-controls";
 import { effortFor } from "@/components/chat/KodeReasoningPopover";
 import { api } from "@/lib/convex-api";
 import { draftChatTitle, needsDraftTitle, quickTitle } from "@/lib/kode-chat-title";
@@ -151,6 +156,9 @@ export function createSubmitPrompt(deps: SubmitDeps) {
     selectedModelId, sendingChats, setCompactedChats, setCompactingChats, setPendingByChat, setScheduleNow,
     setSelectedModelId, setSendingChats, skills, switchAccount, updateKodeChatTitle,
   } = deps;
+  // Ultra (reasoning menu): plan, sub-agents, verify, keep going (kode-ultra.ts).
+  const chatUltra = chatPrefs.ultra ?? false;
+  const chatTemporary = chatPrefs.temporary ?? false;
 
   const workspaceForNewThread = async (text: string): Promise<{ root: string | null; projectId: string | null }> => {
     const base = { root: projectRoot, projectId: draftProjectId ?? null };
@@ -624,6 +632,8 @@ export function createSubmitPrompt(deps: SubmitDeps) {
 
         const steps = new Map<string, KodeToolStep>();
         const notices: string[] = [];
+        // Files as they are before this turn, for "Rewind chat and code".
+        await recordTurnCheckpoint(userMessageId, cliRoot);
         const result = await runCliTurn({
           instance: cliProvider,
           root: cliRoot,
@@ -634,16 +644,37 @@ export function createSubmitPrompt(deps: SubmitDeps) {
           mode: activeMode,
           // Its agent can start Kontinue sub-agents that show under this chat.
           parentChatId: cliChatId,
-          // Claude Code and Codex take an effort level; agents that pick it
-          // themselves (Cursor, ACP, or a level in the model's name) get none.
+          ultra: chatUltra,
+          tokenSaver: appSettings.kodeTokenSaver,
+          allowCommands: appSettings.kodeAllowRules.filter((r) => r.root === cliRoot).map((r) => r.pattern),
+          // Agents read their own CLAUDE.md / AGENTS.md; they get the rest.
+          // A main agent can save memories through Kontinue's MCP server.
+          personalContext: await buildPersonalContext({
+            root: cliRoot,
+            temporary: chatTemporary,
+            includeProjectInstructions: false,
+            canSaveMemory: !!cliChatId,
+          }),
+          // Claude Code, Codex, Cursor (level in the model id) and ACP agents
+          // with a reasoning option take a level; a level in the model's name
+          // means none. ACP agents not asked yet get the chat's level as is.
+          // Ultra runs at the model's highest level.
           effort: (() => {
-            if (chatReasoning === "off") return null;
-            const { efforts } = getModelControls(modelId, getSettings(), getModelName(modelId));
-            return effortFor(efforts, chatReasoning);
+            if (chatReasoning === "off" && !chatUltra) return null;
+            const controls = getModelControls(modelId, getSettings(), getModelName(modelId));
+            if (controls.efforts.length === 0) {
+              if (!controls.forwardEffort) return null;
+              return chatUltra ? "max" : chatReasoning === "off" ? null : chatReasoning;
+            }
+            if (chatUltra) return highestEffort(controls.efforts);
+            return effortFor(controls.efforts, chatReasoning as KodeEffort);
           })(),
           signal: abortController.signal,
           onEvent: (event) => {
             switch (event.type) {
+              case "efforts":
+                rememberModelEfforts(modelId, event.levels);
+                break;
               case "usage":
                 if (event.window) rememberModelWindow(modelId, event.window);
                 if (event.used) {
@@ -808,6 +839,15 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         ? buildPluginAgentTool({ plugins, root: projectRoot, modelId, mode: activeMode })
         : null;
 
+      // Files as they are before this turn, for "Rewind chat and code".
+      await recordTurnCheckpoint(userMessageId, projectRoot);
+      // Project instructions, personalization and memory (kode-personal.ts).
+      const personalContext = await buildPersonalContext({
+        root: projectRoot,
+        temporary: chatTemporary,
+        includeProjectInstructions: true,
+        canSaveMemory: !!projectRoot,
+      });
       const response = await runKodeAgent({
         // Background tasks the agent starts are listed under this chat.
         chatId: runKey === DRAFT_KEY ? null : runKey,
@@ -823,8 +863,15 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         getMode: () => (liveModes.get(runKey) as KodeAgentMode | undefined) ?? activeMode,
         projectRoot,
         extraSystemContext:
-          [importContext?.contextPrompt, ...hookContext].filter(Boolean).join("\n\n") ||
-          undefined,
+          [
+            personalContext,
+            importContext?.contextPrompt,
+            ...hookContext,
+            chatUltra ? KODE_ULTRA_PROMPT : null,
+            appSettings.kodeTokenSaver ? KODE_SAVER_PROMPT : null,
+          ]
+            .filter(Boolean)
+            .join("\n\n") || undefined,
         toolHooks:
           projectRoot && chatId
             ? {
@@ -860,6 +907,9 @@ export function createSubmitPrompt(deps: SubmitDeps) {
           ? [
               ...connectorTools,
               ...(pluginAgentTool ? [pluginAgentTool] : []),
+              ...(appSettings.kodeMemory && appSettings.kodeMemorySave && !chatTemporary
+                ? [buildMemoryTool(projectRoot)]
+                : []),
               buildSubagentTool({
                 root: projectRoot,
                 models: kodeModels
@@ -879,14 +929,19 @@ export function createSubmitPrompt(deps: SubmitDeps) {
               }),
             ]
           : [],
-        reasoningEnabled: sendReasoningEnabled ?? reasoningEnabled,
-        reasoningEffort: chatReasoning === "off" ? undefined : chatReasoning,
+        reasoningEnabled: chatUltra || (sendReasoningEnabled ?? reasoningEnabled),
+        // Ultra: the server maps "max" to the model's highest level.
+        reasoningEffort: chatUltra ? "max" : chatReasoning === "off" ? undefined : chatReasoning,
+        tokenSaver: appSettings.kodeTokenSaver,
+        maxIterations: chatUltra ? KODE_ULTRA_STEPS : undefined,
         onText: (delta) => applyDelta("content", delta),
         onReasoning: (delta) => applyDelta("reasoning", delta),
         onToolStep: upsertToolStep,
         requestApproval: (step) =>
           // "Allow edits in this chat" was clicked: don't ask again for edits.
-          CHAT_APPROVABLE_TOOLS.has(step.name) && autoEditChats.current.has(runKey)
+          // "Always allow <command>" saved a rule for this project.
+          (CHAT_APPROVABLE_TOOLS.has(step.name) && autoEditChats.current.has(runKey)) ||
+          isAllowedByRule(projectRoot, step.name, step.args)
             ? Promise.resolve(true)
             : new Promise<boolean>((resolve) => {
                 runtime.registerApproval(step.id, resolve);

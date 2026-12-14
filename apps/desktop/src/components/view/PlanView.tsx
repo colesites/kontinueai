@@ -1,4 +1,9 @@
 import { useUser } from "@clerk/clerk-react";
+import { useTemporaryChatCleanup } from "@/lib/kode-temporary";
+import { cn } from "@/lib/utils";
+import { hasCheckpoint, previewRestore, restoreCheckpoint } from "@/lib/kode-checkpoints";
+import { RewindDialog, type RewindRequest } from "./plan/RewindDialog";
+import { addAllowRule } from "@/lib/kode-permissions";
 import {
   canUseKodeModel,
   KODE_DEFAULT_MODEL_ID,
@@ -7,6 +12,7 @@ import {
 import { useConvex, useConvexAuth, useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import {
   ArrowUpRight,
+  Ghost,
   ClipboardList,
   Loader2,
 } from "lucide-react";
@@ -513,6 +519,20 @@ const PlanView = () => {
     }
   };
 
+  // "Rewind to here": with a checkpoint of the files from before that
+  // message, ask whether to put the code back too (RewindDialog).
+  const [rewindAsk, setRewindAsk] = useState<RewindRequest | null>(null);
+  const requestRewind = async (messageId: string, text: string) => {
+    if (!hasCheckpoint(messageId)) return void rewindMessage(messageId, text);
+    try {
+      const plan = await previewRestore(messageId);
+      if (!plan || plan.restored.length + plan.removed.length === 0) return void rewindMessage(messageId, text);
+      setRewindAsk({ messageId, text, plan });
+    } catch (error) {
+      setRewindAsk({ messageId, text, plan: null, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+
   const priorHistory = (index: number) => toModelHistory(messages.slice(0, index));
 
   const forkMessage = async (index: number) => {
@@ -657,6 +677,14 @@ const PlanView = () => {
     [persistedMessages, overlay],
   );
   const isCurrentSending = !!sendingChats[currentKey];
+  // Temporary chats are deleted once you leave them (kode-temporary.ts).
+  const { deleteChat: deleteChatRecord } = useKodeWorkspace();
+  useTemporaryChatCleanup({
+    activeChatId,
+    draftKey: DRAFT_KEY,
+    isRunning: (id) => !!sendingChats[id],
+    deleteChat: (id) => deleteChatRecord(id, "kode", { confirm: false }),
+  });
   // An imported session that stopped on a usage limit: offer to carry on.
   const resumeOfferNow = useMemo(
     () => (importContext ? resumeOffer(importContext, persistedMessages) : null),
@@ -1120,11 +1148,26 @@ const PlanView = () => {
               </span>
               ?
             </h1>
-            <div className="flex items-center justify-center">
+            <div className="flex items-center justify-center gap-2">
               <KodeSessionImport
                 projectPath={projectRoot}
                 projectName={activeProject?.name ?? null}
               />
+              <button
+                type="button"
+                aria-pressed={!!chatPrefs.temporary}
+                onClick={() => setChatPrefs(DRAFT_KEY, { temporary: !chatPrefs.temporary })}
+                title="A temporary chat doesn't use or save memory and is deleted when you leave it."
+                className={cn(
+                  "flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-label font-medium transition-colors",
+                  chatPrefs.temporary
+                    ? "kontinue-capsule text-purple-900 dark:text-purple-100"
+                    : "kontinue-3d text-foreground/70 hover:text-foreground",
+                )}
+              >
+                <Ghost size={13} />
+                {chatPrefs.temporary ? "Temporary chat on" : "Temporary chat"}
+              </button>
             </div>
             <IncomingProjectMoves />
           </div>
@@ -1302,7 +1345,7 @@ const PlanView = () => {
                         message.role === "user" &&
                         !message.id.startsWith("user-") &&
                         !message.id.startsWith("assistant-")
-                          ? () => rewindMessage(message.id, message.content)
+                          ? () => void requestRewind(message.id, message.content)
                           : undefined
                       }
                       onFork={
@@ -1431,6 +1474,15 @@ const PlanView = () => {
           {handoffOpen && handoffTarget ? (
             <HandoffPreviewDialog toModel={handoffTarget} load={loadHandoffPreview} onClose={() => setHandoffOpen(false)} />
           ) : null}
+          <RewindDialog
+            request={rewindAsk}
+            onClose={() => setRewindAsk(null)}
+            onChatOnly={(ask) => void rewindMessage(ask.messageId, ask.text)}
+            onChatAndCode={async (ask) => {
+              await restoreCheckpoint(ask.messageId);
+              await rewindMessage(ask.messageId, ask.text);
+            }}
+          />
           {inChat ? (
             <div
               ref={setJumpSlot}
@@ -1495,6 +1547,14 @@ const PlanView = () => {
                       autoEditChats.current.add(activeChatId ?? DRAFT_KEY);
                       resolveApproval(id, true);
                     }}
+                    onAlwaysAllow={
+                      projectRoot
+                        ? (id, prefix) => {
+                            addAllowRule(projectRoot, prefix);
+                            resolveApproval(id, true);
+                          }
+                        : undefined
+                    }
                   />
                 );
               }
@@ -1601,6 +1661,8 @@ const PlanView = () => {
             resolvedContextWindow={contextWindow}
             onChatReasoningChange={(next) => setChatPrefs(prefsKeyRef.current, { reasoning: next })}
             onChatContextWindowChange={(next) => setChatPrefs(prefsKeyRef.current, { contextWindow: next })}
+            chatUltra={chatPrefs.ultra ?? false}
+            onChatUltraChange={(next) => setChatPrefs(prefsKeyRef.current, { ultra: next })}
           />
 
           {showSummary && compactionByChat.current.get(currentKey) ? (

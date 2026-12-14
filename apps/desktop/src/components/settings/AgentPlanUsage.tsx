@@ -73,8 +73,8 @@ export function AgentPlanUsage() {
         <div>
           <h2 className="mb-1 text-lead font-semibold">Your own plans</h2>
           <p className="text-label text-muted-foreground">
-            The Claude and ChatGPT plans you pay for directly, asked from Claude Code and Codex on this Mac. Checking
-            doesn't use any of them. Separate from your plan above: models you use through Kontinue or Kode never count toward these.
+            The Claude and ChatGPT plans you pay for directly, asked live with the sign-in Claude Code and Codex already
+            have on this Mac (macOS may ask once to let Kontinue read Claude Code's). Checking doesn't use any of them. Separate from your plan above: models you use through Kontinue or Kode never count toward these.
           </p>
         </div>
         <button
@@ -120,17 +120,20 @@ export function AgentPlanUsage() {
             {account.limits.length ? (
               account.limits.map((limit) => {
                 const pct = Math.max(0, Math.min(100, Math.round(limit.percent)));
+                // A saved number whose window has since reset says nothing
+                // about now: show it as unknown, not a confident 0%.
+                const lapsed = !!limit.resetsAt && limit.resetsAt < Date.now();
                 return (
                   <div key={limit.label} className="grid grid-cols-[minmax(0,200px)_1fr_64px] items-center gap-6">
                     <div className="min-w-0">
                       <p className="truncate text-body text-foreground/90">{limit.label}</p>
                       <p className="truncate text-label text-muted-foreground">
-                        {limit.resetsAt ? (limit.resetsAt < Date.now() ? "Reset since then" : formatReset(limit.resetsAt)) : " "}
+                        {limit.resetsAt ? (lapsed ? "Reset since last check" : formatReset(limit.resetsAt)) : " "}
                       </p>
                     </div>
-                    <UsageBar pct={limit.resetsAt && limit.resetsAt < Date.now() ? 0 : pct} className="h-2" />
+                    <UsageBar pct={lapsed ? 0 : pct} className="h-2" />
                     <span className="text-right text-label tabular-nums text-muted-foreground">
-                      {limit.resetsAt && limit.resetsAt < Date.now() ? 0 : pct}% used
+                      {lapsed ? "Unknown" : `${pct}% used`}
                     </span>
                   </div>
                 );

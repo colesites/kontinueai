@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { KODE_DEFAULT_MODEL_ID } from "@repo/ai/lib/kode";
 import type { AppSettings, ProviderInstance } from "./app-settings";
-import { getModelControls, levelInModelName, rememberModelWindow, resolveContextWindow } from "./model-controls";
+import { getModelControls, levelInModelName, rememberModelEfforts, rememberModelWindow, resolveContextWindow } from "./model-controls";
 
 const p = (id: string, kind: ProviderInstance["kind"], label: string) =>
   ({ id, kind, label, enabled: true, accent: null, builtIn: false, config: {}, variables: [], models: { disabled: [], custom: [] } }) as unknown as ProviderInstance;
@@ -25,11 +25,24 @@ describe("getModelControls", () => {
     expect(c.contextOptions).toEqual([]);
   });
 
-  test("Cursor and ACP agents choose themselves", () => {
-    expect(getModelControls("cli:cursor:composer-2.5", settings, "Composer 2.5").efforts).toEqual([]);
-    const acp = getModelControls("cli:opencode:opencode-go/gemini-4-argon", settings, "Gemini 4 Argon");
-    expect(acp.efforts).toEqual([]);
-    expect(acp.note).toContain("OpenCode");
+  test("Cursor models without a level choose themselves", () => {
+    expect(getModelControls("cli:cursor:composer-2.5[fast=true]", settings, "composer-2.5").efforts).toEqual([]);
+  });
+
+  test("Cursor levels inside the model id are adjustable", () => {
+    expect(getModelControls("cli:cursor:gpt-6-sol[context=272k,reasoning=medium,fast=false]", settings, "gpt-6-sol").efforts).toEqual(["low", "medium", "high"]);
+    expect(getModelControls("cli:cursor:kimi-k3[reasoning=max]", settings, "kimi-k3").efforts).toEqual(["low", "medium", "high", "max"]);
+  });
+
+  test("ACP agents: unknown until the agent reports its levels", () => {
+    const before = getModelControls("cli:opencode:opencode-go/gemini-4-argon", settings, "Gemini 4 Argon");
+    expect(before.efforts).toEqual([]);
+    expect(before.forwardEffort).toBe(true);
+    expect(before.note).toContain("OpenCode");
+    rememberModelEfforts("cli:opencode:opencode-go/gemini-4-argon", ["low", "medium", "high", "xhigh", "max", "minimal"]);
+    expect(getModelControls("cli:opencode:opencode-go/gemini-4-argon", settings).efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    // Other models of the same agent reuse what it said.
+    expect(getModelControls("cli:opencode:openai/gpt-6.2-sol", settings).efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
 
   test("a level in the model's name means no separate setting", () => {
@@ -63,6 +76,9 @@ describe("resolveContextWindow", () => {
   });
   test("reads a size from the name", () => {
     expect(resolveContextWindow("cli:cursor:x", { chosen: null, gateway: {}, modelName: "GPT-5.6 Sol 1M High" })).toBe(1_000_000);
+  });
+  test("reads Cursor's context parameter", () => {
+    expect(resolveContextWindow("cli:cursor:gpt-6-sol[context=272k,reasoning=medium]", { chosen: null, gateway: {} })).toBe(272_000);
   });
   test("unknown stays unknown", () => {
     expect(resolveContextWindow("cli:opencode:mystery", { chosen: null, gateway: {}, modelName: "Mystery" })).toBeNull();

@@ -341,6 +341,18 @@ export const pricingComparisonSections: PricingComparisonSection[] = [
 				),
 			},
 			{
+				label: "Assistant",
+				description:
+					"Morning briefs from your connected apps, checks through the day that flag what needs you (7am to 9pm), and suggested actions that only run when you approve them.",
+				values: values(
+					free.limits.assistant,
+					starter.limits.assistant,
+					plus.limits.assistant,
+					pro.limits.assistant,
+					max.limits.assistant,
+				),
+			},
+			{
 				label: "Kode desktop",
 				description:
 					"The Kode coding app. Usage is measured by real model cost, so lighter models go further. A 5-hour and a weekly limit apply; paid plans keep Kode 1.0 working after a limit is reached. Usage shown relative to Free.",

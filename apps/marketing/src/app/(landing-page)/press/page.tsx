@@ -1,6 +1,6 @@
 import { Download } from "lucide-react";
 import type { Metadata } from "swift-rust";
-import Link from "swift-rust/link";
+// import Link from "swift-rust/link";
 import {
 	ContentSection,
 	PageHero,
@@ -11,8 +11,10 @@ import { pageMetadata } from "@/lib/metadata";
 
 export const metadata: Metadata = pageMetadata({
 	title: "Kontinue AI Press and Company Information",
+	// description:
+	// 	"Official descriptions, verified company facts, founder information, logos and product assets for Kontinue AI.",
 	description:
-		"Official descriptions, verified company facts, founder information, logos and product assets for Kontinue AI.",
+		"Official descriptions, verified company facts, logos and product assets for Kontinue AI.",
 	path: "/press",
 });
 
@@ -49,7 +51,7 @@ export default function PressPage() {
 				</div>
 			</ContentSection>
 
-			<ContentSection
+			{/* <ContentSection
 				tone="muted"
 				eyebrow="Founder"
 				title={product.company.founder.name}
@@ -61,7 +63,7 @@ export default function PressPage() {
 				>
 					Founder and author profile
 				</Link>
-			</ContentSection>
+			</ContentSection> */}
 
 			<ContentSection
 				eyebrow="Brand assets"
@@ -115,7 +117,7 @@ export default function PressPage() {
 					{[
 						["Company", product.company.name],
 						["Category", product.company.productCategory],
-						["Founder", product.company.founder.name],
+						// ["Founder", product.company.founder.name],
 						["Market", product.company.market],
 						["Native option", product.nativeModel.name],
 						["Website", product.company.website],

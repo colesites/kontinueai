@@ -10,6 +10,7 @@
 // forward the CLIs' own credentials; secret variables the user adds are kept
 // in the keychain and only read by Rust when starting the CLI.
 
+import { agentRules, withUltraKeyword } from "@/lib/kode-ultra";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { loadMcpConfigs } from "./kode-mcp";
 import { isActiveAccount } from "./kode-accounts";
@@ -60,7 +61,9 @@ export type CliEvent =
   | { type: "todos"; items: { title: string; status: string }[] }
   | { type: "notice"; message: string }
   /** Context the agent reported: tokens in its window now, and the window size. */
-  | { type: "usage"; used: number | null; window: number | null };
+  | { type: "usage"; used: number | null; window: number | null }
+  /** Reasoning levels an ACP agent offers for this model ("low" … "max"). */
+  | { type: "efforts"; levels: string[] };
 
 type CliRunResult = {
   sessionId: string | null;
@@ -797,12 +800,19 @@ export type RunCliTurnParams = {
   /** Model for the agent; null (or "default") keeps its default. */
   model: string | null;
   mode: string;
-  /** Reasoning effort for agents that take one (Claude Code, Codex). */
+  /** Reasoning effort for agents that take one (Claude Code, Codex, Cursor, ACP). */
   effort?: string | null;
   /** The Kontinue chat this turn belongs to. Set for a main agent: it gets
    *  Kontinue's MCP server (sub-agents, threads) tied to this chat. Left out
    *  for sub-agents, so they can't start sub-agents of their own. */
   parentChatId?: string | null;
+  /** Ultra and Token saver (kode-ultra.ts). */
+  ultra?: boolean;
+  tokenSaver?: boolean;
+  /** Personalization and memory (kode-personal.ts), added to the instructions. */
+  personalContext?: string;
+  /** "Always allow" command prefixes for this project (Claude Code honors them). */
+  allowCommands?: string[];
   signal?: AbortSignal;
   onEvent: (event: CliEvent) => void;
 };
@@ -869,7 +879,12 @@ const REFUSES_COMMANDS = new Set(["supervised", "ask", "auto_edits", "design"]);
  * turn asks for it. In modes that refuse commands, a refused command is
  * reported instead of retried over and over.
  */
-export function withKontinueInstructions(kind: ProviderKind, mode: string, prompt: string): string {
+export function withKontinueInstructions(
+  kind: ProviderKind,
+  mode: string,
+  prompt: string,
+  options: { ultra?: boolean; tokenSaver?: boolean; personalContext?: string } = {},
+): string {
   const rules = [
     `For any task with more than one step, your first action is a short checklist with ${PLAN_TOOL[kind]}, exactly one item in progress.`,
     "Update it the moment each item finishes (mark it completed and the next one in progress), so the user sees live progress.",
@@ -882,7 +897,10 @@ export function withKontinueInstructions(kind: ProviderKind, mode: string, promp
       "If one is refused, do not retry it or work around it: finish what you can, then list the commands for the user to run or suggest switching Kode to Auto or Full access.",
     );
   }
-  return `<kontinue-instructions>\n${rules.join(" ")}\n</kontinue-instructions>\n\n${prompt}`;
+  rules.push(...agentRules(kind, options));
+  const body = options.ultra ? withUltraKeyword(kind, prompt) : prompt;
+  const personal = options.personalContext?.trim() ? `\n\n${options.personalContext.trim()}` : "";
+  return `<kontinue-instructions>\n${rules.join(" ")}${personal}\n</kontinue-instructions>\n\n${body}`;
 }
 
 export async function runCliTurn({
@@ -895,6 +913,10 @@ export async function runCliTurn({
   mode,
   effort = null,
   parentChatId = null,
+  ultra = false,
+  tokenSaver = false,
+  personalContext = "",
+  allowCommands = [],
   signal,
   onEvent,
 }: RunCliTurnParams): Promise<CliRunResult> {
@@ -911,12 +933,13 @@ export async function runCliTurn({
       request: {
         provider: instance.kind,
         root,
-        prompt: withKontinueInstructions(instance.kind, mode, prompt),
+        prompt: withKontinueInstructions(instance.kind, mode, prompt, { ultra, tokenSaver, personalContext }),
         sessionId,
         fork: fork && !!sessionId,
         model: model && model !== DEFAULT_MODEL.id ? model : null,
         mode,
         effort,
+        allowCommands,
         config: rustConfig(instance),
         ...cliExtensions(instance.kind, await kontinueMcp(parentChatId, root)),
       },

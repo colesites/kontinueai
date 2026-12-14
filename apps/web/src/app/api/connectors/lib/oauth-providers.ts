@@ -151,7 +151,19 @@ const VERCEL: OAuthProvider = {
 	clientIdEnv: "VERCEL_CLIENT_ID",
 	clientSecretEnv: "VERCEL_CLIENT_SECRET",
 	scopes: [],
+	// Our client id is a Vercel Integration (oac_…): it installs through
+	// vercel.com/integrations/<slug>/new, which sends code + state back to the
+	// Redirect URL set in the Integration Console. (vercel.com/oauth/authorize is
+	// "Sign in with Vercel" and rejects integration ids as invalid_client.)
 	buildAuthorizeUrl({ clientId, redirectUri, state }) {
+		const slug = process.env.VERCEL_INTEGRATION_SLUG?.trim();
+		if (slug) {
+			const u = new URL(
+				`https://vercel.com/integrations/${encodeURIComponent(slug)}/new`,
+			);
+			u.searchParams.set("state", state);
+			return u.toString();
+		}
 		const u = new URL("https://vercel.com/oauth/authorize");
 		u.searchParams.set("client_id", clientId);
 		u.searchParams.set("redirect_uri", redirectUri);
@@ -393,7 +405,101 @@ const GOOGLE_SHEETS = makeGoogleProvider("google_sheets", [
 	"https://www.googleapis.com/auth/drive.metadata.readonly",
 ]);
 
+// Microsoft 365: one Entra (Azure AD) app for Outlook mail, Outlook Calendar and
+// OneDrive through Microsoft Graph. Work, school and personal accounts
+// ("common"). Access tokens last ~1h; tools refresh with the refresh token.
+export const MICROSOFT_SCOPES = [
+	"openid",
+	"email",
+	"offline_access",
+	"User.Read",
+	"Mail.ReadWrite",
+	"Mail.Send",
+	"Calendars.ReadWrite",
+	"Files.Read.All",
+];
+export const MICROSOFT_TOKEN_URL =
+	"https://login.microsoftonline.com/common/oauth2/v2.0/token";
+
+const MICROSOFT: OAuthProvider = {
+	provider: "microsoft",
+	clientIdEnv: "MICROSOFT_CLIENT_ID",
+	clientSecretEnv: "MICROSOFT_CLIENT_SECRET",
+	scopes: MICROSOFT_SCOPES,
+	buildAuthorizeUrl({ clientId, redirectUri, state }) {
+		const u = new URL(
+			"https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+		);
+		u.searchParams.set("client_id", clientId);
+		u.searchParams.set("redirect_uri", redirectUri);
+		u.searchParams.set("response_type", "code");
+		u.searchParams.set("response_mode", "query");
+		u.searchParams.set("scope", MICROSOFT_SCOPES.join(" "));
+		u.searchParams.set("prompt", "select_account");
+		u.searchParams.set("state", state);
+		return u.toString();
+	},
+	async exchangeToken({ clientId, clientSecret, code, redirectUri }) {
+		const res = await fetch(MICROSOFT_TOKEN_URL, {
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({
+				client_id: clientId,
+				client_secret: clientSecret,
+				code,
+				redirect_uri: redirectUri,
+				grant_type: "authorization_code",
+				scope: MICROSOFT_SCOPES.join(" "),
+			}),
+		});
+		if (!res.ok) {
+			const body = await res.text().catch(() => "<unreadable>");
+			console.error("[oauth microsoft] token exchange failed", {
+				status: res.status,
+				body: body.slice(0, 400),
+			});
+			return null;
+		}
+		const json = (await res.json()) as {
+			access_token?: string;
+			refresh_token?: string;
+			expires_in?: number;
+			scope?: string;
+		};
+		if (!json.access_token) return null;
+
+		let accountLabel: string | undefined;
+		try {
+			const u = await fetch("https://graph.microsoft.com/v1.0/me", {
+				headers: { Authorization: `Bearer ${json.access_token}` },
+			});
+			if (u.ok) {
+				const me = (await u.json()) as {
+					mail?: string | null;
+					userPrincipalName?: string;
+				};
+				accountLabel = me.mail ?? me.userPrincipalName;
+			}
+		} catch {
+			/* label is cosmetic */
+		}
+
+		return {
+			accessToken: json.access_token,
+			refreshToken: json.refresh_token,
+			scopes: json.scope
+				? json.scope.split(" ").filter(Boolean)
+				: MICROSOFT_SCOPES,
+			accountLabel,
+			tokenExpiresAt: json.expires_in
+				? Date.now() + json.expires_in * 1000
+				: undefined,
+		};
+	},
+};
+
 const REGISTRY: Record<string, OAuthProvider> = {
+	microsoft: MICROSOFT,
 	github: GITHUB,
 	notion: NOTION,
 	vercel: VERCEL,

@@ -22,6 +22,7 @@ const KNOWN_PROVIDERS = [
   "google_calendar",
   "google_drive",
   "google_sheets",
+  "microsoft",
 ] as const;
 type Provider = (typeof KNOWN_PROVIDERS)[number];
 
@@ -175,6 +176,8 @@ export const updateAccessToken = internalMutation({
     provider: v.string(),
     accessTokenEncrypted: v.string(),
     tokenExpiresAt: v.optional(v.number()),
+    // Providers that rotate refresh tokens (Microsoft) send the new one.
+    refreshTokenEncrypted: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const row = await ctx.db
@@ -187,6 +190,9 @@ export const updateAccessToken = internalMutation({
     await ctx.db.patch(row._id, {
       accessTokenEncrypted: args.accessTokenEncrypted,
       tokenExpiresAt: args.tokenExpiresAt,
+      ...(args.refreshTokenEncrypted
+        ? { refreshTokenEncrypted: args.refreshTokenEncrypted }
+        : {}),
       updatedAt: Date.now(),
     });
   },
@@ -362,6 +368,7 @@ export const persistRefreshedTokenForOwner = action({
     provider: v.string(),
     accessToken: v.string(),
     tokenExpiresAt: v.optional(v.number()),
+    refreshToken: v.optional(v.string()),
     secret: v.string(),
   },
   handler: async (ctx, args): Promise<null> => {
@@ -372,6 +379,9 @@ export const persistRefreshedTokenForOwner = action({
       provider: args.provider,
       accessTokenEncrypted,
       tokenExpiresAt: args.tokenExpiresAt,
+      refreshTokenEncrypted: args.refreshToken
+        ? await encryptToken(args.refreshToken)
+        : undefined,
     });
     return null;
   },
@@ -383,6 +393,7 @@ export const persistRefreshedToken = action({
     provider: v.string(),
     accessToken: v.string(),
     tokenExpiresAt: v.optional(v.number()),
+    refreshToken: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<{ ok: true } | null> => {
     const identity = await ctx.auth.getUserIdentity();
@@ -400,6 +411,9 @@ export const persistRefreshedToken = action({
       provider: args.provider,
       accessTokenEncrypted,
       tokenExpiresAt: args.tokenExpiresAt,
+      refreshTokenEncrypted: args.refreshToken
+        ? await encryptToken(args.refreshToken)
+        : undefined,
     });
     return { ok: true };
   },

@@ -332,3 +332,72 @@ export const setDefaultModel = mutation({
 		return args.modelId;
 	},
 });
+
+const personalizationValidator = v.object({
+	name: v.string(),
+	about: v.string(),
+	instructions: v.string(),
+	style: v.union(
+		v.literal("default"),
+		v.literal("concise"),
+		v.literal("explanatory"),
+		v.literal("learning"),
+		v.literal("formal"),
+	),
+});
+
+/** Settings → Personalization, shared by web, mobile and desktop. Null when unset or signed out. */
+export const getPersonalization = query({
+	args: {},
+	handler: async (ctx) => {
+		const identity = await ctx.auth.getUserIdentity();
+		if (!identity) return null;
+		const user = await ctx.db
+			.query("users")
+			.withIndex("by_clerk_id", (q) => q.eq("clerkUserId", identity.subject))
+			.unique();
+		if (!user) return null;
+		const settings = await ctx.db
+			.query("userSettings")
+			.withIndex("by_owner", (q) => q.eq("ownerId", user._id))
+			.first();
+		return settings?.personalization ?? null;
+	},
+});
+
+const PERSONALIZATION_MAX = { name: 80, about: 2000, instructions: 2000 };
+
+export const setPersonalization = mutation({
+	args: { personalization: personalizationValidator },
+	handler: async (ctx, args) => {
+		const identity = await ctx.auth.getUserIdentity();
+		if (!identity) throw new Error("Not authenticated");
+		const user = await ctx.db
+			.query("users")
+			.withIndex("by_clerk_id", (q) => q.eq("clerkUserId", identity.subject))
+			.unique();
+		if (!user) throw new Error("User not found");
+		const { name, about, instructions, style } = args.personalization;
+		const personalization = {
+			name: name.slice(0, PERSONALIZATION_MAX.name),
+			about: about.slice(0, PERSONALIZATION_MAX.about),
+			instructions: instructions.slice(0, PERSONALIZATION_MAX.instructions),
+			style,
+			updatedAt: Date.now(),
+		};
+		const existing = await ctx.db
+			.query("userSettings")
+			.withIndex("by_owner", (q) => q.eq("ownerId", user._id))
+			.first();
+		if (existing) {
+			await ctx.db.patch(existing._id, { personalization });
+		} else {
+			await ctx.db.insert("userSettings", {
+				ownerId: user._id,
+				defaultModel: FREE_DEFAULT_MODEL_ID,
+				personalization,
+			});
+		}
+		return personalization;
+	},
+});

@@ -386,6 +386,10 @@ export const createManualMemory = action({
     ),
     content: v.string(),
     pinned: v.optional(v.boolean()),
+    /** Kode project folder; omit for a memory every chat uses. */
+    scope: v.optional(v.string()),
+    /** Kode saves memories the user asked for ("remember…"). */
+    savedBy: v.optional(v.union(v.literal("user"), v.literal("kode"))),
   },
   handler: async (
     ctx,
@@ -409,7 +413,7 @@ export const createManualMemory = action({
     }
 
     const content = args.content.trim();
-    if (content.length < 8) {
+    if (content.length < 3) {
       throw new Error("Memory content is too short.");
     }
 
@@ -438,6 +442,8 @@ export const createManualMemory = action({
           sourceMessageIds: [],
           pinned: args.pinned ?? false,
           manuallySaved: true,
+          scope: args.scope?.trim() || undefined,
+          savedBy: args.savedBy ?? "user",
         },
       ],
     });
@@ -491,7 +497,7 @@ export const runMemoryMaintenance = internalAction({
       const seenByKey = new Map<string, Doc<"memories">>();
       for (const memory of snapshot.memories) {
         if (memory.archived) continue;
-        const dedupeKey = `${memory.type}:${memory.normalizedContent}`;
+        const dedupeKey = `${memory.type}:${memory.scope ?? ""}:${memory.normalizedContent}`;
         const existing = seenByKey.get(dedupeKey);
         if (!existing) {
           seenByKey.set(dedupeKey, memory);
@@ -628,6 +634,25 @@ export const runMemoryMaintenance = internalAction({
   },
 });
 
+/** Edit a memory's text (Settings → Personalization / memory panels). */
+export const updateManualMemory = action({
+  args: { memoryId: v.id("memories"), content: v.string() },
+  handler: async (ctx, args): Promise<null> => {
+    const user = await ctx.runQuery(api.users.getCurrentUser, {});
+    if (!user) throw new Error("Not authenticated");
+    const content = args.content.trim();
+    if (content.length < 3) throw new Error("Memory content is too short.");
+    const [embedding] = await embedTexts([content]);
+    await ctx.runMutation(internal.memories.replaceMemoryContent, {
+      userId: user._id,
+      memoryId: args.memoryId,
+      content,
+      embedding: embedding ?? [],
+    });
+    return null;
+  },
+});
+
 export const getChatMemoryContext = action({
   args: {
     chatId: v.id("chats"),
@@ -647,7 +672,8 @@ export const getChatMemoryContext = action({
     }
 
     const chat = await ctx.runQuery(api.chats.getChat, { chatId: args.chatId });
-    if (!chat) {
+    // Temporary chats neither read nor write memory.
+    if (!chat || chat.temporary) {
       return null;
     }
 
@@ -703,7 +729,8 @@ export const getChatMemoryContext = action({
     });
 
     const rankedMemories: RankedMemory[] = docs.memories
-      .filter((memory: Doc<"memories">) => memory.userId === user._id && !memory.archived)
+      // Kode project memories (scope) are about one code project: not here.
+      .filter((memory: Doc<"memories">) => memory.userId === user._id && !memory.archived && !memory.scope)
       .map((memory: Doc<"memories">) => {
         const vectorSimilarity = memoryScoreById.get(memory._id) ?? 0;
         const importanceScore = clampImportanceScore(memory.importanceScore);

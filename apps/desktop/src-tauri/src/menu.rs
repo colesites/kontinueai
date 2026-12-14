@@ -19,7 +19,53 @@ const ZOOM_STEPS: [f64; 9] = [0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
 pub struct MenuState {
     /// Items that mirror a rebindable shortcut, by command id.
     shortcuts: Mutex<HashMap<String, MenuItem<Wry>>>,
+    /// View → Zoom level (⌘+ / ⌘-).
     zoom: Mutex<f64>,
+    /// Settings → Appearance → Text size. 0 until the web side sets it (= 1).
+    text_scale: Mutex<f64>,
+}
+
+impl MenuState {
+    fn effective(&self) -> f64 {
+        let zoom = *self.zoom.lock().unwrap();
+        let text = *self.text_scale.lock().unwrap();
+        let zoom = if zoom > 0.0 { zoom } else { 1.0 };
+        let text = if text > 0.0 { text } else { 1.0 };
+        zoom * text
+    }
+}
+
+/// Page zoom of the app's own webview: menu zoom × text size. Native child
+/// webviews (the browser panel) are placed in window points, while the web
+/// side measures in CSS pixels, so their bounds are scaled by this.
+pub fn ui_zoom(app: &AppHandle) -> f64 {
+    app.try_state::<MenuState>().map(|state| state.effective()).unwrap_or(1.0)
+}
+
+/// Native page zoom, not CSS `zoom`: WebKit hit-tests CSS-zoomed scroll
+/// containers at the wrong spot (clicks land on another row) and popovers
+/// measure in the wrong space. Page zoom scales everything consistently.
+fn apply_zoom(app: &AppHandle) {
+    let zoom = ui_zoom(app);
+    // Once a child webview exists the window is no longer reported by
+    // get_webview_window; the main webview keeps its "main" label.
+    if let Some(view) = app.get_webview("main") {
+        let _ = view.set_zoom(zoom);
+    } else if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_zoom(zoom);
+    }
+    let _ = app.emit("ui-zoom", zoom);
+}
+
+/// Settings → Appearance → Text size.
+#[tauri::command]
+pub fn ui_set_text_scale(app: AppHandle, scale: f64) {
+    if !scale.is_finite() {
+        return;
+    }
+    let state = app.state::<MenuState>();
+    *state.text_scale.lock().unwrap() = scale.clamp(0.5, 2.0);
+    apply_zoom(&app);
 }
 
 /// Command id → default keys, as in kode-keybindings.ts. Items whose shortcut
@@ -230,11 +276,12 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
 
 fn set_zoom(app: &AppHandle, next: impl FnOnce(f64) -> f64) {
     let state = app.state::<MenuState>();
-    let mut zoom = state.zoom.lock().unwrap();
-    *zoom = next(*zoom);
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_zoom(*zoom);
+    {
+        let mut zoom = state.zoom.lock().unwrap();
+        let base = if *zoom > 0.0 { *zoom } else { 1.0 };
+        *zoom = next(base);
     }
+    apply_zoom(app);
 }
 
 pub fn handle_event(app: &AppHandle, id: &str) {

@@ -13,7 +13,7 @@
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -64,10 +64,19 @@ async function installBinary(agent, work) {
   const dest = path.join(work, agent.id);
   mkdirSync(dest, { recursive: true });
   writeFileSync(archive, bytes);
-  if (!archive.endsWith(".zip")) throw new Error(`Unexpected archive type: ${archive}`);
-  // Windows' tar (bsdtar) reads zips; the Linux and macOS runners have unzip.
-  if (process.platform === "win32") execFileSync("tar", ["-xf", archive, "-C", dest]);
-  else execFileSync("unzip", ["-q", "-o", archive, "-d", dest]);
+  // Same three cases as acp_registry.rs `unpack`: a zip, a tarball, or a
+  // bare executable (Antigravity 1.5.29+ ships .tar.gz, and a plain .exe on
+  // Windows).
+  const lower = archive.toLowerCase();
+  if (lower.endsWith(".zip")) {
+    // Windows' tar (bsdtar) reads zips; the Linux and macOS runners have unzip.
+    if (process.platform === "win32") execFileSync("tar", ["-xf", archive, "-C", dest]);
+    else execFileSync("unzip", ["-q", "-o", archive, "-d", dest]);
+  } else if ([".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".tar"].some((ext) => lower.endsWith(ext))) {
+    execFileSync("tar", ["-xf", archive, "-C", dest]);
+  } else {
+    copyFileSync(archive, path.join(dest, target.cmd.replace(/^\.\//, "")));
+  }
 
   const program = path.join(dest, target.cmd.replace(/^\.\//, ""));
   if (!existsSync(program)) throw new Error(`${target.cmd} is missing from the download.`);

@@ -26,6 +26,11 @@ import {
 } from "./code-sandbox";
 import { type ConnectorTokens, userConnectorTokens } from "./connector-tokens";
 import { makeGoogleSheetsTool } from "./google-sheets-tool";
+import {
+	makeOneDriveTool,
+	makeOutlookCalendarTool,
+	makeOutlookMailTool,
+} from "./microsoft-tools";
 import { modelSupportsTools } from "./model-utils";
 import { toOpenAIImageSize } from "./request-utils";
 import type { AiGatewayModel, OpenAIImageSize } from "./types";
@@ -326,6 +331,9 @@ function makeGithubTool(tokens: ConnectorTokens) {
 			"- list_commits: recent commits (optionally on a branch / path).",
 			"- get_file: read a file's text content (needs repo + path; optional branch).",
 			"- search_code: search code across the user's repos (needs query).",
+			"- waiting_on_me: open pull requests and issues across ALL repos that involve",
+			"  the user: review requests, their own open PRs, issues assigned to them.",
+			'  Use this first for "what needs me on GitHub" instead of listing each repo.',
 			"",
 			"Write actions:",
 			"- create_issue / update_issue / close_issue / reopen_issue / comment_issue.",
@@ -349,6 +357,7 @@ function makeGithubTool(tokens: ConnectorTokens) {
 					"list_commits",
 					"get_file",
 					"search_code",
+					"waiting_on_me",
 					"create_issue",
 					"update_issue",
 					"close_issue",
@@ -363,7 +372,7 @@ function makeGithubTool(tokens: ConnectorTokens) {
 				.string()
 				.optional()
 				.describe(
-					"Repository as 'owner/name' (e.g. 'vercel/next.js'). Required for everything except list_repos and search_code.",
+					"Repository as 'owner/name' (e.g. 'vercel/next.js'). Required for everything except list_repos, search_code and waiting_on_me.",
 				),
 			title: z
 				.string()
@@ -482,6 +491,56 @@ function makeGithubTool(tokens: ConnectorTokens) {
 					!repo?.includes("/")
 						? "Provide repo as 'owner/name' for this action."
 						: null;
+
+				if (action === "waiting_on_me") {
+					// One search per kind, across every repo the token can see.
+					type Hit = {
+						number: number;
+						title: string;
+						html_url: string;
+						repository_url: string;
+						updated_at: string;
+						draft?: boolean;
+						pull_request?: unknown;
+					};
+					const kinds = [
+						["review_requested", "is:open is:pr review-requested:@me"],
+						["my_open_pull_requests", "is:open is:pr author:@me"],
+						["assigned_issues", "is:open is:issue assignee:@me"],
+					] as const;
+					const results = await Promise.all(
+						kinds.map(async ([key, q]) => {
+							const res = await fetch(
+								`${API}/search/issues?q=${encodeURIComponent(q)}&sort=updated&order=desc&per_page=${Math.min(limit ?? 20, 50)}`,
+								{ headers },
+							);
+							if (!res.ok)
+								return [
+									key,
+									{ error: `GitHub API error ${res.status}` },
+								] as const;
+							const json = (await res.json()) as {
+								total_count: number;
+								items: Hit[];
+							};
+							return [
+								key,
+								{
+									total: json.total_count,
+									items: json.items.map((i) => ({
+										repo: i.repository_url.split("/repos/")[1] ?? "",
+										number: i.number,
+										title: i.title,
+										url: i.html_url,
+										updated: i.updated_at,
+										draft: i.draft ?? false,
+									})),
+								},
+							] as const;
+						}),
+					);
+					return { connected: true, ...Object.fromEntries(results) };
+				}
 
 				if (action === "list_repos") {
 					// Paginate fully so the COUNT is accurate (the old code capped at 10).
@@ -2298,6 +2357,9 @@ export function buildAutonomousConnectorTools(
 			apiError: googleApiError,
 		}),
 		todoist: makeTodoistTool(tokens),
+		outlook_mail: makeOutlookMailTool(tokens),
+		outlook_calendar: makeOutlookCalendarTool(tokens, userTimezone),
+		onedrive: makeOneDriveTool(tokens),
 	};
 }
 
@@ -2772,6 +2834,7 @@ import {
 	buildIdentityContext,
 	buildImageGenerationContext,
 	buildMemoryContext,
+	buildPersonalizationContext,
 	buildResponseBudgetContext,
 	buildWebSearchContext,
 	buildWebSearchResultsContext,
@@ -2816,6 +2879,7 @@ export function buildToolsAndPrompt(options: {
 	gatewayOpenAIBaseUrl: string;
 	userTimezone?: string | null;
 	memoryContextText?: string | null;
+	personalization?: Parameters<typeof buildPersonalizationContext>[0];
 	webSearchContextText?: string | null;
 	convexToken?: string | null;
 	chatId?: Id<"chats"> | null;
@@ -2842,6 +2906,7 @@ export function buildToolsAndPrompt(options: {
 		gatewayOpenAIBaseUrl,
 		userTimezone,
 		memoryContextText,
+		personalization,
 		webSearchContextText,
 		convexToken,
 		chatId,
@@ -2904,6 +2969,12 @@ export function buildToolsAndPrompt(options: {
 			apiError: googleApiError,
 		});
 		tools.todoist = makeTodoistTool(tokens);
+		tools.outlook_mail = makeOutlookMailTool(tokens);
+		tools.outlook_calendar = makeOutlookCalendarTool(
+			tokens,
+			userTimezone ?? null,
+		);
+		tools.onedrive = makeOneDriveTool(tokens);
 	}
 
 	if (webSearchMode === "forced" && !hasWebSearch) {
@@ -2967,7 +3038,9 @@ export function buildToolsAndPrompt(options: {
 	});
 	const responseBudgetContext = buildResponseBudgetContext({ maxOutputTokens });
 	const imageGenContext =
-		!hasImageGen && kaiImagePlanRequired && isLikelyImageRequest(lastUserContent)
+		!hasImageGen &&
+		kaiImagePlanRequired &&
+		isLikelyImageRequest(lastUserContent)
 			? "\n\nIMAGE REQUEST ON A PLAN WITHOUT IMAGES: The user asked for an image, but image generation isn't included in their current Free plan, so you have no image tool this turn. In one or two friendly sentences, tell them image generation in chat starts on the Starter plan and they can upgrade at /pricing. Then offer to write a detailed prompt they can use once they upgrade. Do NOT list or recommend other websites or image tools, do NOT cite web results for this, and never claim you made an image."
 			: buildImageGenerationContext({
 					canUseOpenAIImageTool,
@@ -2988,7 +3061,7 @@ export function buildToolsAndPrompt(options: {
 		? "\n\nEMAIL: When the user asks to write, draft, compose or send an email, call the compose_email tool with recipients, a subject, and a complete body in the user's voice — this renders an editable email card with a Send button that the user clicks to actually send via their Gmail. Do NOT write the email as plain chat text, and do NOT claim you sent it — the user reviews and sends it themselves. If they ask you to email someone but you don't know the address, draft it with `to` empty so they can fill it in."
 		: "";
 	const connectorToolContext = tools.github
-		? "\n\nCONNECTORS: You can both READ and ACT on the user's connected accounts via tools — github (list ALL repos with accurate count, read repos/files/commits/branches, search code, create/update/close/reopen/comment issues, commit files, create branches and pull requests), notion (search, create pages, append content), vercel (list deployments, redeploy), gmail (search and read email; to write or send a message use the compose_email tool), google_calendar (list and create events), google_drive (search and read files), google_sheets (find, inspect, read, create and modify spreadsheets, tabs, rows, values and formatting), and todoist (list, create and complete tasks). These tools are NOT read-only where actions exist: when the user asks you to create an event, edit a spreadsheet, create a page, comment, close, redeploy, or add a Todoist task, call the tool to actually do it. For destructive or write actions, briefly confirm the target if it's ambiguous, then perform it. The user may reference a connector with a mention such as '/github' or '@github' (also notion, gmail, google_calendar, google_drive, google_sheets, todoist) or naturally ('my calendar', 'my email', 'my drive', 'my spreadsheet', 'my todoist'); when they do, call that tool. Never claim you cannot access their accounts — you have these tools. If a tool reports the connector is not connected, tell the user to connect it in Settings → Connectors. CRITICAL: After ANY tool call you MUST write a clear natural-language reply summarizing what you did or found (e.g. 'Created “Lunch” for tomorrow 1pm' or 'Updated 12 cells in “Budget”'). Never end your turn with only a tool call and no text."
+		? "\n\nCONNECTORS: You can both READ and ACT on the user's connected accounts via tools — github (list ALL repos with accurate count, read repos/files/commits/branches, search code, create/update/close/reopen/comment issues, commit files, create branches and pull requests), notion (search, create pages, append content), vercel (list deployments, redeploy), gmail (search and read email; to write or send a message use the compose_email tool), google_calendar (list and create events), google_drive (search and read files), google_sheets (find, inspect, read, create and modify spreadsheets, tabs, rows, values and formatting), todoist (list, create and complete tasks), and Microsoft 365: outlook_mail (search, read, draft and send Outlook email), outlook_calendar (list and create Outlook events) and onedrive (search and read OneDrive files). These tools are NOT read-only where actions exist: when the user asks you to create an event, edit a spreadsheet, create a page, comment, close, redeploy, or add a Todoist task, call the tool to actually do it. For destructive or write actions, briefly confirm the target if it's ambiguous, then perform it. The user may reference a connector with a mention such as '/github' or '@github' (also notion, gmail, google_calendar, google_drive, google_sheets, todoist) or naturally ('my calendar', 'my email', 'my drive', 'my spreadsheet', 'my todoist'); when they do, call that tool. Never claim you cannot access their accounts — you have these tools. If a tool reports the connector is not connected, tell the user to connect it in Settings → Connectors. CRITICAL: After ANY tool call you MUST write a clear natural-language reply summarizing what you did or found (e.g. 'Created “Lunch” for tomorrow 1pm' or 'Updated 12 cells in “Budget”'). Never end your turn with only a tool call and no text."
 		: "";
 
 	// When the user explicitly @-mentions a connected connector, force the model to
@@ -2996,17 +3069,23 @@ export function buildToolsAndPrompt(options: {
 	const mentionedProviders = tools.github
 		? Array.from(
 				new Set(
+					// `/github` (desktop composer) or `@github` (web, mobile).
 					(
-						// `/github` (desktop composer) or `@github` (web, mobile).
 						lastUserContent.match(
-							/(?:^|(?<=\s))[@/](github|notion|vercel|gmail|google_calendar|google_drive|google_sheets|todoist)\b/gi,
+							/(?:^|(?<=\s))[@/](github|notion|vercel|gmail|google_calendar|google_drive|google_sheets|todoist|microsoft|outlook_mail|outlook_calendar|onedrive)\b/gi,
 						) ?? []
 					).map((s) => s.slice(1).toLowerCase()),
 				),
 			)
 		: [];
+	// "@microsoft" covers its three tools.
+	const mentionedTools = mentionedProviders.flatMap((provider) =>
+		provider === "microsoft"
+			? ["outlook_mail", "outlook_calendar", "onedrive"]
+			: [provider],
+	);
 	const mentionDirective = mentionedProviders.length
-		? `\n\nIMPORTANT — CONNECTOR MENTION: The user attached these connectors to their message: ${mentionedProviders.join(", ")}. You MUST call the matching tool (${mentionedProviders.join(", ")}) to fulfill this request, then reply with a natural-language summary of the result. Treat the mention as an explicit instruction to use that tool. Never claim the connector is disabled or unavailable unless the tool result itself reports it is not connected.`
+		? `\n\nIMPORTANT — CONNECTOR MENTION: The user attached these connectors to their message: ${mentionedProviders.join(", ")}. You MUST call the matching tool (${mentionedTools.join(" or ")}) to fulfill this request, then reply with a natural-language summary of the result. Treat the mention as an explicit instruction to use that tool. Never claim the connector is disabled or unavailable unless the tool result itself reports it is not connected.`
 		: "";
 
 	// Active agent persona: prepend its directive so the model adopts the agent's
@@ -3066,6 +3145,7 @@ export function buildToolsAndPrompt(options: {
 		emailToolContext +
 		connectorToolContext +
 		mentionDirective +
+		buildPersonalizationContext(personalization ?? null) +
 		buildMemoryContext(memoryContextText ?? null) +
 		buildWebSearchResultsContext(webSearchContextText ?? null, {
 			// Resolve "next"/"upcoming" against the user's own today, not UTC's.

@@ -14,6 +14,10 @@ export type ChatPrefs = {
   reasoning?: KodeEffort | "off";
   /** Chosen context window in tokens; null = the model's default. */
   contextWindow?: number | null;
+  /** Ultra: plan, split into sub-agents, verify, keep going (see kode-ultra.ts). */
+  ultra?: boolean;
+  /** Temporary chat: no memory, deleted when you leave it (kode-temporary.ts). */
+  temporary?: boolean;
   /** Drafts only: the project folder whose defaults this draft started from. */
   root?: string | null;
 };
@@ -86,6 +90,11 @@ export function moveChatPrefs(from: string, to: string) {
   prefs.set(to, kept);
   persist();
   emit();
+}
+
+/** Chats marked temporary (kode-temporary.ts), drafts excluded. */
+export function temporaryChatIds(draftKey: string): string[] {
+  return [...prefs].filter(([key, value]) => key !== draftKey && value.temporary).map(([key]) => key);
 }
 
 export function forgetChatPrefs(key: string) {

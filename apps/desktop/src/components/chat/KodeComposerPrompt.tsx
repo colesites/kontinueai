@@ -1,4 +1,5 @@
 import { Check, FilePen, FilePlus, Terminal, Wrench } from "lucide-react";
+import { canRemember } from "@/lib/kode-permissions";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { type ReactNode, useState } from "react";
 import type { KodeToolStep } from "@/lib/kode-agent";
@@ -73,15 +74,26 @@ export function KodeComposerPrompt({
   onReject,
   onOptions,
   onApproveAll,
+  onAlwaysAllow,
 }: {
   step: KodeToolStep;
   onApprove: (id: string) => void;
   onReject: (id: string, note?: string) => void;
   onOptions: (id: string, values: string[]) => void;
   onApproveAll?: (id: string) => void;
+  /** "Always allow" this command's prefix in this project (kode-permissions.ts). */
+  onAlwaysAllow?: (id: string, prefix: string) => void;
 }) {
   if (step.state === "pending-approval") {
-    return <ApprovalPrompt step={step} onApprove={onApprove} onReject={onReject} onApproveAll={onApproveAll} />;
+    return (
+      <ApprovalPrompt
+        step={step}
+        onApprove={onApprove}
+        onReject={onReject}
+        onApproveAll={onApproveAll}
+        onAlwaysAllow={onAlwaysAllow}
+      />
+    );
   }
 
   if (step.state !== "pending-options") return null;
@@ -168,13 +180,16 @@ function ApprovalPrompt({
   onApprove,
   onReject,
   onApproveAll,
+  onAlwaysAllow,
 }: {
   step: KodeToolStep;
   onApprove: (id: string) => void;
   onReject: (id: string, note?: string) => void;
   onApproveAll?: (id: string) => void;
+  onAlwaysAllow?: (id: string, prefix: string) => void;
 }) {
   const command = typeof step.args.command === "string" ? step.args.command.trim() : "";
+  const rememberPrefix = onAlwaysAllow ? canRemember(step.name, step.args) : null;
   const path = typeof step.args.path === "string" ? step.args.path : "";
   const isEdit = step.name === "edit_file";
   const isWrite = step.name === "write_file";
@@ -256,6 +271,16 @@ function ApprovalPrompt({
           {onApproveAll && CHAT_APPROVABLE_TOOLS.has(step.name) ? (
             <button type="button" onClick={() => onApproveAll(step.id)} className={secondary} title="Don't ask again for file edits in this chat">
               Allow edits in this chat
+            </button>
+          ) : null}
+          {rememberPrefix ? (
+            <button
+              type="button"
+              onClick={() => onAlwaysAllow?.(step.id, rememberPrefix)}
+              className={secondary}
+              title={`Run commands starting with "${rememberPrefix}" in this project without asking. Remove it in Settings → Personalization.`}
+            >
+              Always allow <code className="font-mono">{rememberPrefix}</code>
             </button>
           ) : null}
           <button type="button" onClick={() => setDenying(true)} className={secondary}>

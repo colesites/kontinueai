@@ -222,6 +222,12 @@ export const PRICING_COMPARISON_SECTIONS: Array<{
 				values: values((tier) => PLAN_DEFINITIONS[tier].canvas),
 			},
 			{
+				label: "Assistant",
+				description:
+					"Morning briefs from your connected apps, checks through the day that flag what needs you (7am to 9pm), and suggested actions that only run when you approve them.",
+				values: values((tier) => assistantSummary(tier)),
+			},
+			{
 				label: "Kode desktop",
 				description:
 					"The Kode coding app. Usage is measured by real model cost, so lighter models go further. A 5-hour and a weekly limit apply; paid plans keep Kode 1.0 working after a limit is reached. Usage shown relative to Free.",
@@ -230,6 +236,14 @@ export const PRICING_COMPARISON_SECTIONS: Array<{
 		],
 	},
 ];
+
+export function assistantSummary(tier: PlanTier): string | false {
+	const plan = PLAN_DEFINITIONS[tier];
+	if (!plan.assistant) return false;
+	const every = plan.assistantCheckEveryHours;
+	if (every === null) return "Morning brief";
+	return `Brief + checks every ${every === 1 ? "hour" : `${every} hours`}`;
+}
 
 export function kodeDesktopSummary(tier: PlanTier): string {
 	const usage = Math.round(

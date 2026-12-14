@@ -1,12 +1,24 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "convex/react";
-import { PanelLeft, Search, Home, Code2, Plus, Palette, ListTodo, Bot, Plug2, MonitorSmartphone } from "lucide-react";
+import { Component, type ReactNode, useMemo, useState } from "react";
+import { useConvexAuth, useQuery } from "convex/react";
+import {
+  Bot,
+  Code2,
+  Home,
+  ListTodo,
+  MonitorSmartphone,
+  Palette,
+  PanelLeft,
+  Plug2,
+  Plus,
+  Search,
+  Sunrise,
+} from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { useAppSettings } from "@/lib/app-settings";
 import { SearchModal } from "@/components/search/SearchModal";
 import { useIsFullscreen } from "@/hooks/use-is-fullscreen";
-import { tasksApi } from "@/lib/convex-api";
+import { assistantApi, tasksApi } from "@/lib/convex-api";
 import { bucketFor } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 import { SidebarNavItem } from "./SidebarNavItem";
@@ -37,7 +49,39 @@ function ModeSwitch({ kode, onChange }: { kode: boolean; onChange: (kode: boolea
   );
 }
 
-/** Open tasks that are overdue or due today. */
+/** A sidebar badge is never worth crashing the window over (for example a
+ * backend that doesn't have the assistant yet): on error it just hides. */
+class QuietBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.warn("[sidebar] badge hidden after error", error);
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+/** Assistant items that are new or waiting for approval. */
+function AssistantCount() {
+  const { isAuthenticated } = useConvexAuth();
+  const count = useQuery(assistantApi.assistant.attentionCount, isAuthenticated ? {} : "skip") ?? 0;
+  if (count === 0) return null;
+  const label = `${count} new in Assistant`;
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-micro font-semibold tabular-nums"
+      style={{ color: "var(--brand)", backgroundColor: "color-mix(in srgb, var(--brand) 14%, transparent)" }}
+    >
+      {count > 9 ? "9+" : count}
+    </span>
+  );
+}
+
 function TaskCount() {
   const tasks = useQuery(tasksApi.tasks.listTasks, {});
   const { overdue, today } = useMemo(() => {
@@ -137,6 +181,17 @@ export default function LeftSidebarHeader() {
               active={activeTab === "tasks"}
               onClick={() => setActiveTab("tasks")}
               trailing={<TaskCount />}
+            />
+            <SidebarNavItem
+              icon={Sunrise}
+              label="Assistant"
+              active={activeTab === "assistant"}
+              onClick={() => setActiveTab("assistant")}
+              trailing={
+                <QuietBoundary>
+                  <AssistantCount />
+                </QuietBoundary>
+              }
             />
             {/* Agents are for the Kontinue chat only; Customize shows everywhere. */}
             <SidebarNavItem icon={Bot} label="Agents" onClick={() => openSettings("agents")} />

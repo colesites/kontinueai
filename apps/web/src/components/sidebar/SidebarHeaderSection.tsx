@@ -1,3 +1,4 @@
+import { api } from "@repo/convex/convex/_generated/api";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -10,6 +11,7 @@ import {
 	SidebarTrigger,
 } from "@repo/ui/components/ui/sidebar";
 import { cn } from "@repo/ui/lib/utils";
+import { useQuery } from "convex/react";
 import {
 	Bot,
 	Braces,
@@ -19,6 +21,7 @@ import {
 	Palette,
 	Plug,
 	Search as SearchIcon,
+	Sunrise,
 	X,
 } from "lucide-react";
 import Image from "next/image";
@@ -191,51 +194,83 @@ export function SidebarHeaderSection({
 					</Link>
 				</div>
 
-				{/* Row 3: expandable product menu */}
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<button
-							type="button"
-							aria-label="More Kontinue products"
-							className={cn(
-								"group flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium transition-all duration-200",
-								"surface-inset text-muted-foreground",
-								"hover:bg-foreground/8 hover:text-foreground hover:scale-[1.015]",
-								"active:scale-[0.98]",
-							)}
-						>
-							<MoreHorizontal
-								size={15}
-								className="transition-transform duration-300 group-hover:tracking-widest"
-							/>
-							<span>More</span>
-						</button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent
-						align="start"
-						side="bottom"
-						sideOffset={6}
-						className="w-(--radix-dropdown-menu-trigger-width)"
-					>
-						<DropdownMenuItem asChild>
-							<Link href="/kode" onClick={onNavigate} className="gap-2">
-								<Braces className="size-4 text-primary" />
-								<span>Kode</span>
-							</Link>
-						</DropdownMenuItem>
-						<DropdownMenuItem asChild>
-							<Link
-								href="/settings/connectors"
-								onClick={onNavigate}
-								className="gap-2"
+				{/* Row 3: Assistant + expandable product menu */}
+				<div className="flex items-stretch gap-2">
+					<AssistantLink onNavigate={onNavigate} />
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<button
+								type="button"
+								aria-label="More Kontinue products"
+								className={cn(
+									"group flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium transition-all duration-200",
+									"surface-inset text-muted-foreground",
+									"hover:bg-foreground/8 hover:text-foreground hover:scale-[1.015]",
+									"active:scale-[0.98]",
+								)}
 							>
-								<Plug className="size-4" />
-								<span>Connectors</span>
-							</Link>
-						</DropdownMenuItem>
-					</DropdownMenuContent>
-				</DropdownMenu>
+								<MoreHorizontal
+									size={15}
+									className="transition-transform duration-300 group-hover:tracking-widest"
+								/>
+								<span>More</span>
+							</button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent
+							align="start"
+							side="bottom"
+							sideOffset={6}
+							className="w-(--radix-dropdown-menu-trigger-width)"
+						>
+							<DropdownMenuItem asChild>
+								<Link href="/kode" onClick={onNavigate} className="gap-2">
+									<Braces className="size-4 text-primary" />
+									<span>Kode</span>
+								</Link>
+							</DropdownMenuItem>
+							<DropdownMenuItem asChild>
+								<Link
+									href="/settings/connectors"
+									onClick={onNavigate}
+									className="gap-2"
+								>
+									<Plug className="size-4" />
+									<span>Connectors</span>
+								</Link>
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
 			</div>
 		</SidebarHeader>
+	);
+}
+
+function AssistantLink({ onNavigate }: { onNavigate?: () => void }) {
+	const count = useQuery(api.assistant.attentionCount, {}) ?? 0;
+	return (
+		<Link
+			href="/assistant"
+			onClick={onNavigate}
+			aria-label="Open Assistant"
+			title="Open Assistant"
+			className={cn(
+				"group relative flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium transition-all duration-200",
+				"surface-inset text-muted-foreground",
+				"hover:bg-foreground/8 hover:text-foreground hover:scale-[1.015]",
+				"active:scale-[0.98]",
+			)}
+		>
+			<Sunrise
+				size={15}
+				className="transition-transform duration-300 group-hover:scale-110"
+			/>
+			<span>Assistant</span>
+			{count > 0 ? (
+				<span className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+					{count > 9 ? "9+" : count}
+				</span>
+			) : null}
+		</Link>
 	);
 }

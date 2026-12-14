@@ -52,11 +52,12 @@ Full details: ${url("/pricing")}
 
 ## Company
 
-- Founder: ${product.company.founder.name}
 - Web app: ${appLinks.signUp}
 - Support: ${product.company.email.support}
 - Profiles: ${[...product.company.socialLinks.map((link) => link.href), ...product.company.profiles].join(", ")}
 `;
+	// Temporarily hidden from /llms.txt:
+	// - Founder: ${product.company.founder.name}
 
 	return new Response(body, {
 		headers: {

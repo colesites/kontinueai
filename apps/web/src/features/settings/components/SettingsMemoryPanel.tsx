@@ -163,6 +163,15 @@ export function SettingsMemoryPanel() {
 											{memory.pinned ? (
 												<Badge variant="outline">Pinned</Badge>
 											) : null}
+											{memory.scope ? (
+												<Badge variant="outline" title={memory.scope}>
+													Kode project ·{" "}
+													{memory.scope.replace(/\/+$/, "").split("/").pop()}
+												</Badge>
+											) : null}
+											{memory.savedBy === "kode" ? (
+												<Badge variant="outline">Saved by Kode</Badge>
+											) : null}
 											<span className="text-xs text-muted-foreground">
 												Importance {Math.round(memory.importanceScore * 100)}%
 											</span>

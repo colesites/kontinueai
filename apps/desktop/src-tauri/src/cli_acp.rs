@@ -435,21 +435,95 @@ fn collect_options(options: &Value, out: &mut Vec<CliModel>) {
     }
 }
 
+/// Switches the session's model. Returns the agent's updated config options
+/// when it sends them (they can change with the model, e.g. its efforts).
 async fn select_model(
     conn: &mut Conn,
     handler: &mut (dyn Handler + Send),
     session_id: &str,
     setup: &Value,
     model: &str,
-) -> Result<(), AcpError> {
-    if setup.get("models").is_some() {
+) -> Result<Option<Value>, AcpError> {
+    let answer = if setup.get("models").is_some() {
         conn.request("session/set_model", json!({ "sessionId": session_id, "modelId": model }), handler)
-            .await?;
+            .await?
     } else if let Some(id) = model_option(setup).and_then(|o| o.get("id")).and_then(Value::as_str) {
         let params = json!({ "sessionId": session_id, "configId": id, "value": model });
-        conn.request("session/set_config_option", params, handler).await?;
+        conn.request("session/set_config_option", params, handler).await?
+    } else {
+        return Ok(None);
+    };
+    Ok(answer.get("configOptions").filter(|o| o.is_array()).cloned())
+}
+
+/// Kode's effort names, lowest first.
+const EFFORT_ORDER: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// "Xhigh", "extra-high", "Extra High" → "xhigh"; anything else lowercased.
+fn effort_name(text: &str) -> String {
+    let t = text.trim().to_ascii_lowercase().replace([' ', '-', '_'], "");
+    match t.as_str() {
+        "extrahigh" | "veryhigh" => "xhigh".into(),
+        "maximum" => "max".into(),
+        "med" => "medium".into(),
+        other => other.to_string(),
     }
-    Ok(())
+}
+
+/// The agent's reasoning setting: a config option in the "thought_level"
+/// category (OpenCode's "effort", for one).
+fn thought_option(options: &Value) -> Option<&Value> {
+    options.as_array()?.iter().find(|o| {
+        o.get("category").and_then(Value::as_str) == Some("thought_level")
+            || matches!(o.get("id").and_then(Value::as_str), Some("effort" | "reasoning_effort" | "thought_level"))
+    })
+}
+
+/// (value, effort name) for each choice of a thought-level option that maps
+/// to a Kode effort; "default" and unknown names are left out.
+fn thought_choices(option: &Value) -> Vec<(String, String)> {
+    let mut flat = Vec::new();
+    collect_options(option.get("options").unwrap_or(&Value::Null), &mut flat);
+    flat.into_iter()
+        .filter_map(|choice| {
+            let by_value = effort_name(&choice.id);
+            let name = if EFFORT_ORDER.contains(&by_value.as_str()) { by_value } else { effort_name(&choice.name) };
+            EFFORT_ORDER.contains(&name.as_str()).then_some((choice.id, name))
+        })
+        .collect()
+}
+
+/// The choice for a requested effort: the same level, else the closest one
+/// below it, else the lowest offered.
+fn pick_thought(choices: &[(String, String)], effort: &str) -> Option<String> {
+    let want = EFFORT_ORDER.iter().position(|e| *e == effort)?;
+    let rank = |name: &str| EFFORT_ORDER.iter().position(|e| *e == name).unwrap_or(0);
+    choices
+        .iter()
+        .filter(|(_, name)| rank(name) <= want)
+        .max_by_key(|(_, name)| rank(name))
+        .or_else(|| choices.iter().min_by_key(|(_, name)| rank(name)))
+        .map(|(value, _)| value.clone())
+}
+
+/// Cursor puts the level inside the model id: "gpt-6-sol[context=272k,
+/// reasoning=medium,fast=false]". Returns the id with the level replaced, or
+/// None when the id carries no level.
+pub(super) fn model_with_effort(model: &str, effort: &str) -> Option<String> {
+    let open = model.find('[')?;
+    let inner = model[open + 1..].strip_suffix(']')?;
+    let mut changed = false;
+    let parts: Vec<String> = inner
+        .split(',')
+        .map(|part| match part.split_once('=') {
+            Some((key, _)) if matches!(key.trim(), "reasoning_effort" | "effort" | "reasoning") => {
+                changed = true;
+                format!("{}={effort}", key.trim())
+            }
+            _ => part.to_string(),
+        })
+        .collect();
+    changed.then(|| format!("{}[{}]", &model[..open], parts.join(",")))
 }
 
 /// Non-interactive auth methods can authenticate immediately without opening a
@@ -542,9 +616,44 @@ pub(super) async fn run(
         handler.parser.set_session(Some(&session_id), None, &mut events);
         handler.emit(events);
 
+        let mut options = setup.get("configOptions").cloned().unwrap_or(Value::Null);
+        let effort = req.effort.as_deref().map(effort_name).filter(|e| EFFORT_ORDER.contains(&e.as_str()));
         if let Some(model) = req.model.as_deref().filter(|m| !m.is_empty()) {
-            if let Err(error) = select_model(&mut conn, &mut handler, &session_id, &setup, model).await {
-                notices.push(format!("Could not switch to {model}: {}", error.message));
+            // Cursor: the level is part of the model id. Try it with the chosen
+            // level first and fall back to the id as listed.
+            let leveled = effort.as_deref().and_then(|e| model_with_effort(model, e)).filter(|m| m != model);
+            let mut switched = None;
+            if let Some(leveled) = leveled.as_deref() {
+                switched = select_model(&mut conn, &mut handler, &session_id, &setup, leveled).await.ok();
+            }
+            let result = match switched {
+                Some(answer) => Ok(answer),
+                None => select_model(&mut conn, &mut handler, &session_id, &setup, model).await,
+            };
+            match result {
+                Ok(Some(updated)) => options = updated,
+                Ok(None) => {}
+                Err(error) => notices.push(format!("Could not switch to {model}: {}", error.message)),
+            }
+        }
+        // Agents with a reasoning setting (OpenCode's "effort"): tell the
+        // composer what this model offers, then apply the chat's level.
+        if let Some(option) = thought_option(&options).cloned() {
+            let choices = thought_choices(&option);
+            if !choices.is_empty() {
+                let mut levels: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
+                levels.dedup();
+                handler.emit(vec![CliEvent::Efforts { levels }]);
+            }
+            let config_id = option.get("id").and_then(Value::as_str);
+            if let (Some(config_id), Some(value)) = (config_id, effort.as_deref().and_then(|e| pick_thought(&choices, e))) {
+                let current = option.get("currentValue").and_then(Value::as_str);
+                if current != Some(value.as_str()) {
+                    let params = json!({ "sessionId": session_id, "configId": config_id, "value": value });
+                    if let Err(error) = conn.request("session/set_config_option", params, &mut handler).await {
+                        notices.push(format!("Could not set the reasoning level: {}", error.message));
+                    }
+                }
             }
         }
 
@@ -786,6 +895,42 @@ pub(super) async fn authenticate(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn opencode_effort_option_maps_to_kode_levels() {
+        let options = json!([
+            {"id":"model","category":"model","options":[]},
+            {"id":"effort","name":"Effort","category":"thought_level","currentValue":"default","options":[
+                {"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"},
+                {"value":"xhigh","name":"Xhigh"},{"value":"max","name":"Max"},{"value":"default","name":"Default"}
+            ]}
+        ]);
+        let option = thought_option(&options).unwrap();
+        let choices = thought_choices(option);
+        let names: Vec<&str> = choices.iter().map(|(_, n)| n.as_str()).collect();
+        assert_eq!(names, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(pick_thought(&choices, "xhigh").as_deref(), Some("xhigh"));
+        // Only low/high offered: medium falls to low, minimal to the lowest.
+        let few = vec![("l".to_string(), "low".to_string()), ("h".to_string(), "high".to_string())];
+        assert_eq!(pick_thought(&few, "medium").as_deref(), Some("l"));
+        assert_eq!(pick_thought(&few, "max").as_deref(), Some("h"));
+        assert_eq!(pick_thought(&few, "minimal").as_deref(), Some("l"));
+    }
+
+    #[test]
+    fn cursor_model_ids_carry_the_level() {
+        assert_eq!(
+            model_with_effort("gpt-6-sol[context=272k,reasoning=medium,fast=false]", "high").as_deref(),
+            Some("gpt-6-sol[context=272k,reasoning=high,fast=false]")
+        );
+        assert_eq!(
+            model_with_effort("grok-4.7[context=256k,reasoning_effort=high,fast=true]", "low").as_deref(),
+            Some("grok-4.7[context=256k,reasoning_effort=low,fast=true]")
+        );
+        assert_eq!(model_with_effort("composer-2.5[fast=true]", "high"), None);
+        assert_eq!(model_with_effort("default[]", "high"), None);
+        assert_eq!(model_with_effort("anthropic/claude-sonnet-5", "high"), None);
+    }
     use super::*;
 
     #[test]

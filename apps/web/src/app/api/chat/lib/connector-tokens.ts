@@ -19,6 +19,7 @@ export interface ConnectorTokens {
 		provider: string,
 		accessToken: string,
 		tokenExpiresAt?: number,
+		refreshToken?: string,
 	): Promise<void>;
 }
 
@@ -37,10 +38,15 @@ export function userConnectorTokens(convexToken: string): ConnectorTokens {
 				{ provider },
 				{ token: convexToken },
 			),
-		persistRefreshedToken: async (provider, accessToken, tokenExpiresAt) => {
+		persistRefreshedToken: async (
+			provider,
+			accessToken,
+			tokenExpiresAt,
+			refreshToken,
+		) => {
 			await fetchAction(
 				convexApi.connectors.persistRefreshedToken,
-				{ provider, accessToken, tokenExpiresAt },
+				{ provider, accessToken, tokenExpiresAt, refreshToken },
 				{ token: convexToken },
 			);
 		},
@@ -66,12 +72,18 @@ export function ownerConnectorTokens(
 				provider,
 				secret,
 			}),
-		persistRefreshedToken: async (provider, accessToken, tokenExpiresAt) => {
+		persistRefreshedToken: async (
+			provider,
+			accessToken,
+			tokenExpiresAt,
+			refreshToken,
+		) => {
 			await fetchAction(convexApi.connectors.persistRefreshedTokenForOwner, {
 				ownerId: id,
 				provider,
 				accessToken,
 				tokenExpiresAt,
+				refreshToken,
 				secret,
 			});
 		},

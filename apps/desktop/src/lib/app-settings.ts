@@ -26,6 +26,22 @@ export type AppSettings = {
   kodeReasoning: KodeEffort | "off";
   /** Kode context budget in tokens (null = default). Drives the meter + compaction. */
   kodeContextWindow: number | null;
+  /** Token saver (kode-ultra.ts): trims old tool output, asks agents to be brief. */
+  kodeTokenSaver: boolean;
+  /** Settings → Personalization (kode-personal.ts): sent to every model and agent. */
+  personalName: string;
+  personalAbout: string;
+  personalInstructions: string;
+  responseStyle: "default" | "concise" | "explanatory" | "learning" | "formal";
+  /** When personalization last changed here or on the server (kode-personal-sync.tsx). */
+  personalUpdatedAt: number;
+  /** Kode's own models read KODE.md / AGENTS.md / CLAUDE.md. */
+  kodeProjectInstructions: boolean;
+  /** Memory across chats (kode-memory.ts): use saved memories / let Kode save new ones. */
+  kodeMemory: boolean;
+  kodeMemorySave: boolean;
+  /** Commands allowed without asking, per project (kode-permissions.ts). */
+  kodeAllowRules: { root: string; tool: string; pattern: string; createdAt: number }[];
   /** Settings → Providers: the user's own CLI agents (Claude Code, Codex,
    *  Cursor, ACP agents). Enabled ones add their models to the Kode picker. */
   kodeProviders: ProviderInstance[];
@@ -205,6 +221,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   kodeFastMode: false,
   kodeReasoning: "high",
   kodeContextWindow: null,
+  kodeTokenSaver: true,
+  personalName: "",
+  personalAbout: "",
+  personalInstructions: "",
+  responseStyle: "default",
+  personalUpdatedAt: 0,
+  kodeProjectInstructions: true,
+  kodeMemory: true,
+  kodeMemorySave: true,
+  kodeAllowRules: [],
   kodeProviders: DEFAULT_PROVIDERS,
   kodeCliHealthInterval: 300,
   kodeActiveAccounts: {},
@@ -282,7 +308,31 @@ function normalizeProviders(saved: Record<string, unknown>): ProviderInstance[] 
 }
 
 const STORAGE_KEY = "kontinue.settings.v1";
-const ZOOM: Record<TextSize, string> = { small: "0.92", default: "1", large: "1.08" };
+const TEXT_SCALE: Record<TextSize, number> = { small: 0.92, default: 1, large: 1.08 };
+const IN_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+let appliedScale: number | null = null;
+
+/**
+ * Text size is native page zoom in the app (Rust `ui_set_text_scale`), never
+ * CSS `zoom` on the root: WebKit hit-tests CSS-zoomed scroll containers at the
+ * wrong spot (a click picks another row) and Radix popovers measure in the
+ * wrong space, so layouts built for the default size broke. Page zoom scales
+ * every pixel the same way, exactly like ⌘+.
+ */
+function applyTextScale(scale: number) {
+  if (appliedScale === scale) return;
+  appliedScale = scale;
+  const root = document.documentElement;
+  if (!IN_TAURI) {
+    // Plain browser (vite preview): nothing native to call.
+    root.style.setProperty("zoom", scale === 1 ? "" : String(scale));
+    return;
+  }
+  root.style.removeProperty("zoom");
+  void import("@tauri-apps/api/core")
+    .then(({ invoke }) => invoke("ui_set_text_scale", { scale }))
+    .catch(() => {});
+}
 
 let current: AppSettings = load();
 const listeners = new Set<() => void>();
@@ -307,8 +357,10 @@ function load(): AppSettings {
 }
 
 function apply(settings: AppSettings) {
+  // No DOM in tests (bun) or workers: nothing to apply.
+  if (typeof document === "undefined") return;
   const root = document.documentElement;
-  root.style.setProperty("zoom", ZOOM[settings.textSize]);
+  applyTextScale(TEXT_SCALE[settings.textSize] ?? 1);
   root.classList.toggle("reduce-motion", settings.reduceMotion);
   root.classList.toggle("font-figtree", settings.interfaceFont === "figtree");
 }

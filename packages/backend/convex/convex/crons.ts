@@ -20,4 +20,20 @@ crons.interval(
   {},
 );
 
+// Assistant: morning briefs and watch runs whose time has come (assistant.ts).
+crons.interval(
+  "dispatch assistant runs",
+  { minutes: 5 },
+  internal.assistant.dispatchDue,
+  {},
+);
+
+// Temporary chats left open in a closed tab (chats.ts).
+crons.interval(
+  "clean up temporary chats",
+  { hours: 1 },
+  internal.chats.cleanupTemporaryChats,
+  {},
+);
+
 export default crons;

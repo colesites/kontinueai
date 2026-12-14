@@ -1,4 +1,4 @@
-import { Brain, Check, ChevronDown } from "lucide-react";
+import { Brain, Check, ChevronDown, Sparkles } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,6 +56,8 @@ export function KodeReasoningPopover({
   resolvedWindow,
   onReasoningChange,
   onContextWindowChange,
+  ultra = false,
+  onUltraChange,
   onReasoningToggle,
 }: {
   modelId: string;
@@ -71,6 +73,9 @@ export function KodeReasoningPopover({
   resolvedWindow?: number | null;
   onReasoningChange?: (next: KodeEffort | "off") => void;
   onContextWindowChange?: (next: number) => void;
+  /** This chat's Ultra switch (chats only; see kode-ultra.ts). */
+  ultra?: boolean;
+  onUltraChange?: (next: boolean) => void;
   /** Kept for callers that track an on/off flag separately. */
   reasoningEnabled?: boolean;
   onReasoningToggle?: (enabled: boolean) => void;
@@ -87,7 +92,9 @@ export function KodeReasoningPopover({
   const contextBudget = kodeModel ? kodeContextBudget(kodeModel, chosenWindow) : (resolvedWindow ?? null);
   const windowText = contextBudget ? formatContext(contextBudget) : null;
 
-  const label = off
+  const label = ultra
+    ? `Ultra${windowText ? ` · ${windowText}` : ""}`
+    : off
     ? `Thinking off${windowText ? ` · ${windowText}` : ""}`
     : effort
       ? `${EFFORT_LABEL[effort]}${windowText ? ` · ${windowText}` : ""}`
@@ -95,7 +102,7 @@ export function KodeReasoningPopover({
         ? `${windowText} context`
         : "Context";
   // Nothing to choose and nothing to show: no chip.
-  if (!adjustable && !canDisable && contextOptions.length === 0 && !windowText) return null;
+  if (!adjustable && !canDisable && contextOptions.length === 0 && !windowText && !onUltraChange) return null;
 
   const chooseEffort = (next: KodeEffort | "off") => {
     if (onReasoningChange) onReasoningChange(next);
@@ -108,7 +115,7 @@ export function KodeReasoningPopover({
   };
 
   const rowClass = "flex w-full items-center gap-2.5 px-3 py-1.5";
-  const muted = off || !adjustable;
+  const muted = !ultra && (off || !adjustable);
   const title = kodeModel?.name ?? modelName ?? "This model";
 
   return (
@@ -132,7 +139,45 @@ export function KodeReasoningPopover({
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="start" side={side} sideOffset={8} className="w-64 p-1.5 select-none">
-        <p className="truncate px-3 pt-1 pb-1 text-caption font-medium text-muted-foreground/70">Reasoning · {title}</p>
+        {onUltraChange ? (
+          <>
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault();
+                onUltraChange(!ultra);
+              }}
+              className={rowClass}
+            >
+              <Sparkles size={14} className={cn("shrink-0", ultra ? "text-purple-500" : "text-muted-foreground")} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-body">Ultra</span>
+                <span className="block text-caption text-muted-foreground">
+                  Plans, splits work across sub-agents, verifies, and keeps going until done. Highest reasoning, uses more of
+                  your plan.
+                </span>
+              </span>
+              <span
+                aria-hidden
+                className={cn(
+                  "relative h-4 w-7 shrink-0 rounded-full transition-colors",
+                  ultra ? "bg-purple-500" : "bg-black/15 dark:bg-white/15",
+                )}
+              >
+                <span
+                  className={cn(
+                    "absolute top-0.5 size-3 rounded-full bg-white shadow transition-transform",
+                    ultra ? "translate-x-3.5" : "translate-x-0.5",
+                  )}
+                />
+              </span>
+            </DropdownMenuItem>
+            <div className="my-1.5 h-px bg-black/[0.06] dark:bg-white/[0.06]" />
+          </>
+        ) : null}
+        <p className="truncate px-3 pt-1 pb-1 text-caption font-medium text-muted-foreground/70">
+          Reasoning · {title}
+          {ultra ? " · Ultra uses the highest" : ""}
+        </p>
         {!adjustable ? (
           <p className="px-3 pb-1.5 text-label leading-relaxed text-muted-foreground">
             {note ?? "This model decides how much to think on its own."}

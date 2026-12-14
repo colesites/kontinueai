@@ -4,8 +4,11 @@
 //
 //   Claude Code  effort low…max (--effort); window as Claude Code reports it
 //   Codex        the OpenAI model's efforts (model_reasoning_effort)
-//   Cursor       none: the level is part of the model ("Codex 5.3 High")
-//   ACP agents   none: the agent decides (OpenCode, Grok, Gemini CLI…)
+//   Cursor       the level inside the model id ("gpt-6-sol[reasoning=medium]"),
+//                rewritten per run; none when the id carries no level
+//   ACP agents   the levels of the agent's "thought_level" option (OpenCode's
+//                "effort"), learned from its first reply and remembered
+//                per model; none if the agent has no such option
 //
 // Any model whose name already says its level ("… High", "… Thinking") gets no
 // separate reasoning setting either. Windows the agents report are remembered
@@ -36,6 +39,11 @@ export type ModelControls = {
   agent: ProviderKind | null;
   /** Shown in the menu when reasoning can't be set here. */
   note: string | null;
+  /**
+   * ACP agents whose levels aren't known yet: send the chat's level anyway,
+   * the agent run applies the closest one it offers (or ignores it).
+   */
+  forwardEffort?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -62,6 +70,56 @@ export function rememberModelWindow(modelId: string, window: number) {
   } catch {
     // Kept for this session only.
   }
+}
+
+// ---------------------------------------------------------------------------
+// Reasoning levels ACP agents reported (CliEvent "efforts")
+// ---------------------------------------------------------------------------
+
+const EFFORTS_KEY = "kontinue.kode.model-efforts";
+const ALL_EFFORTS: KodeEffort[] = ["low", "medium", "high", "xhigh", "max"];
+const asEfforts = (levels: unknown): KodeEffort[] =>
+  Array.isArray(levels) ? ALL_EFFORTS.filter((e) => levels.includes(e)) : [];
+let agentEfforts: Record<string, KodeEffort[]> = (() => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(EFFORTS_KEY) ?? "{}") as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .map(([k, v]) => [k, asEfforts(v)] as const)
+        .filter(([, v]) => v.length > 0),
+    );
+  } catch {
+    return {};
+  }
+})();
+
+/**
+ * Levels an ACP agent offered for a model. Kept per model and per provider
+ * instance ("cli:<instance>:*"), so other models of that agent have a guess.
+ */
+export function rememberModelEfforts(modelId: string, levels: string[]) {
+  const efforts = asEfforts(levels);
+  if (efforts.length === 0) return;
+  const cli = parseCliModelId(modelId);
+  const keys = [modelId, ...(cli ? [`cli:${cli.instanceId}:*`] : [])];
+  if (keys.every((k) => agentEfforts[k]?.join() === efforts.join())) return;
+  agentEfforts = { ...agentEfforts, ...Object.fromEntries(keys.map((k) => [k, efforts])) };
+  try {
+    localStorage.setItem(EFFORTS_KEY, JSON.stringify(agentEfforts));
+  } catch {
+    // Kept for this session only.
+  }
+}
+
+/** Cursor's "gpt-6-sol[context=272k,reasoning=medium]" → "medium". */
+export function levelInModelParams(model: string): string | null {
+  const params = model.match(/\[([^\]]*)\]$/)?.[1];
+  if (!params) return null;
+  for (const part of params.split(",")) {
+    const [key, value] = part.split("=").map((x) => x.trim());
+    if ((key === "reasoning_effort" || key === "effort" || key === "reasoning") && value) return value.toLowerCase();
+  }
+  return null;
 }
 
 /** "Codex 5.3 High", "Opus 5 Thinking", "grok-4.7-low": the level is in the name. */
@@ -121,6 +179,13 @@ export function getModelControls(modelId: string, settings: AppSettings, modelNa
   });
 
   if (!cli) return none("Reasoning isn't adjustable for this model.");
+  // Cursor: the level sits in the model id's parameters and is swapped per run.
+  const listed = levelInModelParams(cli.model);
+  if (listed) {
+    const efforts: KodeEffort[] = ["low", "medium", "high"];
+    if (listed === "xhigh" || listed === "max") efforts.push(listed);
+    return { efforts, canDisable: false, contextOptions: [], kodeModel: null, agent, note: null };
+  }
   if (levelInModelName(cli.model, modelName)) {
     return none("The reasoning level is part of this model. Pick another version of it in the model list.");
   }
@@ -144,8 +209,16 @@ export function getModelControls(modelId: string, settings: AppSettings, modelNa
     }
     case "cursor":
       return none("Cursor sets reasoning per model. Pick its Low, High or Extra High version in the model list.");
-    default:
-      return none(`${label} uses its own reasoning setting for this model.`);
+    default: {
+      const known = agentEfforts[modelId] ?? agentEfforts[`cli:${cli.instanceId}:*`];
+      if (known?.length) {
+        return { efforts: known, canDisable: false, contextOptions: [], kodeModel: null, agent, note: null };
+      }
+      return {
+        ...none(`${label} hasn't said which reasoning levels it offers yet. Kode asks on the first reply and lists them here.`),
+        forwardEffort: true,
+      };
+    }
   }
 }
 
@@ -164,7 +237,10 @@ export function resolveContextWindow(
   if (options.gateway[modelId]) return options.gateway[modelId];
   const cli = parseCliModelId(modelId);
   const model = cli?.model ?? modelId;
-  const same = sameKodeModel(model);
+  // Cursor: "gpt-6-sol[context=272k,…]" is the window this variant runs with.
+  const param = model.match(/[[,]\s*context=(\d+(?:\.\d+)?)([km])\s*[,\]]/i);
+  if (param) return Number(param[1]) * (param[2].toLowerCase() === "m" ? 1_000_000 : 1_000);
+  const same = sameKodeModel(model.replace(/\[[^\]]*\]$/, ""));
   if (same) return same.contextWindow;
   const fromName = windowFromName(options.modelName ?? "") ?? windowFromName(model);
   if (fromName) return fromName;

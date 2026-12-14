@@ -41,8 +41,8 @@ export function PostCard({ post }: { post: PostCardType }) {
 					</p>
 				)}
 				<div className="mt-auto pt-5 text-xs text-muted-foreground">
-					{post.author?.name && <span>{post.author.name}</span>}
-					{post.author?.name && post.publishedAt && <span> · </span>}
+					{/* {post.author?.name && <span>{post.author.name}</span>}
+					{post.author?.name && post.publishedAt && <span> · </span>} */}
 					{post.publishedAt && (
 						<time dateTime={post.publishedAt}>
 							{formatDate(post.publishedAt)}

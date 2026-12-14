@@ -1,4 +1,5 @@
 import { trimToolResults } from "./kode-compact";
+import { capToolResult, KODE_STEPS } from "@/lib/kode-ultra";
 import { invoke } from "@tauri-apps/api/core";
 import type { LanguageModelUsage } from "ai";
 import { getSessionToken, type KodeChatMessage, type KodeContentPart, type KodeToolCall, type KodeToolDefinition, sendKodeChat } from "./kode-chat";
@@ -137,6 +138,8 @@ export type RunKodeAgentParams = {
   fast?: boolean;
   /** Requested reasoning effort (the server maps it to what the model supports). */
   reasoningEffort?: string;
+  /** Token saver (kode-ultra.ts): trim old tool output early, cap huge results. */
+  tokenSaver?: boolean;
   modelId: string;
   /** Prior user/assistant text turns (no tool messages). */
   history: KodeChatMessage[];
@@ -311,11 +314,12 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
     // Each file read/write/edit/run/ask is one step, so a real "build X" task
     // burns several quickly. Token budgets now bound runaway cost, so this can be
     // generous without risking an infinite loop.
-    maxIterations = 80,
+    maxIterations = KODE_STEPS,
     reasoningEnabled,
     contextBudget,
     fast = false,
     reasoningEffort,
+    tokenSaver = false,
     signal,
   } = params;
 
@@ -406,7 +410,7 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
     }
 
     // Long turns: keep the request inside the chat's context budget.
-    if (contextBudget) trimToolResults(messages, contextBudget);
+    if (contextBudget || tokenSaver) trimToolResults(messages, contextBudget ?? 0, { saver: tokenSaver });
 
     // The mode was changed in the picker since the last step: switch the
     // tools and prompt, and tell the model what it may do now.
@@ -596,7 +600,7 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
       messages.push({
         role: "tool",
         tool_call_id: call.id,
-        content: result,
+        content: tokenSaver ? capToolResult(result) : result,
       });
     }
 

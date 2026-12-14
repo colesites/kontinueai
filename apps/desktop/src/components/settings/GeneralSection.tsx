@@ -26,6 +26,7 @@ export const GENERAL_KEYS = [
   "kodeReasoning",
   "kodeContextWindow",
   "kodeFastMode",
+  "kodeTokenSaver",
   "sendOnEnter",
   "showTurnNavigator",
   "confirmDelete",
@@ -116,6 +117,15 @@ export function GeneralSection() {
             checked={settings.kodeFastMode && fastAllowed}
             disabled={!fastAllowed}
             onCheckedChange={(checked) => updateSettings({ kodeFastMode: checked })}
+          />
+        </Row>
+        <Row
+          label="Token saver"
+          description="Every Kode model and agent reads narrowly, replies briefly, and drops old tool output from long turns. Same results, fewer tokens."
+        >
+          <Switch
+            checked={settings.kodeTokenSaver}
+            onCheckedChange={(checked) => updateSettings({ kodeTokenSaver: checked })}
           />
         </Row>
       </Card>

@@ -3,12 +3,12 @@ import { APP_URL, DEFAULT_OG_IMAGE, SITE_URL } from "@/lib/metadata";
 
 export { APP_URL, SITE_URL };
 
-export const founderSchema = {
-	"@type": "Person",
-	"@id": `${SITE_URL}/authors/aderibigbe-adedamola#person`,
-	name: product.company.founder.name,
-	jobTitle: product.company.founder.role,
-};
+// export const founderSchema = {
+// 	"@type": "Person",
+// 	"@id": `${SITE_URL}/authors/aderibigbe-adedamola#person`,
+// 	name: product.company.founder.name,
+// 	jobTitle: product.company.founder.role,
+// };
 
 export const organizationSchema = {
 	"@context": "https://schema.org",
@@ -23,7 +23,7 @@ export const organizationSchema = {
 		...product.company.socialLinks.map((link) => link.href),
 		...product.company.profiles,
 	],
-	founder: founderSchema,
+	// founder: founderSchema,
 	contactPoint: {
 		"@type": "ContactPoint",
 		email: product.company.email.support,
@@ -112,8 +112,8 @@ export function articleSchema({
 	description,
 	path,
 	image,
-	authorName,
-	authorSlug,
+	// authorName,
+	// authorSlug,
 	publishedAt,
 	modifiedAt,
 }: {
@@ -121,7 +121,7 @@ export function articleSchema({
 	description?: string;
 	path: string;
 	image?: string;
-	authorName: string;
+	authorName?: string;
 	authorSlug?: string;
 	publishedAt?: string;
 	modifiedAt?: string;
@@ -136,10 +136,15 @@ export function articleSchema({
 		datePublished: publishedAt,
 		dateModified: modifiedAt ?? publishedAt,
 		author: {
-			"@type": "Person",
-			name: authorName,
-			...(authorSlug ? { url: `${SITE_URL}/authors/${authorSlug}` } : {}),
+			"@type": "Organization",
+			name: product.company.name,
+			url: SITE_URL,
 		},
+		// author: {
+		// 	"@type": "Person",
+		// 	name: authorName,
+		// 	...(authorSlug ? { url: `${SITE_URL}/authors/${authorSlug}` } : {}),
+		// },
 		publisher: { "@id": `${SITE_URL}/#organization` },
 	};
 }

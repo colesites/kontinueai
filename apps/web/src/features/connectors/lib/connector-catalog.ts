@@ -87,6 +87,14 @@ export const CONNECTORS: ConnectorDef[] = [
 		startPath: "/api/connectors/vercel/start",
 	},
 	{
+		provider: "microsoft",
+		name: "Microsoft 365",
+		description: "Outlook mail and calendar, and your OneDrive files.",
+		logo: { kind: "single", src: `${BASE}/microsoft.svg` },
+		status: "available",
+		startPath: "/api/connectors/microsoft/start",
+	},
+	{
 		provider: "todoist",
 		name: "Todoist",
 		description: "Sync tasks with Todoist.",

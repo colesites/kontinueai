@@ -11,6 +11,9 @@ import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { KODE_MODEL_ID } from "@repo/ai/lib/kode";
 import { schedulePrompt } from "./kode-schedule";
+import { getSettings } from "./app-settings";
+import { getChatPrefs } from "./kode-chat-prefs";
+import { addMemory } from "./kode-memory";
 import { useKodeWorkspace, type KodeChat } from "./kode-workspace";
 import {
   getFanOut,
@@ -44,6 +47,7 @@ export type OrchestrationState = {
 export type InboxRequest =
   | { id: string; type: "start_thread"; projectPath: string; prompt: string; title?: string | null }
   | { id: string; type: "message_thread"; threadId: string; message: string }
+  | { id: string; type: "remember"; text: string; scope: "project" | "global"; projectPath?: string | null; chatId?: string | null }
   | { id: string; type: "handoff"; projectPath: string; summary: string; nextStep?: string | null; files?: string[] }
   | {
       id: string;
@@ -222,6 +226,16 @@ export function useOrchestrationBridge() {
         const requests = await invoke<InboxRequest[]>("kode_orch_take_inbox").catch(() => []);
         for (const request of requests) {
           const { kodeChats: chats, ensureFolder: ensure, createKodeChatRecord: create } = latest.current;
+          if (request.type === "remember") {
+            // Memory off, or a temporary chat: drop it.
+            const settings = getSettings();
+            const temporary = request.chatId ? getChatPrefs(request.chatId).temporary : false;
+            if (settings.kodeMemory && settings.kodeMemorySave && !temporary) {
+              const scope = request.scope === "project" && request.projectPath ? request.projectPath : "global";
+              void addMemory(request.text, scope, "kode").catch(() => {});
+            }
+            continue;
+          }
           if (request.type === "run_subagents") {
             const nameOf = (modelId: string) => getSubagentModels().find((m) => m.id === modelId);
             runSubagentRequest(request, {

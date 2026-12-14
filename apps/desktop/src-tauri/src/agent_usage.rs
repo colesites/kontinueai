@@ -120,11 +120,7 @@ fn claude_usage(account: &UsageAccount) -> AgentUsage {
         note: None,
     };
     // Claude Code keeps .claude.json inside CLAUDE_CONFIG_DIR when it is set.
-    let config_dir = if !account.home_dir.trim().is_empty() {
-        Some(expand(account.home_dir.trim()))
-    } else {
-        crate::cli_agents::login_var("CLAUDE_CONFIG_DIR").map(|d| expand(&d))
-    };
+    let config_dir = claude_config_dir(account);
     let file = match &config_dir {
         Some(dir) => dir.join(".claude.json"),
         None => Path::new(&home()).join(".claude.json"),
@@ -139,7 +135,20 @@ fn claude_usage(account: &UsageAccount) -> AgentUsage {
         return out;
     };
     out.as_of = cache.get("fetchedAtMs").and_then(Value::as_i64);
-    let limits = cache.pointer("/utilization/limits").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(utilization) = cache.get("utilization") {
+        read_claude_limits(&mut out, utilization);
+    }
+    if out.limits.is_empty() {
+        out.note = Some("No plan limits recorded.".into());
+    }
+    out
+}
+
+/// The body of `GET /api/oauth/usage` (Claude Code caches the same object in
+/// `cachedUsageUtilization.utilization`).
+fn read_claude_limits(out: &mut AgentUsage, utilization: &Value) {
+    out.limits.clear();
+    let limits = utilization.get("limits").and_then(Value::as_array).cloned().unwrap_or_default();
     for limit in &limits {
         let Some(percent) = limit.get("percent").and_then(Value::as_f64) else { continue };
         let kind = limit.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -152,20 +161,95 @@ fn claude_usage(account: &UsageAccount) -> AgentUsage {
         };
         out.limits.push(UsageLimit { label, percent, resets_at: limit.get("resets_at").and_then(iso_ms) });
     }
-    // Older caches have only five_hour / seven_day.
+    // Older answers have only five_hour / seven_day (+ per-model weeks).
     if out.limits.is_empty() {
-        for (key, label) in [("five_hour", "5-hour session"), ("seven_day", "Weekly · all models")] {
-            if let Some(entry) = cache.pointer(&format!("/utilization/{key}")) {
+        for (key, label) in [
+            ("five_hour", "5-hour session"),
+            ("seven_day", "Weekly · all models"),
+            ("seven_day_opus", "Weekly · Opus"),
+            ("seven_day_sonnet", "Weekly · Sonnet"),
+        ] {
+            if let Some(entry) = utilization.get(key).filter(|e| e.is_object()) {
                 if let Some(percent) = entry.get("utilization").and_then(Value::as_f64) {
                     out.limits.push(UsageLimit { label: label.into(), percent, resets_at: entry.get("resets_at").and_then(iso_ms) });
                 }
             }
         }
     }
-    if out.limits.is_empty() {
-        out.note = Some("No plan limits recorded.".into());
+}
+
+/// Claude Code's config folder for this account, if not the default ~/.claude.
+fn claude_config_dir(account: &UsageAccount) -> Option<PathBuf> {
+    if !account.home_dir.trim().is_empty() {
+        Some(expand(account.home_dir.trim()))
+    } else {
+        crate::cli_agents::login_var("CLAUDE_CONFIG_DIR").map(|d| expand(&d))
     }
-    out
+}
+
+/// The OAuth access token Claude Code signed in with: `.credentials.json` in
+/// the config folder (Linux, Windows, some setups), else the macOS Keychain
+/// item Claude Code writes ("Claude Code-credentials", plus "-<sha256 of the
+/// config folder, 8 hex>" when CLAUDE_CONFIG_DIR is set). macOS asks once
+/// before Kontinue can read that item. None when signed out or expired.
+fn claude_access_token(config_dir: Option<&Path>) -> Option<String> {
+    let default_dir = Path::new(&home()).join(".claude");
+    let dir = config_dir.unwrap_or(&default_dir);
+    let from_json = |text: &str| -> Option<String> {
+        let json: Value = serde_json::from_str(text).ok()?;
+        let oauth = json.get("claudeAiOauth")?;
+        if let Some(expires) = oauth.get("expiresAt").and_then(Value::as_i64) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+            if expires <= now {
+                return None;
+            }
+        }
+        oauth.get("accessToken").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string)
+    };
+    if let Ok(text) = std::fs::read_to_string(dir.join(".credentials.json")) {
+        if let Some(token) = from_json(&text) {
+            return Some(token);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use sha2::{Digest, Sha256};
+        let service = match config_dir {
+            Some(dir) => {
+                let hash = Sha256::digest(dir.to_string_lossy().as_bytes());
+                let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+                format!("Claude Code-credentials-{}", &hex[..8])
+            }
+            None => "Claude Code-credentials".to_string(),
+        };
+        let user = std::env::var("USER").unwrap_or_else(|_| "claude-code-user".into());
+        if let Ok(text) = keyring::Entry::new(&service, &user).and_then(|e| e.get_password()) {
+            return from_json(&text);
+        }
+    }
+    None
+}
+
+/// Plan usage straight from Anthropic, the same request Claude Code's own
+/// /usage screen makes. Uses none of the plan.
+async fn claude_usage_api(token: &str) -> Option<Value> {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().ok()?;
+    let response = client
+        .get("https://api.anthropic.com/api/oauth/usage")
+        .bearer_auth(token)
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .header("content-type", "application/json")
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json::<Value>().await.ok()
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn window_label(minutes: i64) -> String {
@@ -277,20 +361,41 @@ fn account_command(account: &UsageAccount, default_binary: &str, home_var: &str)
     cmd
 }
 
-/// `claude -p /usage`: a local command (no model turn) that refreshes the cache.
-async fn refresh_claude(account: &UsageAccount) -> bool {
+/// Older Claude Code: `claude -p /usage` was a local command (no model turn)
+/// that refreshed the cache. Since 2.1.3xx it prints session cost instead and
+/// leaves the cache alone, so the API answer above comes first.
+async fn refresh_claude(account: &UsageAccount) {
     let mut cmd = account_command(account, "claude", "CLAUDE_CONFIG_DIR");
     cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence"]);
-    let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output()).await else { return false };
-    serde_json::from_slice::<Value>(&out.stdout)
-        .ok()
-        .is_some_and(|v| v.get("is_error") == Some(&Value::Bool(false)))
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output()).await;
 }
 
 async fn claude_live(account: &UsageAccount) -> AgentUsage {
-    let refreshed = refresh_claude(account).await;
+    let config_dir = claude_config_dir(account);
+    let token = {
+        let dir = config_dir.clone();
+        tokio::task::spawn_blocking(move || claude_access_token(dir.as_deref())).await.ok().flatten()
+    };
+    if let Some(token) = token {
+        if let Some(body) = claude_usage_api(&token).await {
+            // Email (and the setup check) still come from .claude.json.
+            let mut usage = claude_usage(account);
+            read_claude_limits(&mut usage, &body);
+            if !usage.limits.is_empty() {
+                usage.note = None;
+                usage.live = true;
+                usage.as_of = Some(now_ms());
+                return usage;
+            }
+        }
+    }
+    let before = claude_usage(account).as_of;
+    refresh_claude(account).await;
     let mut usage = claude_usage(account);
-    usage.live = refreshed && !usage.limits.is_empty();
+    // Live only if the cache really was rewritten just now; otherwise these
+    // are the last saved numbers and the card says how old they are.
+    let fresh = usage.as_of.is_some_and(|at| now_ms() - at < 5 * 60_000) && usage.as_of != before;
+    usage.live = fresh && !usage.limits.is_empty();
     usage
 }
 

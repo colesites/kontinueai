@@ -99,15 +99,11 @@ export function TitleTooltips() {
       setPosition(null);
       return;
     }
-    const { width, height } = bubble.current.getBoundingClientRect();
-    // Positions are in layout pixels; the root may be zoomed (text size).
-    const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom || "1") || 1;
-    const viewW = window.innerWidth / zoom;
-    const viewH = window.innerHeight / zoom;
-    const r = tip.rect;
-    const rect = { left: r.left / zoom, right: r.right / zoom, top: r.top / zoom, bottom: r.bottom / zoom };
-    const w = width / zoom;
-    const h = height / zoom;
+    // Text size is native page zoom, so rects and the viewport share one space.
+    const { width: w, height: h } = bubble.current.getBoundingClientRect();
+    const viewW = window.innerWidth;
+    const viewH = window.innerHeight;
+    const rect = tip.rect;
     const left = Math.min(Math.max((rect.left + rect.right) / 2 - w / 2, EDGE), viewW - w - EDGE);
     const below = rect.bottom + GAP;
     const top = below + h + EDGE > viewH ? rect.top - GAP - h : below;

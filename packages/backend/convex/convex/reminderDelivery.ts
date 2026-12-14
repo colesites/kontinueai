@@ -55,6 +55,11 @@ export const deliver = internalAction({
     title: v.string(),
     body: v.optional(v.string()),
     taskId: v.optional(v.id("tasks")),
+    // Optional overrides used by the assistant: a web deep link, and channels the
+    // user turned off for it (both still respect the account-wide switches).
+    url: v.optional(v.string()),
+    email: v.optional(v.boolean()),
+    push: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const profile = await ctx.runQuery(internal.push.getDeliveryProfile, {
@@ -62,7 +67,7 @@ export const deliver = internalAction({
     });
 
     // Email
-    if (profile.emailEnabled && profile.email) {
+    if (args.email !== false && profile.emailEnabled && profile.email) {
       try {
         await sendEmail(profile.email, args.title, args.body ?? "");
       } catch (error) {
@@ -71,16 +76,17 @@ export const deliver = internalAction({
     }
 
     // Mobile push (Expo) — independent of the web-push VAPID config.
-    if (profile.pushEnabled) {
+    if (args.push !== false && profile.pushEnabled) {
       await pushToMobile(ctx, args.userId, {
         title: args.title,
         body: args.body ?? "",
-        data: args.taskId ? { url: "/tasks" } : { url: "/notifications" },
+        // The phone app has no Assistant screen yet: its notifications list.
+        data: { url: args.taskId ? "/tasks" : "/notifications" },
       });
       await pushToWeb(ctx, args.userId, {
         title: args.title,
         body: args.body ?? "",
-        url: args.taskId ? "/tasks" : "/",
+        url: args.url ?? (args.taskId ? "/tasks" : "/"),
       });
     }
 

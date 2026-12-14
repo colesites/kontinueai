@@ -278,21 +278,24 @@ export const addMessage = mutation({
 			updatedAt: now,
 		});
 
-		await ctx.scheduler.runAfter(
-			0,
-			internal.memoryWorkers.processMessageForMemory,
-			{
-				chatId: args.chatId,
-				messageId,
-			},
-		);
-		await ctx.scheduler.runAfter(
-			0,
-			internal.memoryWorkers.processMessageEmbedding,
-			{
-				messageId,
-			},
-		);
+		// Temporary chats never feed memory or search.
+		if (!chat.temporary) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.memoryWorkers.processMessageForMemory,
+				{
+					chatId: args.chatId,
+					messageId,
+				},
+			);
+			await ctx.scheduler.runAfter(
+				0,
+				internal.memoryWorkers.processMessageEmbedding,
+				{
+					messageId,
+				},
+			);
+		}
 
 		return messageId;
 	},
@@ -335,21 +338,23 @@ export const updateMessageContent = mutation({
 			},
 		});
 
-		await ctx.scheduler.runAfter(
-			0,
-			internal.memoryWorkers.processMessageForMemory,
-			{
-				chatId: message.chatId,
-				messageId: args.messageId,
-			},
-		);
-		await ctx.scheduler.runAfter(
-			0,
-			internal.memoryWorkers.processMessageEmbedding,
-			{
-				messageId: args.messageId,
-			},
-		);
+		if (!chat.temporary) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.memoryWorkers.processMessageForMemory,
+				{
+					chatId: message.chatId,
+					messageId: args.messageId,
+				},
+			);
+			await ctx.scheduler.runAfter(
+				0,
+				internal.memoryWorkers.processMessageEmbedding,
+				{
+					messageId: args.messageId,
+				},
+			);
+		}
 	},
 });
 

@@ -195,6 +195,9 @@ pub fn browser_place(
     dark: bool,
 ) -> Result<(), String> {
     valid_label(&label)?;
+    // The web side measures in CSS pixels; the window places in points.
+    let zoom = crate::menu::ui_zoom(&app);
+    let (x, y, width, height) = (x * zoom, y * zoom, width * zoom, height * zoom);
     if width < 2.0 || height < 2.0 {
         if let Some(view) = app.get_webview(&label) {
             let _ = view.hide();
