@@ -1,3 +1,5 @@
+"use bun";
+
 import type { Metadata } from "swift-rust";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { FAQSection } from "@/components/sections/FAQSection";
