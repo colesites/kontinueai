@@ -205,7 +205,10 @@ export function ParticleLogos({ className }: { className?: string }) {
 			for (const [index, logo] of LOGOS.entries()) {
 				const img = images[index];
 				if (!img) continue;
-				// SVGs without a width/height report 0; draw them square.
+				// The size comes from the file's width/height. Without them browsers
+				// disagree (Firefox reports 300 x 150, Chromium 150 x 150), and a
+				// square logo can come out half size, so every logo SVG needs both.
+				// 0 means unknown: draw it square.
 				const box = Math.round(places[index].tile * GLYPH);
 				const iw = img.naturalWidth || box;
 				const ih = img.naturalHeight || box;
