@@ -1,8 +1,11 @@
 "use bun";
 
 import type { Metadata } from "swift-rust";
-import Link from "swift-rust/link";
 import { notFound } from "swift-rust/router";
+
+// Temporarily hidden: founder and author profile pages are disabled.
+/*
+import Link from "swift-rust/link";
 import { StoryCard } from "@/components/blog/StoryCard";
 import { Breadcrumbs } from "@/components/marketing/PagePrimitives";
 import { Image } from "@/components/ui/image";
@@ -36,7 +39,17 @@ async function getAuthor(slug: string) {
 		return slug === founderSlug ? founderFallback : null;
 	}
 }
+*/
 
+export async function generateMetadata(): Promise<Metadata> {
+	return {};
+}
+
+export default async function AuthorPageRoute() {
+	notFound();
+}
+
+/*
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
 	const { slug } = await params;
 	const author = await getAuthor(slug);
@@ -167,3 +180,4 @@ export default async function AuthorPageRoute({ params }: Props) {
 		</section>
 	);
 }
+*/

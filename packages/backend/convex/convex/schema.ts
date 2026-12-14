@@ -23,6 +23,9 @@ export default defineSchema({
 
 	chats: defineTable({
 		ownerId: v.id("users"),
+		// Temporary chat: kept out of history, search and memory, and deleted
+		// when the user leaves it (or by the hourly cleanup).
+		temporary: v.optional(v.boolean()),
 		// Optional container the chat belongs to. Null/absent = unfiled.
 		projectId: v.optional(v.id("projects")),
 		title: v.string(),
@@ -43,6 +46,7 @@ export default defineSchema({
 		.index("by_owner_and_imported_at", ["ownerId", "source.importedAt"])
 		.index("by_updated", ["updatedAt"])
 		.index("by_owner_project", ["ownerId", "projectId"])
+		.index("by_temporary_updated", ["temporary", "updatedAt"])
 		.searchIndex("search_title", {
 			searchField: "title",
 			filterFields: ["ownerId"],
@@ -452,6 +456,10 @@ export default defineSchema({
 		archived: v.boolean(),
 		sourceChatId: v.optional(v.id("chats")),
 		sourceMessageIds: v.array(v.id("messages")),
+		// Kode project folder this memory belongs to; absent = every chat.
+		scope: v.optional(v.string()),
+		// Who saved it on purpose: the user, or Kode/an agent ("remember…").
+		savedBy: v.optional(v.union(v.literal("user"), v.literal("kode"))),
 		byteSize: v.number(),
 		createdAt: v.number(),
 		updatedAt: v.number(),
@@ -747,6 +755,22 @@ export default defineSchema({
 		// it, and `users.clearLegacyWebSearchMode` clears the rest; once no row has
 		// it, delete this line.
 		webSearchMode: v.optional(v.union(v.literal("auto"), v.literal("always"))),
+		// Settings → Personalization (web, mobile, desktop): sent with every chat.
+		personalization: v.optional(
+			v.object({
+				name: v.string(),
+				about: v.string(),
+				instructions: v.string(),
+				style: v.union(
+					v.literal("default"),
+					v.literal("concise"),
+					v.literal("explanatory"),
+					v.literal("learning"),
+					v.literal("formal"),
+				),
+				updatedAt: v.number(),
+			}),
+		),
 		uiPrefs: v.optional(
 			v.object({
 				theme: v.optional(v.string()),
@@ -908,6 +932,90 @@ export default defineSchema({
 	})
 		.index("by_owner", ["ownerId"])
 		.index("by_token", ["token"]),
+
+	// ── Hosted MCP apps (Linear, Atlassian, Stripe, …) ────────
+	// Apps that publish their own MCP server with OAuth sign-in and dynamic
+	// client registration. The OAuth client, PKCE verifier and tokens are
+	// encrypted at rest like connectors.
+	mcpConnections: defineTable({
+		ownerId: v.id("users"),
+		server: v.string(), // directory id, or "custom"
+		name: v.string(),
+		url: v.string(),
+		status: v.union(v.literal("pending"), v.literal("connected"), v.literal("error")),
+		state: v.optional(v.string()), // OAuth state while pending
+		clientEncrypted: v.optional(v.string()),
+		verifierEncrypted: v.optional(v.string()),
+		tokensEncrypted: v.optional(v.string()),
+		toolCount: v.optional(v.number()),
+		lastError: v.optional(v.string()),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+	})
+		.index("by_owner", ["ownerId"])
+		.index("by_owner_url", ["ownerId", "url"])
+		.index("by_state", ["state"]),
+
+	// ── Assistant (background brief + watchers) ────────────
+	// One row per user who turned the assistant on. The cron (crons.ts) picks
+	// rows whose nextBriefAt / nextWatchAt has passed; 0 means "off".
+	assistants: defineTable({
+		ownerId: v.id("users"),
+		enabled: v.boolean(),
+		timezone: v.string(), // IANA, e.g. "Africa/Lagos"
+		briefEnabled: v.boolean(),
+		briefTime: v.string(), // "HH:MM" in timezone
+		briefDays: v.array(v.number()), // 0 = Sunday … 6 = Saturday
+		watchEnabled: v.boolean(),
+		watchEveryHours: v.number(), // 2 | 4 | 8
+		// Connector providers to read; empty = every connected app.
+		sources: v.array(v.string()),
+		notes: v.optional(v.string()), // "What should I watch for?"
+		deliverEmail: v.boolean(),
+		deliverPush: v.boolean(),
+		nextBriefAt: v.number(),
+		nextWatchAt: v.number(),
+		lastBriefAt: v.optional(v.number()),
+		lastWatchAt: v.optional(v.number()),
+		updatedAt: v.number(),
+	})
+		.index("by_owner", ["ownerId"])
+		.index("by_next_brief", ["nextBriefAt"])
+		.index("by_next_watch", ["nextWatchAt"]),
+
+	// The assistant's inbox: briefs, heads-ups, and actions waiting for approval.
+	assistantItems: defineTable({
+		ownerId: v.id("users"),
+		kind: v.union(v.literal("brief"), v.literal("alert"), v.literal("action")),
+		status: v.union(
+			v.literal("new"),
+			v.literal("seen"),
+			v.literal("pending"), // action waiting for the user's OK
+			v.literal("running"),
+			v.literal("done"),
+			v.literal("failed"),
+			v.literal("dismissed"),
+		),
+		title: v.string(),
+		body: v.string(), // markdown
+		source: v.optional(v.string()), // connector provider, e.g. "gmail"
+		url: v.optional(v.string()),
+		// For kind "action": exactly what runs on approval.
+		proposal: v.optional(
+			v.object({
+				tool: v.string(),
+				input: v.string(), // JSON
+				summary: v.string(),
+			}),
+		),
+		result: v.optional(v.string()),
+		dedupeKey: v.optional(v.string()),
+		createdAt: v.number(),
+		updatedAt: v.number(),
+	})
+		.index("by_owner_created", ["ownerId", "createdAt"])
+		.index("by_owner_status", ["ownerId", "status"])
+		.index("by_owner_dedupe", ["ownerId", "dedupeKey"]),
 
 	// ── Connectors ──────────────────────────────────────────
 	// Third-party OAuth integrations (GitHub, Gmail, Notion, …). Access/refresh

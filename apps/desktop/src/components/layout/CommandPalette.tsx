@@ -15,6 +15,7 @@ import {
   Search,
   Sparkles,
   Sun,
+  Sunrise,
   TerminalSquare,
 } from "lucide-react";
 import { useTheme } from "@/components/theme/theme-provider";
@@ -102,6 +103,7 @@ function Palette_({ onClose }: { onClose: () => void }) {
       { tab: "kode" as const, label: "Go to Kode", icon: TerminalSquare },
       { tab: "canvas" as const, label: "Go to Canvas", icon: Sparkles },
       { tab: "tasks" as const, label: "Go to Tasks", icon: ListTodo },
+      { tab: "assistant" as const, label: "Go to Assistant", icon: Sunrise },
     ];
     for (const t of tabs) {
       if (t.tab === activeTab) continue;

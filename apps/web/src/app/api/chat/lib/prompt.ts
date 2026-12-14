@@ -211,6 +211,42 @@ export function buildImageGenerationContext(options: {
 	return "";
 }
 
+const STYLE_RULES: Record<string, string> = {
+	concise:
+		"Answer briefly and directly. Skip preamble, recaps and pleasantries; prefer short bullet points over paragraphs.",
+	explanatory:
+		"Explain your reasoning and the trade-offs behind your answer so the user understands the why, not just the what.",
+	learning:
+		"The user wants to learn. Explain concepts as you go and, where it helps, leave a small step for the user to try themselves, with a hint.",
+	formal:
+		"Write in a clear, professional, well-structured tone with complete sentences.",
+};
+
+/** Settings → Personalization (shared with Kode and mobile). */
+export function buildPersonalizationContext(
+	personalization: {
+		name: string;
+		about: string;
+		instructions: string;
+		style: string;
+	} | null,
+): string {
+	if (!personalization) return "";
+	const lines: string[] = [];
+	if (personalization.name.trim())
+		lines.push(`The user's name: ${personalization.name.trim()}.`);
+	if (personalization.about.trim())
+		lines.push(`About the user: ${personalization.about.trim()}`);
+	if (personalization.instructions.trim())
+		lines.push(
+			`How the user wants you to respond: ${personalization.instructions.trim()}`,
+		);
+	const style = STYLE_RULES[personalization.style];
+	if (style) lines.push(`Response style: ${style}`);
+	if (!lines.length) return "";
+	return `\n\nPersonalization (set by the user; follow it unless they ask otherwise in this chat):\n${lines.join("\n")}`;
+}
+
 export function buildMemoryContext(memoryContextText: string | null): string {
 	if (!memoryContextText) return "";
 	return [

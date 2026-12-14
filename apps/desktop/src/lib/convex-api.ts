@@ -123,10 +123,52 @@ export type KodeUsageHistory = {
   models: { modelId: string; micros: number; requests: number }[];
 } | null;
 
+export type ResponseStyleValue = "default" | "concise" | "explanatory" | "learning" | "formal";
+export type ServerPersonalization = {
+  name: string;
+  about: string;
+  instructions: string;
+  style: ResponseStyleValue;
+  updatedAt: number;
+};
+export type ServerMemory = {
+  _id: string;
+  content: string;
+  type: string;
+  /** Kode project folder; null = every chat. */
+  scope: string | null;
+  pinned: boolean;
+  manuallySaved: boolean;
+  savedBy: "user" | "kode" | null;
+  updatedAt: number;
+};
+type MemoryType = "preference" | "personal_fact" | "project" | "long_term" | "summary" | "workflow" | "relationship" | "context";
+
 type KodeConvexApi = {
   users: {
     getCurrentUser: FunctionReference<"query", "public", Record<string, never>, CurrentUser>;
     getOrCreateUser: FunctionReference<"mutation", "public", GetOrCreateUserArgs, string>;
+    getPersonalization: FunctionReference<"query", "public", Record<string, never>, ServerPersonalization | null>;
+    setPersonalization: FunctionReference<
+      "mutation",
+      "public",
+      { personalization: Omit<ServerPersonalization, "updatedAt"> },
+      ServerPersonalization
+    >;
+  };
+  memories: {
+    listKodeMemories: FunctionReference<"query", "public", { limit?: number }, ServerMemory[] | null>;
+    deleteMemory: FunctionReference<"mutation", "public", { memoryId: string }, null>;
+    forgetMemories: FunctionReference<"mutation", "public", { scope?: string }, { deleted: number; more: boolean }>;
+  };
+  memoryWorkers: {
+    createManualMemory: FunctionReference<
+      "action",
+      "public",
+      { type: MemoryType; content: string; pinned?: boolean; scope?: string; savedBy?: "user" | "kode" },
+      { storedCount: number; skippedDuplicates: number; skippedForQuota: boolean }
+    >;
+    updateManualMemory: FunctionReference<"action", "public", { memoryId: string; content: string }, null>;
   };
   chats: {
     getUserChats: FunctionReference<"query", "public", Record<string, never>, HomeConvexChat[]>;
@@ -624,3 +666,67 @@ export type RemoteDevice = {
 };
 
 export const remoteApi = anyApi as unknown as KodeRemoteApi;
+
+/** Assistant: morning brief, watch runs and approvals (convex/assistant.ts). */
+export type AssistantSettings = {
+  enabled: boolean;
+  timezone: string;
+  briefEnabled: boolean;
+  briefTime: string;
+  briefDays: number[];
+  watchEnabled: boolean;
+  watchEveryHours: number;
+  sources: string[];
+  notes?: string;
+  deliverEmail: boolean;
+  deliverPush: boolean;
+};
+
+export type AssistantItem = {
+  _id: string;
+  kind: "brief" | "alert" | "action";
+  status: "new" | "seen" | "pending" | "running" | "done" | "failed" | "dismissed";
+  title: string;
+  body: string;
+  source: string | null;
+  url: string | null;
+  actionSummary: string | null;
+  result: string | null;
+  createdAt: number;
+};
+
+export type AssistantApi = {
+  assistant: {
+    get: FunctionReference<
+      "query",
+      "public",
+      Record<string, never>,
+      {
+        settings: AssistantSettings;
+        canUse: boolean;
+        canWatch: boolean;
+        minWatchHours: number | null;
+        nextBriefAt: number | null;
+        nextWatchAt: number | null;
+        lastBriefAt: number | null;
+      } | null
+    >;
+    save: FunctionReference<"mutation", "public", { settings: AssistantSettings }, null>;
+    inbox: FunctionReference<"query", "public", { limit?: number }, AssistantItem[]>;
+    attentionCount: FunctionReference<"query", "public", Record<string, never>, number>;
+    markAllSeen: FunctionReference<"mutation", "public", Record<string, never>, null>;
+    dismiss: FunctionReference<"mutation", "public", { itemId: string }, null>;
+    approve: FunctionReference<"mutation", "public", { itemId: string }, null>;
+    runNow: FunctionReference<"mutation", "public", { mode: "brief" | "watch" }, null>;
+  };
+  connectors: {
+    listConnectors: FunctionReference<
+      "query",
+      "public",
+      Record<string, never>,
+      { provider: string; connected: boolean; accountLabel?: string }[]
+    >;
+  };
+};
+
+export const assistantApi = anyApi as unknown as AssistantApi;

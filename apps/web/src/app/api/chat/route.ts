@@ -19,6 +19,8 @@ import { PLAN_DEFINITIONS } from "@repo/core/plan-config";
 import { convertToModelMessages, type LanguageModel, streamText } from "ai";
 import { fetchAction, fetchMutation, fetchQuery } from "convex/nextjs";
 import { PLAN_ERROR_CODES, planDeniedResponse } from "../lib/plan-denial";
+import { appOrigin } from "../mcp/lib/provider";
+import { loadMcpTools } from "../mcp/lib/session";
 import { isCodeSandboxConfigured } from "./lib/code-sandbox";
 import { classifyChatError } from "./lib/error-classifier";
 import { getGatewayRuntimeConfig } from "./lib/gateway-runtime";
@@ -274,15 +276,32 @@ export async function POST(req: Request) {
 
 		let memoryContextText: string | null = null;
 		let searchQuotaExhausted = false;
+		// Settings → Personalization; best-effort like memory.
+		// Hosted MCP apps the user connected (Linear, Stripe, …); opened in
+		// parallel with the rest and closed when the response ends.
+		const mcpPromise = convexToken
+			? loadMcpTools({ kind: "user", convexToken }, appOrigin(req))
+			: Promise.resolve(null);
+		const personalizationPromise = fetchQuery(
+			convexApi.users.getPersonalization,
+			{},
+			{ token: convexToken },
+		).catch((error) => {
+			logDetailedError("Personalization fetch failed", error);
+			return null;
+		});
+		let personalization: Awaited<typeof personalizationPromise> = null;
 
 		try {
-			const [_, memoryText, quotaExhausted] = await Promise.all([
+			const [_, memoryText, quotaExhausted, personal] = await Promise.all([
 				consumeChatRequestPromise,
 				memoryContextPromise,
 				quotaProbePromise,
+				personalizationPromise,
 			]);
 			memoryContextText = memoryText;
 			searchQuotaExhausted = quotaExhausted;
+			personalization = personal;
 		} catch (error) {
 			const data =
 				typeof error === "object" && error !== null && "data" in error
@@ -406,6 +425,7 @@ export async function POST(req: Request) {
 			gatewayOpenAIBaseUrl: gatewayRuntime?.gatewayOpenAIBaseUrl ?? "",
 			userTimezone,
 			memoryContextText,
+			personalization,
 			webSearchContextText,
 			convexToken,
 			chatId: chatId ? (chatId as Id<"chats">) : null,
@@ -423,6 +443,21 @@ export async function POST(req: Request) {
 			userId,
 			openRouterKey,
 		});
+
+		const mcp = await mcpPromise;
+		if (mcp && toolsConfig.supportsTools && mcp.apps.length) {
+			toolsConfig.tools = { ...(toolsConfig.tools ?? {}), ...mcp.tools };
+			toolsConfig.systemPrompt += `\n\nCONNECTED APPS: The user also connected ${mcp.apps
+				.map((app) => `${app.name} (tools named ${app.prefix}__…)`)
+				.join(
+					", ",
+				)}. Use those tools when a request involves these apps, and summarize what you found or did afterwards.`;
+		} else if (mcp) {
+			void mcp.close();
+		}
+		const closeMcp = () => {
+			if (mcp) void mcp.close();
+		};
 
 		const toolRuntime = resolveToolRuntime({
 			modelId,
@@ -511,6 +546,15 @@ export async function POST(req: Request) {
 
 		return streamText({
 			...streamOptions,
+			onFinish: async (event) => {
+				try {
+					await streamOptions.onFinish?.(event);
+				} finally {
+					closeMcp();
+				}
+			},
+			onError: () => closeMcp(),
+			onAbort: () => closeMcp(),
 			// OpenRouter already fails over across the K-AI/Kode chain server-side,
 			// so the SDK's default 2 retries (2s + 4s backoff) mostly add dead air
 			// before the first token when the free tier is rate limited.

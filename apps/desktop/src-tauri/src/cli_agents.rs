@@ -877,6 +877,9 @@ pub enum CliEvent {
     Notice { message: String },
     /// Context the agent reported: tokens in its window now, and the window size.
     Usage { used: Option<u64>, window: Option<u64> },
+    /// Reasoning levels an ACP agent offers for the session's model (its
+    /// "thought_level" config option), as Kode effort names ("low" … "max").
+    Efforts { levels: Vec<String> },
 }
 
 #[derive(Clone, Serialize)]
@@ -916,6 +919,22 @@ pub struct CliRunRequest {
     /// Codex). `None` keeps the CLI's own default.
     #[serde(default)]
     effort: Option<String>,
+    /// Command prefixes the user chose "Always allow" for in this project
+    /// (Claude Code gets them as `Bash(<prefix>:*)`).
+    #[serde(default)]
+    allow_commands: Vec<String>,
+}
+
+/// `Bash(<prefix>:*)` rules for Claude Code's --allowedTools. Prefixes with
+/// characters that could break out of the rule are skipped.
+fn claude_command_rules(prefixes: &[String]) -> Vec<String> {
+    prefixes
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty() && p.len() <= 80)
+        .filter(|p| p.chars().all(|c| c.is_ascii_alphanumeric() || " ._:/@=+-".contains(c)))
+        .map(|p| format!("Bash({p}:*)"))
+        .collect()
 }
 
 /// Codex's names for effort levels (it has no "max").
@@ -1181,9 +1200,13 @@ fn claude_args(req: &CliRunRequest, mcp: &[ResolvedMcp], plugin_dirs: &[String],
     // Print mode can't ask about MCP tools, so it would refuse Kontinue's own.
     // Allow them as Kode's own agent would: starting sub-agents only where
     // edits run without asking; reading threads and models in any mode.
+    let mut allowed = claude_command_rules(&req.allow_commands);
     if mcp.iter().any(|server| server.spec.name == KONTINUE_MCP) {
+        allowed.insert(0, kontinue_allowed_tools(&req.mode));
+    }
+    if !allowed.is_empty() {
         args.push("--allowedTools".to_string());
-        args.push(kontinue_allowed_tools(&req.mode));
+        args.push(allowed.join(","));
     }
     args.extend(req.config.launch_args.iter().cloned());
     args
@@ -1194,7 +1217,7 @@ fn kontinue_allowed_tools(mode: &str) -> String {
     if matches!(mode, "auto_edits" | "design" | "auto" | "full_access") {
         return "mcp__kontinue".to_string();
     }
-    ["list_projects", "list_threads", "search_threads", "list_models", "wait_for_subagents", "checkpoint_kontinue_session"]
+    ["list_projects", "list_threads", "search_threads", "list_models", "wait_for_subagents", "checkpoint_kontinue_session", "remember"]
         .iter()
         .map(|tool| format!("mcp__kontinue__{tool}"))
         .collect::<Vec<_>>()
@@ -2089,6 +2112,18 @@ mod tests {
         let at = codex.iter().position(|a| a == "fork").unwrap();
         assert_eq!(codex[at + 1], "abc");
         assert!(codex_args(&request("codex", false), &[]).contains(&"resume".to_string()));
+    }
+
+    #[test]
+    fn always_allow_rules_reach_claude_code() {
+        let req: CliRunRequest = serde_json::from_value(serde_json::json!({
+            "provider": "claude", "root": "/tmp/project", "prompt": "hi", "sessionId": null, "model": "m",
+            "mode": "supervised", "allowCommands": ["bun test", "npm run build", "evil) Bash(*"]
+        }))
+        .unwrap();
+        let args = claude_args(&req, &[], &[], false);
+        let at = args.iter().position(|a| a == "--allowedTools").unwrap();
+        assert_eq!(args[at + 1], "Bash(bun test:*),Bash(npm run build:*)");
     }
 
     #[test]

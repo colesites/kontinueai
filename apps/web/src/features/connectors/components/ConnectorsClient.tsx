@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { CONNECTORS } from "../lib/connector-catalog";
 import { ConnectorLogo } from "./ConnectorLogo";
+import { McpDirectory } from "./McpDirectory";
 
 export function ConnectorsClient() {
 	const router = useRouter();
@@ -21,13 +22,22 @@ export function ConnectorsClient() {
 		const connector = params.get("connector");
 		const status = params.get("status");
 		if (!connector || !status) return;
+		// Wait for the list: an error can arrive after a sign-in that worked.
+		if (status === "error" && connectors === undefined) return;
 		const def = CONNECTORS.find((c) => c.provider === connector);
 		const name = def?.name ?? connector;
-		if (status === "connected") toast.success(`${name} connected.`);
+		// Microsoft's sign-in page can reload itself and run the flow twice:
+		// one copy connects, the other comes back as an error. If the app was
+		// connected in the last few minutes, the error is that duplicate.
+		const row = connectors?.find((c) => c.provider === connector);
+		const justConnected =
+			row?.connected === true && Date.now() - row.updatedAt < 5 * 60 * 1000;
+		if (status === "connected" || justConnected)
+			toast.success(`${name} connected.`);
 		else if (status === "error")
 			toast.error(`Couldn’t connect ${name}. Try again.`);
 		router.replace("/settings/connectors");
-	}, [params, router]);
+	}, [params, router, connectors]);
 
 	const byProvider = new Map((connectors ?? []).map((c) => [c.provider, c]));
 
@@ -130,6 +140,8 @@ export function ConnectorsClient() {
 						</div>
 					)}
 				</div>
+
+				<McpDirectory />
 			</div>
 		</div>
 	);

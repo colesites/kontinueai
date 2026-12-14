@@ -29,6 +29,7 @@ import { ChatInputContainer } from "./ChatInputContainer";
 // Components
 import { ChatMessageList } from "./ChatMessageList";
 import { ChatStatusView } from "./ChatStatusView";
+import { TemporaryChatNotice, useTemporaryChatCleanup } from "./TemporaryChat";
 
 const MEMORY_LIMIT_ALERT_KEY = "kontinue.memory-limit-alert-shown";
 
@@ -85,6 +86,8 @@ function ChatClientContent() {
 
 	// 1. Data Fetching
 	const chat = useQuery(api.chats.getChat, chatId ? { chatId } : "skip");
+	const isTemporary = chat?.temporary === true;
+	useTemporaryChatCleanup(chatId, isTemporary);
 	const dbMessages = useQuery(
 		api.messages.getMessages,
 		chatId ? { chatId } : "skip",
@@ -222,6 +225,7 @@ function ChatClientContent() {
 
 	return (
 		<div className="relative flex min-h-full flex-col bg-background">
+			{isTemporary ? <TemporaryChatNotice /> : null}
 			<ChatImportStatusBanner
 				isBackgroundImporting={isBackgroundImporting}
 				importFailureMessage={importFailureMessage}

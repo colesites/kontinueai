@@ -251,6 +251,12 @@ export function BrowserTab({
     const observer = new ResizeObserver(() => tick());
     if (hostRef.current) observer.observe(hostRef.current);
     window.addEventListener("resize", tick);
+    // Text size / ⌘+ change the page zoom, which moves the native view.
+    let stopZoom: (() => void) | undefined;
+    void listen("ui-zoom", () => tick()).then((stop) => {
+      if (cancelled) stop();
+      else stopZoom = stop;
+    });
     // The native view paints above the page and would swallow the drag, so
     // hide it while the panel is resized and place it once on release.
     const stopPanelResize = onPanelResize((resizing) => {
@@ -264,6 +270,7 @@ export function BrowserTab({
       cancelled = true;
       observer.disconnect();
       stopPanelResize();
+      stopZoom?.();
       window.removeEventListener("resize", tick);
     };
   }, [active, current, dark, enqueue, label]);

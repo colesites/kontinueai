@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Telescope,
   Terminal,
@@ -39,6 +40,7 @@ import { ProvidersSection } from "./ProvidersSection";
 import { CustomizeSection, type CustomizeTab } from "./CustomizeSection";
 import { UsageSection } from "./UsageSection";
 import { GeneralSection, restoreGeneralDefaults } from "./GeneralSection";
+import { PersonalizationSection } from "./PersonalizationSection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { SnapshotsSection } from "./SnapshotsSection";
 import { ScheduledTasksSection } from "./ScheduledTasksSection";
@@ -79,6 +81,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: "App",
     items: [
       { id: "general", label: "General", description: "Defaults for new Kode threads, chat behaviour and confirmations.", icon: SlidersHorizontal, keywords: "model mode permissions reasoning fast send enter navigator delete version about privacy" },
+      { id: "personalization", label: "Personalization", description: "What Kode knows about you, how it responds, project instructions, memory and saved permissions.", icon: Sparkles, keywords: "about me name custom instructions style concise memory remember forget agents.md claude.md kode.md permissions always allow" },
       { id: "appearance", label: "Appearance", description: "Theme, font, text size and motion.", icon: Palette, keywords: "dark light theme font zoom animation" },
       { id: "shortcuts", label: "Keyboard shortcuts", description: "Every shortcut in the app. Click one to change it.", icon: Keyboard, keywords: "keybindings hotkeys keys" },
       { id: "snapshots", label: "Snapshots", description: "Capture a window and attach it to a new Kode thread.", icon: Camera, keywords: "screenshot screen capture accessibility" },
@@ -126,6 +129,8 @@ const ALIASES: Record<string, SettingsNavTab> = {
   schedule: "scheduled",
   git: "source-control",
   worktrees: "storage",
+  memory: "personalization",
+  permissions: "personalization",
 };
 
 function normalizeTab(tab: string | undefined): SettingsNavTab {
@@ -286,6 +291,7 @@ export function SettingsView({ onBack, initialTab }: SettingsViewProps) {
             <p className="mt-1 text-body text-muted-foreground">{current.description}</p>
           </header>
           {active === "general" && <GeneralSection />}
+          {active === "personalization" && <PersonalizationSection />}
           {active === "appearance" && <AppearanceSection />}
           {active === "shortcuts" && <ShortcutsSection />}
           {active === "snapshots" && <SnapshotsSection onOpenShortcuts={() => setActive("shortcuts")} />}

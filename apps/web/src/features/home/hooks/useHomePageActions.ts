@@ -53,6 +53,8 @@ export function useHomePageActions() {
 	const [imageSize, setImageSize] = useState<string | null>(null);
 	const [agentId, setAgentId] = useState<string | null>(null);
 	const [isCreatingChat, setIsCreatingChat] = useState(false);
+	// Temporary chat: not in history, search or memory; deleted when you leave.
+	const [temporary, setTemporary] = useState(false);
 	const [importModalOpen, setImportModalOpen] = useState(false);
 	const [importUrl, setImportUrl] = useState("");
 	const [isImporting, setIsImporting] = useState(false);
@@ -104,6 +106,7 @@ export function useHomePageActions() {
 					provider,
 					importMethod: "manual",
 					messages: [],
+					...(temporary ? { temporary: true } : {}),
 				});
 
 				if (files?.length) {
@@ -144,6 +147,7 @@ export function useHomePageActions() {
 			router,
 			selectedModel,
 			isPaidPlan,
+			temporary,
 			webSearchEnabled,
 		],
 	);
@@ -223,6 +227,8 @@ export function useHomePageActions() {
 		setAgentId,
 		isCreatingChat,
 		startChatFromPrompt,
+		temporary,
+		setTemporary,
 		importModalOpen,
 		setImportModalOpen,
 		importUrl,

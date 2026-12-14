@@ -2,6 +2,7 @@
 
 import { useUser } from "@clerk/nextjs";
 import { cn } from "@repo/ui/lib/utils";
+import { Ghost } from "lucide-react";
 import { ChatInput } from "../../features/chat/components/ChatInput";
 import { HomeIntroSection } from "../../features/home/components/HomeIntroSection";
 import { useHomePageActions } from "../../features/home/hooks/useHomePageActions";
@@ -24,6 +25,8 @@ export default function HomePage() {
 		setAgentId,
 		isCreatingChat,
 		startChatFromPrompt,
+		temporary,
+		setTemporary,
 		importModalOpen,
 		setImportModalOpen,
 		importUrl,
@@ -68,6 +71,28 @@ export default function HomePage() {
 						)}
 					>
 						<div className="pointer-events-auto relative mx-auto w-full max-w-3xl">
+							<div className="mb-2 flex items-center justify-end gap-2 px-1">
+								{temporary ? (
+									<span className="text-xs text-muted-foreground">
+										Not saved to history or memory. Deleted when you leave.
+									</span>
+								) : null}
+								<button
+									type="button"
+									aria-pressed={temporary}
+									onClick={() => setTemporary(!temporary)}
+									title="Temporary chat"
+									className={cn(
+										"inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+										temporary
+											? "bg-foreground text-background"
+											: "surface-inset text-muted-foreground hover:text-foreground",
+									)}
+								>
+									<Ghost className="size-3.5" />
+									Temporary
+								</button>
+							</div>
 							{/* Massive Glow Effect */}
 							<div className="pointer-events-none absolute -z-10 bg-primary/25 blur-[80px] transition-all duration-500 max-lg:-bottom-4 max-lg:left-0 max-lg:h-[200px] max-lg:w-full lg:left-1/2 lg:top-1/2 lg:h-[250px] lg:w-[120%] lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-[100%] lg:blur-[120px]" />
 

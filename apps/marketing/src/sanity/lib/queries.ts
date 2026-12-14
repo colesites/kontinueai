@@ -12,7 +12,7 @@ const postCardFields = /* groq */ `
 	"readMins": round(length(pt::text(body)) / 1200),
 	mainImage{ ..., "lqip": asset->metadata.lqip },
 	seo,
-	"author": author->{ name, role, image, bio, x, linkedin, "slug": slug.current },
+	// "author": author->{ name, role, image, bio, x, linkedin, "slug": slug.current },
 	"categories": categories[]->{ title, "slug": slug.current }
 `;
 
@@ -40,7 +40,7 @@ export const POST_QUERY = defineQuery(`
 			"noIndex": seo.noIndex == true
 		},
 		body,
-		"author": author->{ name, role, image, bio, x, linkedin, "slug": slug.current },
+		// "author": author->{ name, role, image, bio, x, linkedin, "slug": slug.current },
 		"categories": categories[]->{ title, "slug": slug.current }
 	}
 `);

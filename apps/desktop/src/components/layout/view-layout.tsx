@@ -4,6 +4,7 @@ import { getScheduledPrompts, idleFor, useScheduledPrompts } from "@/lib/kode-sc
 import HomeView from "@/components/view/HomeView";
 import CanvasView from "@/components/view/CanvasView";
 import TasksView from "@/components/view/TasksView";
+import AssistantView from "@/components/view/AssistantView";
 import KodeView from "@/components/view/KodeView";
 import { useImportSyncDeps } from "@/components/kode/ImportedChatBar";
 import { useImportBackgroundSync } from "@/lib/kode-import-sync";
@@ -17,6 +18,7 @@ import { RunNotifications } from "./RunNotifications";
 import { ViewErrorBoundary } from "./ViewErrorBoundary";
 import { GlobalShortcuts } from "./GlobalShortcuts";
 import { MenuBridge } from "./MenuBridge";
+import { KodePersonalSync } from "@/lib/kode-personal-sync";
 import { UpdateDialog } from "./UpdateDialog";
 import { CommandPalette } from "./CommandPalette";
 import { useAutoArchive } from "@/lib/kode-auto-archive";
@@ -72,6 +74,8 @@ const ViewLayout = ({ panelOpen, onPanelChange }: ViewLayoutProps) => {
           <CanvasView />
         ) : activeTab === "tasks" ? (
           <TasksView />
+        ) : activeTab === "assistant" ? (
+          <AssistantView />
         ) : (
           <KodeView panelOpen={panelOpen} onPanelChange={onPanelChange} />
         )}
@@ -81,6 +85,7 @@ const ViewLayout = ({ panelOpen, onPanelChange }: ViewLayoutProps) => {
       <KodeRemoteHost />
       <GlobalShortcuts />
       <MenuBridge />
+      <KodePersonalSync />
       <UpdateDialog />
       <CommandPalette />
     </>

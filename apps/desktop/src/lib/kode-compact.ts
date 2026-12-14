@@ -165,6 +165,9 @@ export async function compactHistory(
 /** Tool results kept whole however full the context gets (the latest ones). */
 const KEEP_RECENT_TOOL_RESULTS = 8;
 const TRIMMED_HEAD = 400;
+/** Token saver: results kept whole, and how many older ones are cut at once. */
+const SAVER_KEEP_RECENT = 4;
+const SAVER_BATCH = 6;
 const TRIM_NOTE = "\n…[earlier tool output trimmed to keep the conversation within its context budget. Run the tool again if you need it.]";
 
 /**
@@ -179,7 +182,27 @@ const TRIM_NOTE = "\n…[earlier tool output trimmed to keep the conversation wi
 export function trimToolResults(
   messages: { role: string; content?: unknown }[],
   budget: number,
+  options: { saver?: boolean } = {},
 ): number {
+  // Token saver: don't wait for the budget. Once SAVER_BATCH results have
+  // piled up beyond the latest few, collapse all of them at once. In batches,
+  // not one per step: each trim changes earlier messages, and the provider's
+  // prompt cache only survives up to the first changed message.
+  if (options.saver) {
+    const toolIndexes = messages.flatMap((m, i) => (m.role === "tool" ? [i] : []));
+    const older = toolIndexes.slice(0, Math.max(0, toolIndexes.length - SAVER_KEEP_RECENT));
+    const pending = older.filter((i) => {
+      const c = messages[i].content;
+      return typeof c === "string" && c.length > TRIMMED_HEAD + TRIM_NOTE.length && !c.endsWith(TRIM_NOTE);
+    });
+    if (pending.length >= SAVER_BATCH) {
+      for (const index of pending) {
+        const message = messages[index];
+        message.content = (message.content as string).slice(0, TRIMMED_HEAD) + TRIM_NOTE;
+      }
+      return pending.length + trimToolResults(messages, budget);
+    }
+  }
   const size = () => {
     let chars = 0;
     for (const m of messages) chars += typeof m.content === "string" ? m.content.length : JSON.stringify(m.content ?? "").length;

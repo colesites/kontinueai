@@ -12,7 +12,7 @@
 //
 // Tools: checkpoint_kontinue_session, list_projects, list_threads,
 // search_threads, start_thread, message_thread, handoff_context, list_models,
-// run_subagents, wait_for_subagents.
+// run_subagents, wait_for_subagents, remember.
 //
 // Sub-agents: Kode attaches this server to the main agent's turn with
 // KODE_PARENT_CHAT_ID (and KODE_PROJECT_ROOT) set, so the group shows under
@@ -100,6 +100,15 @@ pub(crate) fn tool_list() -> Value {
             "Wait for sub-agents started by run_subagents and get their status, or their results once they finish. Call again while they are still running.",
             json!({ "id": s("The id run_subagents returned."), "wait_seconds": { "type": "number", "description": format!("How long to wait in seconds, up to {} (default).", max_wait_secs()) } }),
             &["id"],
+        ),
+        tool(
+            "remember",
+            "Save a short fact to Kontinue's memory so future chats (with any model) know it: a lasting preference of the user, or a fact about this project. One sentence. Use it when the user says \"remember\" or states a preference that should last. Not for secrets or one-off task details.",
+            json!({
+                "text": s("The fact, as one short sentence."),
+                "scope": { "type": "string", "enum": ["project", "global"], "description": "project (default): only this project. global: every chat (about the user themselves)." },
+            }),
+            &["text"],
         ),
         tool(
             "handoff_context",
@@ -215,6 +224,16 @@ pub(crate) fn call_tool(name: &str, args: &Value, state: &Value) -> Result<Strin
             }
             let id = queue(json!({ "type": "message_thread", "threadId": thread, "message": message }))?;
             Ok(format!("Queued ({id}). Kontinue will send it to the thread."))
+        }
+        "remember" => {
+            let text = arg(args, "text").map(str::trim).filter(|t| !t.is_empty()).ok_or("text is required")?;
+            let global = arg(args, "scope") == Some("global");
+            let project = std::env::var("KODE_PROJECT_ROOT").ok().filter(|v| !v.is_empty());
+            let chat = std::env::var("KODE_PARENT_CHAT_ID").ok().filter(|v| !v.is_empty());
+            let scope = if global || project.is_none() { "global" } else { "project" };
+            let text: String = text.chars().take(500).collect();
+            let id = queue(json!({ "type": "remember", "text": text, "scope": scope, "projectPath": project, "chatId": chat }))?;
+            Ok(format!("Queued ({id}). Kontinue will save it to memory ({}).", if scope == "global" { "all chats" } else { "this project" }))
         }
         "list_models" => {
             let models = state.get("models").cloned().unwrap_or_else(|| json!([]));

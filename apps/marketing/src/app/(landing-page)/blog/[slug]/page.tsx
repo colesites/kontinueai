@@ -1,6 +1,9 @@
 "use bun";
 
-import { ArrowLeft, Linkedin } from "lucide-react";
+import {
+	ArrowLeft,
+	// Linkedin,
+} from "lucide-react";
 import type { Metadata } from "swift-rust";
 import Link from "swift-rust/link";
 import { notFound } from "swift-rust/router";
@@ -27,6 +30,7 @@ import type { Post, PostCard, PostComment } from "@/sanity/lib/types";
 
 type Props = { params: Promise<{ slug: string }> };
 
+/*
 function initialsOf(name?: string): string {
 	if (!name) return "K";
 	return name
@@ -36,6 +40,7 @@ function initialsOf(name?: string): string {
 		.join("")
 		.toUpperCase();
 }
+*/
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
 	const { slug } = await params;
@@ -70,13 +75,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 	});
 	return {
 		...base,
-		authors: post.author?.name ? [{ name: post.author.name }] : undefined,
+		// authors: post.author?.name ? [{ name: post.author.name }] : undefined,
 		openGraph: {
 			...base.openGraph,
 			type: "article",
 			publishedTime: post.publishedAt,
 			modifiedTime: post.modifiedAt,
-			authors: post.author?.name ? [post.author.name] : undefined,
+			// authors: post.author?.name ? [post.author.name] : undefined,
 			section: post.categories?.[0]?.title,
 			tags: post.categories?.map((category) => category.title),
 		},
@@ -135,7 +140,7 @@ export default async function ArticlePage({ params }: Props) {
 
 	if (!post) notFound();
 
-	const author = post.author;
+	// const author = post.author;
 	const category = post.categories?.[0]?.title;
 	const minutes = readingTime(post.body);
 	const tocItems = extractHeadings(post.body);
@@ -148,7 +153,7 @@ export default async function ArticlePage({ params }: Props) {
 				.auto("format")
 				.url()
 		: undefined;
-	const authorName = author?.name ?? "Kontinue AI";
+	// const authorName = author?.name ?? "Kontinue AI";
 
 	return (
 		<article className="relative px-5 pt-32 pb-24 lg:pt-40">
@@ -159,8 +164,8 @@ export default async function ArticlePage({ params }: Props) {
 					description: post.excerpt,
 					path: `/blog/${post.slug}`,
 					image: schemaImage,
-					authorName,
-					authorSlug: author?.slug,
+					// authorName,
+					// authorSlug: author?.slug,
 					publishedAt: post.publishedAt,
 					modifiedAt: post.modifiedAt,
 				})}
@@ -208,7 +213,7 @@ export default async function ArticlePage({ params }: Props) {
 					)}
 
 					{/* author + social links */}
-					<div className="mt-8 flex items-center justify-between gap-4 border-y border-border py-5">
+					{/* <div className="mt-8 flex items-center justify-between gap-4 border-y border-border py-5">
 						<div className="flex items-center gap-3.5">
 							{author?.image ? (
 								<Image
@@ -270,7 +275,7 @@ export default async function ArticlePage({ params }: Props) {
 								)}
 							</div>
 						)}
-					</div>
+					</div> */}
 				</div>
 
 				{/* hero */}
@@ -331,7 +336,7 @@ export default async function ArticlePage({ params }: Props) {
 						</div>
 
 						{/* written by */}
-						{author && (
+						{/* {author && (
 							<div className="mt-14 rounded-2xl border border-border bg-card p-7">
 								<p className="font-mono text-[0.72rem] uppercase tracking-[0.2em] text-muted-foreground">
 									Written by
@@ -382,7 +387,7 @@ export default async function ArticlePage({ params }: Props) {
 									</div>
 								</div>
 							</div>
-						)}
+						)} */}
 
 						{/* comments section */}
 						<CommentsSection postId={post._id} initialComments={comments} />

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::path::{Component, PathBuf};
 use tauri::ipc::Channel;
 
+mod checkpoint;
 mod kode_import;
 mod kode_hooks;
 mod kode_mcp_server;
@@ -2258,6 +2259,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             menu::menu_set_accelerators,
+            menu::ui_set_text_scale,
+            checkpoint::kode_checkpoint_create,
+            checkpoint::kode_checkpoint_restore,
             remote_host::kode_keep_awake,
             remote_host::kode_computer_name,
             kode_chat,

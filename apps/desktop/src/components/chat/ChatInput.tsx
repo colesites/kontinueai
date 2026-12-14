@@ -292,6 +292,9 @@ type ChatInputProps = {
   resolvedContextWindow?: number | null;
   onChatReasoningChange?: (next: KodeEffort | "off") => void;
   onChatContextWindowChange?: (next: number) => void;
+  /** Kode: this chat's Ultra switch (see kode-ultra.ts). */
+  chatUltra?: boolean;
+  onChatUltraChange?: (next: boolean) => void;
   onOpenConnectors?: () => void;
   onOpenAgents?: () => void;
   selectedAgentId?: string | null;
@@ -439,6 +442,8 @@ export function ChatInput({
   resolvedContextWindow,
   onChatReasoningChange,
   onChatContextWindowChange,
+  chatUltra,
+  onChatUltraChange,
   onOpenConnectors,
   onOpenAgents: _onOpenAgents,
   selectedAgentId: controlledAgentId,
@@ -1904,6 +1909,8 @@ export function ChatInput({
                   resolvedWindow={resolvedContextWindow}
                   onReasoningChange={onChatReasoningChange}
                   onContextWindowChange={onChatContextWindowChange}
+                  ultra={chatUltra}
+                  onUltraChange={onChatUltraChange}
                   reasoningEnabled={reasoningEnabled}
                   onReasoningToggle={onReasoningToggle}
                 />

@@ -81,7 +81,9 @@ export function NotificationsBell() {
 								? "/tasks"
 								: n.chatId
 									? `/chat/${n.chatId as Id<"chats">}`
-									: "#";
+									: n.type === "system"
+										? "/assistant"
+										: "#";
 							return (
 								<Link
 									key={n._id}

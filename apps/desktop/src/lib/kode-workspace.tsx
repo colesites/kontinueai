@@ -76,7 +76,7 @@ export type KodeChat = {
 };
 
 /** Home, Canvas and Tasks share the Home sidebar; Kode has its own. */
-export type KodeTab = "home" | "canvas" | "tasks" | "kode";
+export type KodeTab = "home" | "canvas" | "tasks" | "assistant" | "kode";
 
 export type KodeImportInput = {
   title: string;
@@ -95,6 +95,7 @@ export type KodeImportInput = {
 
 export type SettingsNavTab =
   | "general"
+  | "personalization"
   | "appearance"
   | "usage"
   | "models"
@@ -177,7 +178,8 @@ type KodeWorkspaceContextValue = {
   togglePinChat: (chatId: string, pinned: boolean) => Promise<void>;
   archiveChat: (chatId: string, archived: boolean) => Promise<void>;
   archiveKodeChat: (chatId: string, archived: boolean) => Promise<void>;
-  deleteChat: (chatId: string, kind?: "home" | "kode") => Promise<void>;
+  /** `confirm: false` skips Settings' delete confirmation (temporary chats). */
+  deleteChat: (chatId: string, kind?: "home" | "kode", options?: { confirm?: boolean }) => Promise<void>;
   /** Archived chats from both Chat and Kode (Settings → Data). */
   archivedChats: { id: string; title: string; updatedAt: number; kind: "home" | "kode" }[];
   setChatArchived: (chatId: string, kind: "home" | "kode", archived: boolean) => Promise<void>;
@@ -489,7 +491,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
   const newChat = useCallback((projectId: string | null = null) => {
     if (activeTab !== "kode") {
       setActiveHomeChatId(null);
-      if (activeTab === "canvas" || activeTab === "tasks") {
+      if (activeTab === "canvas" || activeTab === "tasks" || activeTab === "assistant") {
         setActiveTab("home");
       }
     } else {
@@ -501,7 +503,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
   const selectChat = useCallback((chatId: string) => {
     if (activeTab !== "kode") {
       setActiveHomeChatId(chatId);
-      if (activeTab === "canvas" || activeTab === "tasks") {
+      if (activeTab === "canvas" || activeTab === "tasks" || activeTab === "assistant") {
         setActiveTab("home");
       }
     } else {
@@ -677,9 +679,9 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const deleteChat = useCallback(
-    async (chatId: string, kind?: "home" | "kode") => {
+    async (chatId: string, kind?: "home" | "kode", options?: { confirm?: boolean }) => {
       // Settings → General → Confirmations.
-      if (getSettings().confirmDelete) {
+      if (getSettings().confirmDelete && options?.confirm !== false) {
         const ok = await ask("Delete this chat and its history? This can't be undone.", {
           title: "Delete chat",
           kind: "warning",

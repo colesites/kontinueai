@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { PLAN_DEFINITIONS } from "@repo/core/plan-config";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import { getPersistedPlanTier } from "../lib/plan";
 import {
 	getMonthlyAutomaticImportLimit,
@@ -112,6 +112,7 @@ export const createChat = mutation({
 		provider: v.string(),
 		sourceUrl: v.optional(v.string()),
 		importMethod: v.union(v.literal("automatic"), v.literal("manual")),
+		temporary: v.optional(v.boolean()),
 		messages: v.array(
 			v.object({
 				role: v.union(
@@ -178,6 +179,7 @@ export const createChat = mutation({
 			ownerId: user._id,
 			title: args.title,
 			archived: false,
+			...(args.temporary ? { temporary: true } : {}),
 			lastMessageAt: now,
 			createdAt: now,
 			updatedAt: now,
@@ -440,7 +442,7 @@ export const getUserChats = query({
 			.withIndex("by_owner", (q) => q.eq("ownerId", user._id))
 			.collect();
 
-		return chats.sort(sortChatsForSidebar);
+		return chats.filter((chat) => !chat.temporary).sort(sortChatsForSidebar);
 	},
 });
 
@@ -769,7 +771,7 @@ export const searchChats = query({
 					chat: Doc<"chats">;
 					score: number;
 					matchedContent: string[];
-				} => data.chat !== null,
+				} => data.chat !== null && !data.chat.temporary,
 			)
 			.sort((a, b) => {
 				const pinSort = sortChatsForSidebar(a.chat, b.chat);
@@ -824,5 +826,30 @@ export const getSharedConversation = query({
 			...conversation,
 			messages,
 		};
+	},
+});
+
+// Hourly: delete temporary chats nobody has touched for a day (the web app
+// deletes them as you leave; this catches closed tabs).
+export const cleanupTemporaryChats = internalMutation({
+	args: {},
+	returns: v.null(),
+	handler: async (ctx) => {
+		const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+		const stale = await ctx.db
+			.query("chats")
+			.withIndex("by_temporary_updated", (q) =>
+				q.eq("temporary", true).lt("updatedAt", cutoff),
+			)
+			.take(50);
+		for (const chat of stale) {
+			const messages = await ctx.db
+				.query("messages")
+				.withIndex("by_chat", (q) => q.eq("chatId", chat._id))
+				.take(500);
+			for (const message of messages) await ctx.db.delete(message._id);
+			if (messages.length < 500) await ctx.db.delete(chat._id);
+		}
+		return null;
 	},
 });

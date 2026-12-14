@@ -16,15 +16,23 @@ import { SettingsAccountPanel } from "../../../features/settings/components/Sett
 import { SettingsContactCards } from "../../../features/settings/components/SettingsContactCards";
 import { SettingsDataPanel } from "../../../features/settings/components/SettingsDataPanel";
 import { SettingsMemoryPanel } from "../../../features/settings/components/SettingsMemoryPanel";
+import { SettingsPersonalizationPanel } from "../../../features/settings/components/SettingsPersonalizationPanel";
 import { SettingsProfileSidebar } from "../../../features/settings/components/SettingsProfileSidebar";
 import { SettingsReferralPanel } from "../../../features/settings/components/SettingsReferralPanel";
 import { usePlanTier } from "../../../lib/use-plan-tier";
 
-type SettingsTab = "account" | "invite" | "memory" | "data" | "contact";
+type SettingsTab =
+	| "account"
+	| "invite"
+	| "personalization"
+	| "memory"
+	| "data"
+	| "contact";
 
 const TABS: { id: SettingsTab; label: string }[] = [
 	{ id: "account", label: "Account" },
 	{ id: "invite", label: "Invite" },
+	{ id: "personalization", label: "Personalization" },
 	{ id: "memory", label: "Memory" },
 	{ id: "data", label: "Data" },
 	{ id: "contact", label: "Contact" },
@@ -144,6 +152,8 @@ export default function SettingsPage() {
 							/>
 						) : activeTab === "invite" ? (
 							<SettingsReferralPanel />
+						) : activeTab === "personalization" ? (
+							<SettingsPersonalizationPanel />
 						) : activeTab === "memory" ? (
 							<SettingsMemoryPanel />
 						) : activeTab === "data" ? (

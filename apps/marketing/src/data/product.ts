@@ -9,7 +9,10 @@ import {
 	PLAN_TIERS,
 	type PlanTier,
 } from "@repo/core/plan-tier";
-import { kodeDesktopSummary } from "@repo/core/pricing-comparison";
+import {
+	assistantSummary,
+	kodeDesktopSummary,
+} from "@repo/core/pricing-comparison";
 
 export type ProductPlanId = PlanTier;
 
@@ -43,6 +46,7 @@ export interface ProductPlan {
 		storedFileBytes: number;
 		memoryBytes: number;
 		kodeDesktop: string;
+		assistant: string | false;
 		canvas: boolean;
 	};
 	features: string[];
@@ -78,11 +82,11 @@ export const product = {
 		website: "https://kontinueai.com",
 		appUrl: "https://chat.kontinueai.com",
 		productCategory: "AI platform and AI assistant",
-		founder: {
-			name: "Aderibigbe Adedamola",
-			role: "Founder",
-			bio: null,
-		},
+		// founder: {
+		// 	name: "Aderibigbe Adedamola",
+		// 	role: "Founder",
+		// 	bio: null,
+		// },
 		market: "Global",
 		foundedDate: null,
 		headquarters: null,
@@ -192,6 +196,7 @@ function productPlan(id: ProductPlanId): ProductPlan {
 			storedFileBytes: definition.storedFilesBytes,
 			memoryBytes: definition.memoryBytes,
 			kodeDesktop: kodeDesktopSummary(id),
+			assistant: assistantSummary(id),
 			canvas: definition.canvas,
 		},
 	};

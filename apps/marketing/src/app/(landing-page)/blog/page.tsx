@@ -41,16 +41,16 @@ type CoverData = {
 	badge?: string;
 	meta: string;
 	title: string;
-	authorInitials: string;
-	authorName: string;
+	// authorInitials: string;
+	// authorName: string;
 	date?: string;
 };
 
 type WeekData = {
 	href: string;
 	title: string;
-	authorInitials: string;
-	authorName: string;
+	// authorInitials: string;
+	// authorName: string;
 	readLabel: string;
 };
 
@@ -63,6 +63,7 @@ type StoryData = {
 };
 type ReadItem = { title: string; meta: string; href?: string };
 
+/*
 function initialsOf(name?: string): string {
 	if (!name) return "K";
 	return name
@@ -72,6 +73,7 @@ function initialsOf(name?: string): string {
 		.join("")
 		.toUpperCase();
 }
+*/
 
 function minsOf(post: PostCard): number {
 	return Math.max(1, post.readMins ?? 1);
@@ -94,6 +96,7 @@ const PINNED_COVER_SLUG =
 // Presentational pieces
 // ---------------------------------------------------------------------------
 
+/*
 function Avatar({
 	initials,
 	className,
@@ -112,6 +115,7 @@ function Avatar({
 		</span>
 	);
 }
+*/
 
 function CoverCard({ data }: { data: CoverData }) {
 	return (
@@ -159,18 +163,18 @@ function CoverCard({ data }: { data: CoverData }) {
 				<h2 className="font-display mt-5 max-w-xl text-3xl leading-[1.05] text-white sm:text-4xl">
 					{data.title}
 				</h2>
-				<div className="mt-6 flex items-center gap-3">
-					<Avatar
-						initials={data.authorInitials}
-						className="size-9 bg-brand text-xs text-white"
-					/>
-					<span className="text-sm font-medium text-white">
-						{data.authorName}
-					</span>
-					{data.date && (
-						<span className="text-sm text-white/55">· {data.date}</span>
-					)}
-				</div>
+				{data.date && (
+					<div className="mt-6 flex items-center gap-3">
+						{/* <Avatar
+							initials={data.authorInitials}
+							className="size-9 bg-brand text-xs text-white"
+						/>
+						<span className="text-sm font-medium text-white">
+							{data.authorName}
+						</span> */}
+						<span className="text-sm text-white/70">{data.date}</span>
+					</div>
+				)}
 			</div>
 		</Link>
 	);
@@ -195,12 +199,12 @@ function WeekCard({ data }: { data: WeekData }) {
 				{data.title}
 			</h3>
 			<div className="relative mt-auto flex items-center gap-3 pt-8">
-				<Avatar
+				{/* <Avatar
 					initials={data.authorInitials}
 					className="size-9 bg-white/25 text-xs text-white"
 				/>
-				<span className="text-sm font-medium">{data.authorName}</span>
-				<span className="text-sm text-white/60">· {data.readLabel}</span>
+				<span className="text-sm font-medium">{data.authorName}</span> */}
+				<span className="text-sm text-white/75">{data.readLabel}</span>
 			</div>
 		</Link>
 	);
@@ -244,7 +248,7 @@ export default async function BlogIndexPage() {
 	const mostReadPosts = byViews.slice(0, 3);
 
 	// Writer in focus = author of the most-viewed post that has an author.
-	const focusAuthor = byViews.find((post) => post.author?.name)?.author;
+	// const focusAuthor = byViews.find((post) => post.author?.name)?.author;
 
 	const cover: CoverData | null = coverPost
 		? {
@@ -253,8 +257,8 @@ export default async function BlogIndexPage() {
 				badge: categoryOf(coverPost),
 				meta: `${minsOf(coverPost)} min read`,
 				title: coverPost.title,
-				authorInitials: initialsOf(coverPost.author?.name),
-				authorName: coverPost.author?.name ?? "Kontinue AI",
+				// authorInitials: initialsOf(coverPost.author?.name),
+				// authorName: coverPost.author?.name ?? "Kontinue AI",
 				date: coverPost.publishedAt
 					? formatDate(coverPost.publishedAt)
 					: undefined,
@@ -265,9 +269,9 @@ export default async function BlogIndexPage() {
 		? {
 				href: `/blog/${weekPost.slug}`,
 				title: weekPost.title,
-				authorInitials: initialsOf(weekPost.author?.name),
-				authorName: weekPost.author?.name ?? "Kontinue AI",
-				readLabel: `${minsOf(weekPost)} min`,
+				// authorInitials: initialsOf(weekPost.author?.name),
+				// authorName: weekPost.author?.name ?? "Kontinue AI",
+				readLabel: `${minsOf(weekPost)} min read`,
 			}
 		: null;
 
@@ -369,45 +373,38 @@ export default async function BlogIndexPage() {
 				)}
 
 				{/* ===== Most read + Writer in focus ===== */}
-				{(mostRead.length > 0 || focusAuthor) && (
-					<div
-						className={cn(
-							"mt-5 grid gap-5",
-							mostRead.length > 0 && focusAuthor && "lg:grid-cols-2",
-						)}
-					>
-						{mostRead.length > 0 && (
-							<div className="rounded-2xl border border-border bg-card p-7 lg:p-8">
-								<p className="eyebrow">Most read this month</p>
-								<ol className="mt-5">
-									{mostRead.map((item, index) => (
-										<li
-											key={item.title}
-											className="border-t border-border first:border-t-0"
+				{mostRead.length > 0 && (
+					<div className="mt-5 grid gap-5">
+						<div className="rounded-2xl border border-border bg-card p-7 lg:p-8">
+							<p className="eyebrow">Most read this month</p>
+							<ol className="mt-5">
+								{mostRead.map((item, index) => (
+									<li
+										key={item.title}
+										className="border-t border-border first:border-t-0"
+									>
+										<Link
+											href={item.href ?? "/blog"}
+											className="group flex items-baseline gap-5 py-5 first:pt-1"
 										>
-											<Link
-												href={item.href ?? "/blog"}
-												className="group flex items-baseline gap-5 py-5 first:pt-1"
-											>
-												<span className="font-mono text-lg tabular-nums text-brand/35">
-													{String(index + 1).padStart(2, "0")}
-												</span>
-												<div>
-													<h4 className="font-display text-lg leading-snug">
-														{item.title}
-													</h4>
-													<p className="mt-1 font-mono text-[0.7rem] uppercase tracking-[0.18em] text-muted-foreground">
-														{item.meta}
-													</p>
-												</div>
-											</Link>
-										</li>
-									))}
-								</ol>
-							</div>
-						)}
+											<span className="font-mono text-lg tabular-nums text-brand/35">
+												{String(index + 1).padStart(2, "0")}
+											</span>
+											<div>
+												<h4 className="font-display text-lg leading-snug">
+													{item.title}
+												</h4>
+												<p className="mt-1 font-mono text-[0.7rem] uppercase tracking-[0.18em] text-muted-foreground">
+													{item.meta}
+												</p>
+											</div>
+										</Link>
+									</li>
+								))}
+							</ol>
+						</div>
 
-						{focusAuthor && (
+						{/* {focusAuthor && (
 							<div className="flex flex-col rounded-2xl border border-border bg-card p-7 lg:p-8">
 								<p className="eyebrow">Writer in focus</p>
 								<div className="mt-6 flex items-center gap-4">
@@ -456,7 +453,7 @@ export default async function BlogIndexPage() {
 									<ArrowRight className="size-4" />
 								</Link>
 							</div>
-						)}
+						)} */}
 					</div>
 				)}
 

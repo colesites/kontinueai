@@ -9,7 +9,10 @@ import {
 } from "@/components/marketing/PagePrimitives";
 import { product } from "@/data/product";
 import { pageMetadata } from "@/lib/metadata";
-import { founderSchema, organizationSchema } from "@/lib/structured-data";
+import {
+	// founderSchema,
+	organizationSchema,
+} from "@/lib/structured-data";
 
 export const metadata: Metadata = pageMetadata({
 	title: "About Kontinue AI | A Multi-Model AI Platform",
@@ -21,7 +24,7 @@ export const metadata: Metadata = pageMetadata({
 const facts = [
 	["Company", product.company.name],
 	["Product category", product.company.productCategory],
-	["Founder", product.company.founder.name],
+	// ["Founder", product.company.founder.name],
 	["Market", product.company.market],
 	["Website", product.company.website],
 ];
@@ -32,7 +35,7 @@ export default function AboutPage() {
 			<JsonLd
 				data={[
 					organizationSchema,
-					{ "@context": "https://schema.org", ...founderSchema },
+					// { "@context": "https://schema.org", ...founderSchema },
 				]}
 			/>
 			<PageHero
@@ -84,7 +87,7 @@ export default function AboutPage() {
 				description="People increasingly use several AI products, but their project history remains fragmented. Kontinue AI treats the conversation as something users should be able to bring forward, while building a native Kontinue experience around that portability."
 			/>
 
-			<ContentSection
+			{/* <ContentSection
 				tone="dark"
 				eyebrow="Founder"
 				title={product.company.founder.name}
@@ -96,7 +99,7 @@ export default function AboutPage() {
 				>
 					View founder and author profile
 				</Link>
-			</ContentSection>
+			</ContentSection> */}
 
 			<ContentSection eyebrow="Company facts" title="Kontinue AI at a glance">
 				<dl className="mt-12 grid gap-px overflow-hidden rounded-[1.4rem] border border-border bg-border sm:grid-cols-2 lg:grid-cols-3">

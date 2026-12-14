@@ -26,7 +26,16 @@ export type PlanDefinition = {
 	// Reference images per Canvas generation. The model's own cap still applies
 	// (see `maxReferenceImages` in canvas-models).
 	canvasReferenceImages: number;
+	// Assistant: morning briefs and approve-to-run suggestions from connected
+	// apps. Paid plans only.
+	assistant: boolean;
+	// Shortest gap between the Assistant's daytime checks, in hours (checks run
+	// 7am to 9pm local). null: briefs only, no checks through the day.
+	assistantCheckEveryHours: number | null;
 };
+
+// Check intervals the Assistant offers (hours). Plans set the shortest allowed.
+export const ASSISTANT_CHECK_HOURS = [1, 2, 4, 8] as const;
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -54,6 +63,8 @@ export const PLAN_DEFINITIONS: Record<PlanTier, PlanDefinition> = {
 		liveVoiceMinutes: 0,
 		canvas: false,
 		canvasReferenceImages: 0,
+		assistant: false,
+		assistantCheckEveryHours: null,
 	},
 	starter: {
 		name: "Starter",
@@ -77,6 +88,8 @@ export const PLAN_DEFINITIONS: Record<PlanTier, PlanDefinition> = {
 		liveVoiceMinutes: 0,
 		canvas: false,
 		canvasReferenceImages: 0,
+		assistant: true,
+		assistantCheckEveryHours: null,
 	},
 	plus: {
 		name: "Plus",
@@ -100,6 +113,8 @@ export const PLAN_DEFINITIONS: Record<PlanTier, PlanDefinition> = {
 		liveVoiceMinutes: 0,
 		canvas: false,
 		canvasReferenceImages: 0,
+		assistant: true,
+		assistantCheckEveryHours: 4,
 	},
 	pro: {
 		name: "Pro",
@@ -123,6 +138,8 @@ export const PLAN_DEFINITIONS: Record<PlanTier, PlanDefinition> = {
 		liveVoiceMinutes: 30,
 		canvas: true,
 		canvasReferenceImages: 4,
+		assistant: true,
+		assistantCheckEveryHours: 2,
 	},
 	max: {
 		name: "Max",
@@ -151,6 +168,8 @@ export const PLAN_DEFINITIONS: Record<PlanTier, PlanDefinition> = {
 		liveVoiceMinutes: 120,
 		canvas: true,
 		canvasReferenceImages: 8,
+		assistant: true,
+		assistantCheckEveryHours: 1,
 	},
 };
 
@@ -219,6 +238,7 @@ export function getPlanCardHighlights(tier: PlanTier): string[] {
 				`${count(plan.monthlyRequests.kai)} K-AI requests per month`,
 				`${count(plan.monthlyRequests.basic)} Basic-model requests per month`,
 				`${count(plan.aiUsageCredits)} AI usage credits`,
+				"Assistant with a daily morning brief",
 				"Kode desktop with light models",
 			];
 		case "plus":
@@ -226,6 +246,7 @@ export function getPlanCardHighlights(tier: PlanTier): string[] {
 				`${count(plan.monthlyRequests.kai)} K-AI requests per month`,
 				`${count(plan.monthlyRequests.basic)} Basic + ${count(plan.monthlyRequests.pro)} Pro-model requests`,
 				`${count(plan.aiUsageCredits)} AI usage credits`,
+				`Assistant: morning brief + checks every ${plan.assistantCheckEveryHours} hours`,
 				"Kode desktop with more usage",
 			];
 		case "pro":
@@ -233,6 +254,7 @@ export function getPlanCardHighlights(tier: PlanTier): string[] {
 				`${count(plan.monthlyRequests.kai)} K-AI requests per month`,
 				"Basic, Pro and Frontier models",
 				`${count(plan.aiUsageCredits)} AI usage credits`,
+				`Assistant: morning brief + checks every ${plan.assistantCheckEveryHours} hours`,
 				"Kode desktop with every model, plus Live and Canvas",
 			];
 		case "max":
@@ -240,6 +262,7 @@ export function getPlanCardHighlights(tier: PlanTier): string[] {
 				`${count(plan.monthlyRequests.kai)} K-AI requests per month`,
 				"Our highest model and context limits",
 				`${count(plan.aiUsageCredits)} AI usage credits`,
+				"Assistant: morning brief + hourly checks",
 				`Kode with every model incl. Fable, plus ${plan.liveVoiceMinutes} min of Live`,
 			];
 	}

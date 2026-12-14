@@ -15,10 +15,10 @@ export const metadata: Metadata = pageMetadata({
 	path: "/blog/all",
 });
 
-type Props = { searchParams: Promise<{ author?: string }> };
+// type Props = { searchParams: Promise<{ author?: string }> };
 
-export default async function AllPostsPage({ searchParams }: Props) {
-	const { author } = await searchParams;
+export default async function AllPostsPage() {
+	// const { author } = await searchParams;
 
 	let posts: PostCard[] = [];
 	try {
@@ -30,12 +30,12 @@ export default async function AllPostsPage({ searchParams }: Props) {
 		// Sanity unreachable — render an empty browser rather than 500.
 	}
 
-	let authorName: string | undefined;
-	if (author) {
-		const byAuthor = posts.filter((post) => post.author?.slug === author);
-		authorName = byAuthor[0]?.author?.name;
-		posts = byAuthor;
-	}
+	// let authorName: string | undefined;
+	// if (author) {
+	// 	const byAuthor = posts.filter((post) => post.author?.slug === author);
+	// 	authorName = byAuthor[0]?.author?.name;
+	// 	posts = byAuthor;
+	// }
 
 	const categories = Array.from(
 		new Set(
@@ -55,12 +55,14 @@ export default async function AllPostsPage({ searchParams }: Props) {
 				</Link>
 
 				<h1 className="font-display tracking-tightest mt-8 text-[2.5rem] leading-[1.04] sm:text-6xl">
-					{authorName ? `Posts by ${authorName}` : "All posts"}
+					{/* {authorName ? `Posts by ${authorName}` : "All posts"} */}
+					All posts
 				</h1>
 				<p className="mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground">
-					{authorName
+					{/* {authorName
 						? `Everything written by ${authorName}.`
-						: "Every story from the journal, newest first."}
+						: "Every story from the journal, newest first."} */}
+					Every story from the journal, newest first.
 				</p>
 
 				<div className="mt-12">

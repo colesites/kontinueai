@@ -3,6 +3,7 @@ export const PUBLIC_AUTH_ROUTES = ["/sign-in", "/sign-up"] as const;
 export const PROTECTED_APP_ROUTES = [
 	"/",
 	"/agents",
+	"/assistant",
 	"/canvas",
 	"/chat/example",
 	"/kode",

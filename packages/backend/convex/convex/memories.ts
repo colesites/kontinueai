@@ -25,6 +25,8 @@ type ExtractedMemoryEntry = {
   sourceMessageIds: Id<"messages">[];
   pinned?: boolean;
   manuallySaved?: boolean;
+  scope?: string;
+  savedBy?: "user" | "kode";
 };
 
 function normalizeMemoryContent(content: string): string {
@@ -271,6 +273,107 @@ export const listDashboardMemories = query({
   },
 });
 
+/**
+ * Kode (desktop): memories to put in front of the model, without embeddings.
+ * Pinned and saved-on-purpose ones first, then the most recently updated.
+ */
+export const listKodeMemories = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkUserId", identity.subject))
+      .unique();
+    if (!user) return null;
+    const limit = Math.min(Math.max(args.limit ?? 150, 1), 300);
+    const rows = await ctx.db
+      .query("memories")
+      .withIndex("by_user_updated", (q) => q.eq("userId", user._id))
+      .order("desc")
+      .take(limit);
+    return rows
+      .filter((memory) => !memory.archived && memory.type !== "summary")
+      .map((memory) => ({
+        _id: memory._id,
+        content: memory.content,
+        type: memory.type,
+        scope: memory.scope ?? null,
+        pinned: memory.pinned,
+        manuallySaved: memory.manuallySaved,
+        savedBy: memory.savedBy ?? (memory.manuallySaved ? ("user" as const) : null),
+        updatedAt: memory.updatedAt,
+      }))
+      .sort((a, b) => {
+        const rank = (m: { pinned: boolean; manuallySaved: boolean }) => (m.pinned ? 2 : m.manuallySaved ? 1 : 0);
+        return rank(b) - rank(a) || b.updatedAt - a.updatedAt;
+      });
+  },
+});
+
+/**
+ * "Forget all" / "Forget project": deletes up to 200 matching memories per
+ * call (one transaction). Call again while `more` is true.
+ */
+export const forgetMemories = mutation({
+  args: {
+    /** Only this Kode project's memories; omit to forget every memory. */
+    scope: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireCurrentUser(ctx);
+    const batch = await ctx.db
+      .query("memories")
+      .withIndex("by_user_updated", (q) => q.eq("userId", user._id))
+      .take(200);
+    let deleted = 0;
+    for (const memory of batch) {
+      if (args.scope !== undefined && memory.scope !== args.scope) continue;
+      await ctx.db.delete(memory._id);
+      deleted += 1;
+    }
+    await recomputeUserMemoryUsage(ctx, user._id);
+    // With a scope, a full batch of other memories may hide more matches.
+    return { deleted, more: batch.length === 200 && deleted > 0 };
+  },
+});
+
+/** A memory's text was edited (memoryWorkers.updateManualMemory re-embeds it). */
+export const replaceMemoryContent = internalMutation({
+  args: {
+    userId: v.id("users"),
+    memoryId: v.id("memories"),
+    content: v.string(),
+    embedding: v.array(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const memory = await ctx.db.get(args.memoryId);
+    if (!memory || memory.userId !== args.userId) {
+      throw new ConvexError({ code: "NOT_FOUND", message: "Memory not found." });
+    }
+    const content = args.content.trim();
+    const compressedContent = compressMemoryContent(content);
+    await ctx.db.patch(args.memoryId, {
+      content,
+      normalizedContent: normalizeMemoryContent(content),
+      compressedContent,
+      keywords: tokenizeForKeywordSearch(content).slice(0, 20),
+      embedding: args.embedding,
+      manuallySaved: true,
+      byteSize: estimateMemoryByteSize({
+        content,
+        compressedContent,
+        embeddingLength: args.embedding.length,
+        metadata: { type: memory.type, pinned: memory.pinned, sourceMessageIds: memory.sourceMessageIds },
+      }),
+      updatedAt: Date.now(),
+      lastAccessedAt: Date.now(),
+    });
+    await recomputeUserMemoryUsage(ctx, args.userId);
+  },
+});
+
 export const getMemoryTypes = query({
   args: {},
   handler: async () => {
@@ -492,6 +595,8 @@ export const upsertExtractedMemories = internalMutation({
         sourceMessageIds: v.array(v.id("messages")),
         pinned: v.optional(v.boolean()),
         manuallySaved: v.optional(v.boolean()),
+        scope: v.optional(v.string()),
+        savedBy: v.optional(v.union(v.literal("user"), v.literal("kode"))),
       }),
     ),
   },
@@ -513,6 +618,7 @@ export const upsertExtractedMemories = internalMutation({
       const existing = existingMemories.find(
         (memory) =>
           memory.type === entry.type &&
+          (memory.scope ?? null) === (entry.scope ?? null) &&
           (memory.normalizedContent === normalizedContent ||
             normalizedContent.includes(memory.normalizedContent) ||
             memory.normalizedContent.includes(normalizedContent)),
@@ -567,6 +673,8 @@ export const upsertExtractedMemories = internalMutation({
         importanceScore: clampImportanceScore(entry.importanceScore),
         pinned: entry.pinned ?? false,
         manuallySaved: entry.manuallySaved ?? false,
+        ...(entry.scope ? { scope: entry.scope } : {}),
+        ...(entry.savedBy ? { savedBy: entry.savedBy } : {}),
         archived: false,
         sourceChatId: args.chatId,
         sourceMessageIds: entry.sourceMessageIds,
