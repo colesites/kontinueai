@@ -18,13 +18,20 @@ import {
   KODE_MODELS,
   kodeContextBudget,
   kodeContextOptions,
+  resolveKodeEffort,
   type KodeEffort,
   type KodeModelOption,
 } from "@repo/ai/lib/kode";
 import type { AppSettings, ProviderKind } from "@/lib/app-settings";
-import { getProvider, parseCliModelId } from "@/lib/kode-cli";
+import { getProvider, listedEfforts, parseCliModelId } from "@/lib/kode-cli";
 
 export const CLAUDE_CODE_EFFORTS: KodeEffort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** The effort a model actually runs at for a requested level (null = not adjustable). */
+export function effortFor(efforts: KodeEffort[], requested: KodeEffort): KodeEffort | null {
+  if (efforts.length === 0) return null;
+  return resolveKodeEffort({ reasoning: { efforts, canDisable: false } } as Parameters<typeof resolveKodeEffort>[0], requested);
+}
 
 export type ModelControls = {
   /** Effort choices; empty when this model has no separate reasoning setting. */
@@ -203,8 +210,8 @@ export function getModelControls(modelId: string, settings: AppSettings, modelNa
         note: null,
       };
     case "codex": {
-      const same = sameKodeModel(cli.model);
-      const efforts = same?.reasoning.efforts ?? ["low", "medium", "high"];
+      const listed = asEfforts(listedEfforts(cli.instanceId, cli.model));
+      const efforts = listed.length > 0 ? listed : (sameKodeModel(cli.model)?.reasoning.efforts ?? ["low", "medium", "high"]);
       return { efforts, canDisable: false, contextOptions: [], kodeModel: null, agent, note: null };
     }
     case "cursor":

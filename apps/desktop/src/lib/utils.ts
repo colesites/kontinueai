@@ -15,3 +15,7 @@ const twMerge = extendTailwindMerge({
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
+
+/** Hidden tabs keep their size and place (`invisible`), so ask for both. */
+export const isOnScreen = (element: HTMLElement | null | undefined): element is HTMLElement =>
+  Boolean(element?.offsetParent) && getComputedStyle(element as HTMLElement).visibility === "visible"

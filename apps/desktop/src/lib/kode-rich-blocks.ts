@@ -123,8 +123,8 @@ export function diffLineKind(line: string): "add" | "remove" | "meta" | "context
 export function artifactDocument(html: string, theme: "light" | "dark", frameId: string): string {
   const vars =
     theme === "dark"
-      ? "--bg:#141414;--fg:#ececec;--muted:#9a9a9a;--border:#2a2a2a;--accent:#a78bfa;"
-      : "--bg:#ffffff;--fg:#18181b;--muted:#71717a;--border:#e4e4e7;--accent:#7c3aed;";
+      ? "--bg:#000000;--fg:#f2f2f2;--muted:#9c9c9c;--border:#1f1f1f;--accent:#62aeff;"
+      : "--bg:#ffffff;--fg:#18181b;--muted:#71717a;--border:#e4e4e7;--accent:#0b6bd3;";
   const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{color-scheme:${theme};${vars}}html,body{margin:0;background:transparent;color:var(--fg);font:13px/1.5 system-ui,-apple-system,sans-serif}body{padding:12px}</style>`;
   const reporter = `<script>(function(){var id=${JSON.stringify(frameId)};function send(){parent.postMessage({kodeArtifact:id,height:Math.ceil(document.documentElement.scrollHeight)},"*")}new ResizeObserver(send).observe(document.documentElement);window.addEventListener("load",send);send()})();</script>`;
   if (/<html[\s>]/i.test(html)) {

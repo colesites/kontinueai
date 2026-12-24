@@ -74,7 +74,6 @@ pub(crate) fn format_tree(node: &Value, depth: usize, out: &mut String) {
 #[cfg(target_os = "macos")]
 fn capture(delay_ms: u64) -> Snapshot {
     use base64::Engine;
-    use std::process::Command;
     std::thread::sleep(std::time::Duration::from_millis(delay_ms.min(10_000)));
     let mut snapshot = Snapshot {
         taken_at: std::time::SystemTime::now()
@@ -84,7 +83,7 @@ fn capture(delay_ms: u64) -> Snapshot {
         ..Default::default()
     };
 
-    let ax = Command::new("osascript").args(["-l", "JavaScript", "-e", AX_SCRIPT]).output();
+    let ax = crate::system::command("osascript").args(["-l", "JavaScript", "-e", AX_SCRIPT]).output();
     match ax {
         Ok(output) if output.status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);
@@ -106,7 +105,7 @@ fn capture(delay_ms: u64) -> Snapshot {
     }
 
     let path = std::env::temp_dir().join(format!("kode-snapshot-{}.png", snapshot.taken_at));
-    let shot = Command::new("screencapture").args(["-x", "-t", "png"]).arg(&path).status();
+    let shot = crate::system::command("screencapture").args(["-x", "-t", "png"]).arg(&path).status();
     match (shot, std::fs::read(&path)) {
         (Ok(status), Ok(bytes)) if status.success() && !bytes.is_empty() => {
             snapshot.image = Some(base64::engine::general_purpose::STANDARD.encode(bytes));

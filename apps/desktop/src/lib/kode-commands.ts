@@ -112,7 +112,7 @@ export function slashEntries(
     // Always listed: with one account per provider it explains how to add one.
     {
       name: "switch",
-      description: accounts.length ? "Switch to the next account of this provider" : "Switch accounts (add a second account in Settings → Providers)",
+      description: accounts.length ? "Switch to the next account of this provider" : "Switch accounts (add a second account in Settings, Agents)",
       prompt: "",
     },
     ...accounts.map((account) => ({

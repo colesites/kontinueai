@@ -5,7 +5,6 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +78,7 @@ fn is_under_base(target: &Path, location: Option<&str>) -> bool {
     if location.is_some() {
         bases.push(worktree_base(location));
     }
-    bases.into_iter().flatten().filter_map(|b| std::fs::canonicalize(b).ok()).any(|base| {
+    bases.into_iter().flatten().filter_map(|b| crate::system::real_path(b).ok()).any(|base| {
         target.starts_with(&base) && target != base && target.parent() != Some(base.as_path())
     })
 }
@@ -104,7 +103,7 @@ async fn default_branch(dir: &Path) -> Option<String> {
 }
 
 async fn run(program: &str, args: &[&str], cwd: Option<&Path>) -> Option<std::process::Output> {
-    let mut cmd = Command::new(crate::cli_agents::program_path(program));
+    let mut cmd = crate::system::async_command(crate::cli_agents::program_path(program));
     cmd.args(args)
         .env("PATH", crate::cli_agents::login_path())
         .env("GH_PROMPT_DISABLED", "1")
@@ -259,7 +258,7 @@ pub async fn settings_list_worktrees(location: Option<String>) -> Result<Vec<Wor
 /// worktrees with uncommitted changes unless `force`. The branch is kept.
 #[tauri::command]
 pub async fn settings_remove_worktree(path: String, force: bool, location: Option<String>) -> Result<(), String> {
-    let target = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    let target = crate::system::real_path(&path).map_err(|e| e.to_string())?;
     if !is_under_base(&target, location.as_deref()) || !target.join(".git").is_file() {
         return Err("Only worktrees Kode created can be removed here.".into());
     }
@@ -351,14 +350,38 @@ fn agent_roots() -> Vec<PathBuf> {
     AGENT_FOLDERS.iter().flat_map(|(id, _, dirs)| agent_dirs(id, dirs, &home)).collect()
 }
 
+/// The folder's total and each item directly inside it. Windows has no `du`.
+#[cfg(windows)]
+async fn folder_breakdown(root: &Path) -> Option<AgentFolder> {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut children: Vec<StorageEntry> = std::fs::read_dir(&root)
+            .ok()?
+            .flatten()
+            .map(|entry| StorageEntry {
+                id: entry.file_name().to_string_lossy().to_string(),
+                path: entry.path().to_string_lossy().to_string(),
+                bytes: crate::system::folder_size(&entry.path()),
+            })
+            .collect();
+        children.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+        let bytes = children.iter().map(|child| child.bytes).sum();
+        children.truncate(8);
+        Some(AgentFolder { path: root.to_string_lossy().to_string(), bytes, children })
+    })
+    .await
+    .ok()?
+}
+
 /// `du -k -d 1`: the folder's total and each item directly inside it.
+#[cfg(not(windows))]
 async fn folder_breakdown(root: &Path) -> Option<AgentFolder> {
     if !root.is_dir() {
         return None;
     }
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        Command::new("du").args(["-k", "-d", "1"]).arg(root).stdin(std::process::Stdio::null()).output(),
+        crate::system::async_command("du").args(["-k", "-d", "1"]).arg(root).stdin(std::process::Stdio::null()).output(),
     )
     .await
     .ok()?
@@ -446,7 +469,7 @@ pub async fn settings_open_privacy_pane(pane: String) -> Result<(), String> {
         _ => return Err("Unknown pane".into()),
     };
     let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");
-    Command::new("open")
+    crate::system::async_command("open")
         .arg(url)
         .status()
         .await
@@ -454,31 +477,26 @@ pub async fn settings_open_privacy_pane(pane: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Show a folder in Finder (only inside ~/.kontinue or the worktree location).
+/// Show a folder in Finder, or the system's own file manager (only inside ~/.kontinue or the worktree location).
 #[tauri::command]
 pub async fn settings_reveal(
     path: String,
     location: Option<String>,
     extra_roots: Option<Vec<String>>,
 ) -> Result<(), String> {
-    let base = std::fs::canonicalize(kontinue_dir()?).map_err(|e| e.to_string())?;
-    let target = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    let base = crate::system::real_path(kontinue_dir()?).map_err(|e| e.to_string())?;
+    let target = crate::system::real_path(&path).map_err(|e| e.to_string())?;
     let home = std::env::var("HOME").unwrap_or_default();
     let in_agent_folder = agent_roots()
         .into_iter()
         .chain(extra_roots.unwrap_or_default().iter().map(|r| expand_home(r.trim(), &home)))
         .chain(worktree_base(location.as_deref()).ok())
-        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .filter_map(|root| crate::system::real_path(root).ok())
         .any(|root| target.starts_with(root));
     if !target.starts_with(&base) && !is_under_base(&target, location.as_deref()) && !in_agent_folder {
         return Err("Only folders in ~/.kontinue or an agent's own folder can be shown here.".into());
     }
-    Command::new("open")
-        .arg(&target)
-        .status()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    tauri_plugin_opener::open_path(&target, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// System notification for a Kode thread (finished, failed, needs input).
@@ -504,7 +522,7 @@ pub async fn play_sound(name: String) -> Result<(), String> {
     if !SOUNDS.contains(&name.as_str()) {
         return Err("Unknown sound".into());
     }
-    Command::new("afplay")
+    crate::system::async_command("afplay")
         .arg(format!("/System/Library/Sounds/{name}.aiff"))
         .spawn()
         .map_err(|e| e.to_string())?;

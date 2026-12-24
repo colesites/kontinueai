@@ -6,35 +6,45 @@ import type { UIMessage } from "ai";
 import { DownloadIcon } from "lucide-react";
 import type { ComponentProps, CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext } from "react";
 import { ScrollJumpControls } from "@/components/chat/ScrollJumpControls";
-import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
+import { type FollowBottom, useFollowBottom } from "@/hooks/use-follow-bottom";
 
-export type ConversationProps = ComponentProps<typeof StickToBottom>;
+const ConversationContext = createContext<FollowBottom | null>(null);
 
-export const Conversation = ({ className, ...props }: ConversationProps) => (
-  <StickToBottom
-    className={cn("relative flex-1 overflow-y-hidden", className)}
-    initial="smooth"
-    resize="smooth"
-    role="log"
-    {...props}
-  />
-);
+/** The conversation's scrolling, for controls inside <Conversation>. */
+export function useConversation(): FollowBottom {
+  const context = useContext(ConversationContext);
+  if (!context) throw new Error("useConversation must be used within <Conversation>");
+  return context;
+}
 
-export type ConversationContentProps = ComponentProps<
-  typeof StickToBottom.Content
->;
+export type ConversationProps = ComponentProps<"div"> & {
+  /** The chat shown; opening another starts at its end. */
+  chat: string | null;
+  /** Changes with each message you send. */
+  lastSent?: string | number | null;
+};
 
-export const ConversationContent = ({
-  className,
-  ...props
-}: ConversationContentProps) => (
-  <StickToBottom.Content
-    className={cn("flex flex-col gap-8 p-4", className)}
-    {...props}
-  />
-);
+export const Conversation = ({ className, chat, lastSent, ...props }: ConversationProps) => {
+  const follow = useFollowBottom(chat, lastSent);
+  return (
+    <ConversationContext.Provider value={follow}>
+      <div className={cn("relative flex-1 overflow-y-hidden", className)} role="log" {...props} />
+    </ConversationContext.Provider>
+  );
+};
+
+export type ConversationContentProps = ComponentProps<"div">;
+
+export const ConversationContent = ({ className, ...props }: ConversationContentProps) => {
+  const { scrollerRef, contentRef } = useConversation();
+  return (
+    <div ref={scrollerRef} className="h-full w-full overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable_both-edges]">
+      <div ref={contentRef} className={cn("flex flex-col gap-8 p-4", className)} {...props} />
+    </div>
+  );
+};
 
 export type ConversationEmptyStateProps = ComponentProps<"div"> & {
   title?: string;
@@ -84,23 +94,7 @@ export const ConversationScrollButton = ({
   style,
   container,
 }: ConversationScrollButtonProps) => {
-  const { isAtBottom, scrollToBottom, scrollRef, stopScroll } =
-    useStickToBottomContext();
-  const [awayFromTop, setAwayFromTop] = useState(false);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const update = () => setAwayFromTop(el.scrollTop > 400);
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    return () => el.removeEventListener("scroll", update);
-  }, [scrollRef]);
-
-  const handleTop = useCallback(() => {
-    stopScroll();
-    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [scrollRef, stopScroll]);
+  const { atBottom, awayFromTop, toBottom, toTop } = useConversation();
 
   const controls = (
     <ScrollJumpControls
@@ -110,9 +104,9 @@ export const ConversationScrollButton = ({
       )}
       style={style}
       showTop={awayFromTop}
-      showLatest={!isAtBottom}
-      onTop={handleTop}
-      onLatest={() => void scrollToBottom()}
+      showLatest={!atBottom}
+      onTop={toTop}
+      onLatest={toBottom}
     />
   );
   return container ? createPortal(controls, container) : controls;
@@ -171,7 +165,7 @@ export const ConversationDownload = ({
   return (
     <Button
       className={cn(
-        "absolute top-4 right-4 rounded-full dark:bg-background kontinue-hover",
+        "absolute top-4 right-4 rounded-md dark:bg-background row-hover",
         className
       )}
       onClick={handleDownload}

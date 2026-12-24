@@ -1,6 +1,6 @@
 // Settings for Monaco's built-in JSON and CSS language services.
 
-import { css, json } from "./monaco";
+import { css, html, json } from "./monaco";
 
 const JSONC_FILES = [
   "*.jsonc",
@@ -73,12 +73,16 @@ export function configureLanguageServices() {
     ],
   });
   // Highlighting comes from the TextMate grammar instead.
-  json.jsonDefaults.setModeConfiguration({ ...json.jsonDefaults.modeConfiguration, tokens: false });
+  json.jsonDefaults.setModeConfiguration({ ...json.jsonDefaults.modeConfiguration, tokens: false, documentFormattingEdits: false, documentRangeFormattingEdits: false });
+  // Formatting is one shared path for every language (./format.ts).
+  const noFormat = { documentFormattingEdits: false, documentRangeFormattingEdits: false };
+  html.htmlDefaults.setModeConfiguration({ ...html.htmlDefaults.modeConfiguration, ...noFormat });
 
   // Tailwind and PostCSS at-rules (@tailwind, @apply, @theme, @custom-variant)
   // are valid in these projects; don't flag them as unknown.
   const lint = { unknownAtRules: "ignore" as const };
   for (const defaults of [css.cssDefaults, css.scssDefaults, css.lessDefaults]) {
     defaults.setOptions({ ...defaults.options, validate: true, lint: { ...defaults.options.lint, ...lint } });
+    defaults.setModeConfiguration({ ...defaults.modeConfiguration, ...noFormat });
   }
 }

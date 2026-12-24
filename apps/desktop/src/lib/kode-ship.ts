@@ -24,12 +24,34 @@ export type ShipDraft = {
 
 export type ShipAction = "commit" | "push" | "pr";
 
-export function shipInfo(root: string): Promise<ShipInfo> {
-  return invoke<ShipInfo>("panel_git_ship_info", { root });
+/** The files in `git status --short` that are staged. */
+export const stagedStatus = (status: string) =>
+  status
+    .split("\n")
+    .filter((line) => /^[^ ?!]/.test(line))
+    .join("\n");
+
+/** How many files in `git status --short` have changes that aren't staged. */
+export const unstagedCount = (status: string) => status.split("\n").filter((line) => line.length > 3 && line[1] !== " ").length;
+
+/** What a commit takes, everything or only what is staged. */
+export async function shipInfo(root: string, stagedOnly = false): Promise<ShipInfo> {
+  const info = await invoke<ShipInfo>("panel_git_ship_info", { root, stagedOnly });
+  return stagedOnly ? { ...info, status: stagedStatus(info.status) } : info;
 }
 
-export function gitCommit(root: string, message: string): Promise<string> {
-  return invoke<string>("panel_git_commit", { root, message });
+/** With only some files staged, those are the commit unless `everything` is
+ *  asked for. `left` counts the files that aren't fully staged. */
+export async function shipChanges(root: string, everything: boolean): Promise<{ info: ShipInfo; stagedOnly: boolean; left: number }> {
+  const all = await shipInfo(root);
+  const left = stagedStatus(all.status) ? unstagedCount(all.status) : 0;
+  if (!left || everything) return { info: all, stagedOnly: false, left };
+  return { info: await shipInfo(root, true), stagedOnly: true, left };
+}
+
+/** Everything, or only what is staged. */
+export function gitCommit(root: string, message: string, stagedOnly = false): Promise<string> {
+  return invoke<string>("panel_git_commit", { root, message, stagedOnly });
 }
 
 export function createPullRequest(root: string, pr: { title: string; body: string; base: string | null; draft: boolean }): Promise<string> {

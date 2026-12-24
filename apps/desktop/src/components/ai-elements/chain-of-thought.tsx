@@ -80,18 +80,18 @@ export const ChainOfThoughtHeader = memo(
       <Collapsible onOpenChange={setIsOpen} open={isOpen}>
         <CollapsibleTrigger
           className={cn(
-            "flex cursor-pointer items-center gap-1.5 text-body text-muted-foreground transition-colors hover:text-foreground",
+            "flex min-h-6 items-center gap-2 text-body text-muted-foreground transition-colors hover:text-foreground",
             className
           )}
           {...props}
         >
-          <BrainIcon className="size-3.5" />
+          <BrainIcon className="size-3.5" strokeWidth={1.7} />
           <span className="text-left">
             {children ?? "Thinking"}
           </span>
           <ChevronDownIcon
             className={cn(
-              "size-3.5 transition-transform",
+              "size-3 text-faint transition-transform",
               isOpen ? "rotate-0" : "-rotate-90"
             )}
           />
@@ -111,7 +111,7 @@ export type ChainOfThoughtStepProps = ComponentProps<"div"> & {
 const stepStatusStyles = {
   active: "text-foreground",
   complete: "text-muted-foreground",
-  pending: "text-muted-foreground/50",
+  pending: "text-faint",
 };
 
 export const ChainOfThoughtStep = memo(
@@ -185,7 +185,7 @@ export const ChainOfThoughtContent = memo(
       <Collapsible open={isOpen}>
         <CollapsibleContent
           className={cn(
-            "mt-1.5 space-y-3 border-l border-black/10 pl-3 dark:border-white/10",
+            "mt-1.5 space-y-3 border-l border-edge pl-3",
             "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-popover-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
             className
           )}

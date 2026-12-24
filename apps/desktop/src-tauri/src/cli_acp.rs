@@ -327,6 +327,18 @@ fn tool_output(update: &Value) -> String {
     }
 }
 
+/// Tokens a finished prompt took, without text read again from the cache. In
+/// the protocol's `usage`, or where Gemini CLI puts them.
+fn turn_tokens(result: &Value) -> Option<u64> {
+    let count = |parent: &Value, key: &str| parent.get(key).and_then(Value::as_u64);
+    if let Some(usage) = result.get("usage").filter(|usage| usage.is_object()) {
+        let parts: Vec<u64> = ["inputTokens", "outputTokens", "thoughtTokens"].iter().filter_map(|key| count(usage, key)).collect();
+        return if parts.is_empty() { count(usage, "totalTokens") } else { Some(parts.iter().sum()) };
+    }
+    let quota = result.pointer("/_meta/quota/token_count")?;
+    Some(count(quota, "input_tokens")? + count(quota, "output_tokens").unwrap_or(0))
+}
+
 /// Map one `session/update` notification to Kode events.
 pub(super) fn map_update(parser: &mut Parser, params: &Value) -> Vec<CliEvent> {
     let mut out = Vec::new();
@@ -407,7 +419,7 @@ fn models_from(setup: &Value) -> Vec<CliModel> {
             .filter_map(|m| {
                 let id = m.get("modelId").and_then(Value::as_str)?;
                 let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
-                Some(CliModel { id: id.to_string(), name: name.to_string() })
+                Some(CliModel { id: id.to_string(), name: name.to_string(), efforts: Vec::new() })
             })
             .collect();
     }
@@ -430,7 +442,7 @@ fn collect_options(options: &Value, out: &mut Vec<CliModel>) {
             collect_options(nested, out); // grouped options
         } else if let Some(value) = option.get("value").and_then(Value::as_str) {
             let name = option.get("name").and_then(Value::as_str).unwrap_or(value);
-            out.push(CliModel { id: value.to_string(), name: name.to_string() });
+            out.push(CliModel { id: value.to_string(), name: name.to_string(), efforts: Vec::new() });
         }
     }
 }
@@ -662,6 +674,9 @@ pub(super) async fn run(
             "prompt": [{ "type": "text", "text": req.prompt }]
         });
         let result = conn.request("session/prompt", params, &mut handler).await?;
+        if let Some(tokens) = turn_tokens(&result) {
+            handler.emit(vec![CliEvent::Spent { tokens }]);
+        }
         match result.get("stopReason").and_then(Value::as_str) {
             Some("refusal") => notices.push("The agent declined this request.".to_string()),
             Some("max_tokens") => notices.push("The agent stopped at its output limit.".to_string()),
@@ -747,10 +762,10 @@ pub(super) async fn probe_models(config: &CliConfig) -> Result<Vec<CliModel>, St
 /// sessions in the probe's own temp folder are touched, and only for agents
 /// whose storage Kontinue knows (OpenCode, Gemini CLI, Antigravity); others keep them.
 async fn forget_probe_sessions(binary: &Path, config: &CliConfig, probe_dir: &Path) {
-    let probe = std::fs::canonicalize(probe_dir).unwrap_or_else(|_| probe_dir.to_path_buf());
+    let probe = crate::system::real_path(probe_dir).unwrap_or_else(|_| probe_dir.to_path_buf());
     let same_dir = |dir: &str| {
         let dir = Path::new(dir.trim());
-        dir == probe_dir || std::fs::canonicalize(dir).map(|d| d == probe).unwrap_or(false)
+        dir == probe_dir || crate::system::real_path(dir).map(|d| d == probe).unwrap_or(false)
     };
     match config.preset.as_str() {
         "opencode" => {
@@ -963,6 +978,11 @@ mod tests {
 
         let setup = json!({"configOptions":[{"id":"model","category":"model","options":[{"group":"A","options":[{"value":"m1","name":"Model 1"}]}]}]});
         assert_eq!(models_from(&setup)[0].id, "m1");
+
+        assert_eq!(turn_tokens(&json!({"stopReason":"end_turn","usage":{"totalTokens":900100,"inputTokens":90,"outputTokens":10,"cachedReadTokens":900000}})), Some(100));
+        assert_eq!(turn_tokens(&json!({"usage":{"totalTokens":70}})), Some(70));
+        assert_eq!(turn_tokens(&json!({"_meta":{"quota":{"token_count":{"input_tokens":5,"output_tokens":2}}}})), Some(7));
+        assert_eq!(turn_tokens(&json!({"stopReason":"end_turn"})), None);
 
         assert!(!is_noninteractive_auth(""));
         assert!(!is_noninteractive_auth("oauth-personal"));

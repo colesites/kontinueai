@@ -19,7 +19,7 @@ export function ImportResumeCard({
   return (
     <section
       aria-label="Continue the imported session"
-      className="liquid-glass-dropdown pointer-events-auto mx-auto mb-2 w-full !rounded-[18px] px-3.5 py-3 text-foreground"
+      className="settings-card pointer-events-auto mx-auto mb-2 w-full px-3.5 py-3 text-foreground"
     >
       <div className="flex items-start gap-2.5">
         <AlarmClock size={15} className="mt-0.5 shrink-0 text-caution" />
@@ -28,7 +28,7 @@ export function ImportResumeCard({
           {offer.items.length ? (
             <>
               <p className="mt-1 text-label text-muted-foreground">What was left:</p>
-              <ul className="mt-1 space-y-0.5 text-label text-foreground/85">
+              <ul className="mt-1 space-y-0.5 text-label">
                 {offer.items.map((item) => (
                   <li key={item} className="flex gap-1.5">
                     <span aria-hidden className="text-muted-foreground">•</span>
@@ -45,14 +45,14 @@ export function ImportResumeCard({
         <button
           type="button"
           onClick={onDismiss}
-          className="flex h-7 items-center rounded-full px-2.5 text-label text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+          className="flex h-6 items-center rounded-md px-2.5 text-label text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
         >
           Not now
         </button>
         <button
           type="button"
           onClick={onContinue}
-          className="kontinue-3d-primary flex h-7 items-center gap-1.5 rounded-full px-3 text-label font-medium"
+          className="btn-primary flex h-6 items-center gap-1.5 rounded-md px-2.5 text-label font-medium"
         >
           Continue here
           <ArrowRight size={12} />

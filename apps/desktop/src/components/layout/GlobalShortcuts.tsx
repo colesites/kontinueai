@@ -1,5 +1,5 @@
 // App-wide keyboard shortcuts that aren't tied to one view (Settings →
-// Keyboard shortcuts): back/forward between chats, next/previous/jump to a
+// Keyboard shortcuts): back/forward between screens and chats, next/previous/jump to a
 // thread, pin, open usage, cycle the theme. Mounted once in ViewLayout.
 
 import { useEffect, useRef } from "react";
@@ -7,7 +7,7 @@ import { useTheme } from "@/components/theme/theme-provider";
 import { useKeybinding } from "@/lib/kode-keybindings";
 import { useKodeWorkspace, type KodeChat, type KodeTab } from "@/lib/kode-workspace";
 
-type Place = { tab: KodeTab; chatId: string };
+type Place = { tab: KodeTab; chatId: string | null };
 const MAX_HISTORY = 50;
 
 /** Sidebar order: pinned first (newest pin first), then most recently updated. */
@@ -30,15 +30,14 @@ export function GlobalShortcuts() {
   const { activeTab, setActiveTab, activeChatId, selectChat, chats, togglePinChat, openSettings } = useKodeWorkspace();
   const { theme, setTheme } = useTheme();
 
-  // Chat history for Back / Forward.
+  // Screens and chats you came from, for Back / Forward.
   const back = useRef<Place[]>([]);
   const forward = useRef<Place[]>([]);
   const current = useRef<Place | null>(null);
   const navigating = useRef(false);
 
   useEffect(() => {
-    if (!activeChatId) return;
-    const place = { tab: activeTab, chatId: activeChatId };
+    const place = { tab: activeTab, chatId: activeTab === "kode" || activeTab === "home" ? activeChatId : null };
     const prev = current.current;
     if (prev && prev.tab === place.tab && prev.chatId === place.chatId) return;
     if (!navigating.current && prev) {
@@ -55,8 +54,8 @@ export function GlobalShortcuts() {
     from.current = from.current.slice(0, -1);
     if (current.current) to.current = [...to.current, current.current].slice(-MAX_HISTORY);
     navigating.current = true;
-    if (target.tab !== activeTab) setActiveTab(target.tab);
-    selectChat(target.chatId);
+    setActiveTab(target.tab);
+    if (target.chatId) selectChat(target.chatId);
   };
 
   useKeybinding("nav.back", () => go(back, forward));

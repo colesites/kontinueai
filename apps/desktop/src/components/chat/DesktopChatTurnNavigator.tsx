@@ -17,8 +17,8 @@ interface DesktopChatTurnNavigatorProps {
   className?: string;
 }
 
-// Collapsed: a slim pill of ticks, one per user message, pinned to the right
-// edge of the chat. Hover: a menu of message previews opens to its left.
+// One tick per message of yours at the right edge of the chat. Pointing at them
+// lists the messages.
 export function DesktopChatTurnNavigator({
   turns,
   onJumpToTurn,
@@ -67,67 +67,28 @@ export function DesktopChatTurnNavigator({
   if (turns.length < 2) return null;
 
   return (
-    <aside
-      className={cn(
-        "group/nav pointer-events-none absolute top-1/2 right-3 z-30 -translate-y-1/2",
-        className,
-      )}
-    >
-      {/* Hover menu, opens to the left of the rail */}
-      <div className="pointer-events-none absolute top-1/2 right-full -translate-y-1/2 pr-2 opacity-0 transition-opacity duration-150 group-hover/nav:pointer-events-auto group-hover/nav:opacity-100 group-focus-within/nav:pointer-events-auto group-focus-within/nav:opacity-100">
-        <div className="liquid-glass-dropdown w-72 p-1.5">
-          <p className="px-3 pt-1 pb-1.5 text-caption font-medium text-muted-foreground/70">
-            Your messages
-          </p>
-          <div className="max-h-[50vh] space-y-0.5 overflow-y-auto">
-            {turns.map((turn, index) => {
-              const isActive = turn.id === activeTurnId;
-              return (
-                <button
-                  key={turn.id}
-                  type="button"
-                  onClick={() => onJumpToTurn(turn.id)}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2.5 rounded-full px-3 py-1.5 text-left text-xs transition-colors",
-                    isActive
-                      ? "kontinue-menu-active"
-                      : "text-muted-foreground kontinue-hover hover:text-foreground",
-                  )}
-                >
-                  <span className="w-4 shrink-0 text-micro tabular-nums text-muted-foreground/60">
-                    {index + 1}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{turn.preview}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Collapsed rail */}
-      <div className="liquid-glass-dropdown pointer-events-auto flex max-h-[40vh] w-7 flex-col items-center gap-1.5 overflow-hidden !rounded-full py-2.5">
-        {turns.map((turn) => {
-          const isActive = turn.id === activeTurnId;
-          return (
+    <aside aria-label="Your messages" className={cn("group/nav absolute top-1/2 right-2.5 z-30 -translate-y-1/2", className)}>
+      <div className="pointer-events-none absolute top-1/2 right-full -translate-y-1/2 pr-1.5 opacity-0 transition-opacity duration-100 group-focus-within/nav:pointer-events-auto group-focus-within/nav:opacity-100 group-hover/nav:pointer-events-auto group-hover/nav:opacity-100">
+        <div className="surface-overlay max-h-[50vh] w-72 overflow-y-auto p-1.5">
+          {turns.map((turn) => (
             <button
               key={turn.id}
               type="button"
+              aria-current={turn.id === activeTurnId}
               onClick={() => onJumpToTurn(turn.id)}
-              aria-label={`Go to: ${turn.preview}`}
-              className="flex h-1.5 w-full shrink-0 cursor-pointer items-center justify-center"
+              className="block h-7 w-full truncate rounded-lg px-2.5 text-left text-label text-muted-foreground row-hover hover:text-foreground aria-[current=true]:text-foreground"
             >
-              <span
-                className={cn(
-                  "h-[3px] rounded-full transition-all duration-150",
-                  isActive
-                    ? "w-3.5 bg-purple-500 shadow-[0_0_6px_rgba(168,85,247,0.7)] dark:bg-purple-400"
-                    : "w-2.5 bg-foreground/25 hover:bg-foreground/50",
-                )}
-              />
+              {turn.preview}
             </button>
-          );
-        })}
+          ))}
+        </div>
+      </div>
+      <div className="flex max-h-[40vh] w-5 flex-col items-end overflow-hidden">
+        {turns.map((turn) => (
+          <button key={turn.id} type="button" tabIndex={-1} onClick={() => onJumpToTurn(turn.id)} aria-label={`Go to: ${turn.preview}`} className="group/tick flex h-2 min-h-1 w-full shrink items-center justify-end">
+            <span className={cn("h-px transition-[width,background-color] duration-150", turn.id === activeTurnId ? "w-4 bg-foreground" : "w-2.5 bg-foreground/30 group-hover/tick:bg-foreground/70")} />
+          </button>
+        ))}
       </div>
     </aside>
   );

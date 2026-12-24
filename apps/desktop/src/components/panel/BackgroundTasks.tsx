@@ -4,11 +4,12 @@
 // that Claude Code, Codex or an ACP agent started themselves are found by port
 // (any process listening from inside the project folder) and listed too.
 
-import { CheckCircle2, ChevronRight, Server, Square, SquareTerminal, XCircle } from "lucide-react";
+import { Check, ChevronRight, Server, Square, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { cn } from "@/lib/utils";
+import { Group, LineButton, SmallButton } from "./environment-ui";
 
 export type BackgroundTask = {
   id: string;
@@ -32,7 +33,7 @@ export function elapsed(from: number, to: number = Date.now()): string {
 }
 
 /** A server some other agent (or you) started in this project, found by its port. */
-export type DetectedServer = { pid: number; port: number; command: string };
+export type DetectedServer = { pid: number; port: number; command: string; /** Project folder it runs in. */ root: string };
 
 /** Detected servers Kode isn't already tracking (same port = same server). */
 export function untrackedServers(detected: DetectedServer[], tracked: BackgroundTask[]): DetectedServer[] {
@@ -53,7 +54,7 @@ export function shortCommand(command: string): string {
     .slice(0, 80);
 }
 
-export function useDetectedServers(root: string | null) {
+export function useDetectedServers(root: string | null, everyMs = 5_000) {
   const [servers, setServers] = useState<DetectedServer[]>([]);
   const refresh = useCallback(async () => {
     if (!root) return setServers([]);
@@ -66,10 +67,12 @@ export function useDetectedServers(root: string | null) {
   }, [root]);
   useEffect(() => {
     void refresh();
-    // Scanning ports costs more than reading Kode's own list: every 5s.
-    const timer = window.setInterval(() => void refresh(), 5_000);
+    // Scanning ports costs more than reading Kode's own list, so it is slower.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, everyMs);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, everyMs]);
   return { servers, refresh };
 }
 
@@ -102,6 +105,16 @@ export function useBackgroundTasks(chatId: string | null) {
   return { tasks, refresh };
 }
 
+function Address({ port }: { port: number }) {
+  return (
+    <button type="button" onClick={() => void openUrl(`http://localhost:${port}`)} title="Open in your browser" className="tnum shrink-0 text-label text-muted-foreground hover:text-foreground hover:underline">
+      :{port}
+    </button>
+  );
+}
+
+const row = "flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-body";
+
 function TaskRow({ task, onStop, icon }: { task: BackgroundTask; onStop?: () => void; icon: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [output, setOutput] = useState("");
@@ -122,30 +135,26 @@ function TaskRow({ task, onStop, icon }: { task: BackgroundTask; onStop?: () => 
   const label = task.name ?? task.command;
   return (
     <div>
-      <div className="flex items-center gap-2.5 py-1">
-        <button type="button" onClick={() => setOpen((v) => !v)} title={task.command} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left hover:text-foreground">
-          <span className="shrink-0 text-muted-foreground">{icon}</span>
-          <span className="min-w-0 flex-1 truncate text-body text-foreground/90">{label}</span>
+      <div className={cn(row, "row-hover")}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} title={task.command} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+          <span className="grid size-4 shrink-0 place-items-center text-muted-foreground">{icon}</span>
+          <span className="min-w-0 flex-1 truncate">{label}</span>
         </button>
         {task.port ? (
-          <button type="button" onClick={() => void openUrl(`http://localhost:${task.port}`)} title="Open in your browser" className="shrink-0 cursor-pointer text-label text-muted-foreground hover:text-foreground hover:underline">
-            localhost:{task.port}
-          </button>
+          <Address port={task.port} />
         ) : (
-          <span className="shrink-0 text-label text-muted-foreground">
-            {task.status === "running" ? elapsed(task.startedAt) : task.status === "exited" ? "done" : task.status}
-          </span>
+          <span className="tnum shrink-0 text-label text-muted-foreground">{task.status === "running" ? elapsed(task.startedAt) : task.status === "exited" ? "done" : task.status}</span>
         )}
         {onStop ? (
-          <button type="button" onClick={onStop} aria-label={`Stop ${label}`} title="Stop" className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-foreground/70 hover:text-foreground">
-            <Square size={11} className="fill-current" />
-          </button>
+          <SmallButton label={`Stop ${label}`} onClick={onStop} className="-mr-1">
+            <Square size={9} fill="currentColor" />
+          </SmallButton>
         ) : null}
       </div>
       {open ? (
-        <pre className="mb-1.5 ml-6 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-black/[0.04] px-2.5 py-2 font-mono text-caption leading-[1.55] text-foreground/70 dark:bg-white/[0.05]">
-          <span className="text-foreground/45">$ {task.command}</span>
-          {output ? `\n${output.trimEnd()}` : "\n(no output yet)"}
+        <pre className="mx-1 my-1 max-h-56 overflow-auto rounded-xl border border-edge bg-raised px-2.5 py-2 font-mono text-caption leading-[1.55] break-all whitespace-pre-wrap text-muted-foreground select-text">
+          <span className="text-faint">$ {task.command}</span>
+          {output ? `\n${output.trimEnd()}` : "\nNo output yet"}
         </pre>
       ) : null}
     </div>
@@ -155,88 +164,53 @@ function TaskRow({ task, onStop, icon }: { task: BackgroundTask; onStop?: () => 
 function DetectedServerRow({ server, onStop }: { server: DetectedServer; onStop: () => void }) {
   const label = shortCommand(server.command) || `Process ${server.pid}`;
   return (
-    <div className="flex items-center gap-2.5 py-1">
-      <span className="shrink-0 text-muted-foreground">
-        <Server size={14} />
+    <div className={row}>
+      <span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
+        <Server size={13} strokeWidth={1.7} />
       </span>
-      <span title={server.command} className="min-w-0 flex-1 truncate text-body text-foreground/90">
+      <span title={server.command} className="min-w-0 flex-1 truncate">
         {label}
       </span>
-      <button type="button" onClick={() => void openUrl(`http://localhost:${server.port}`)} title="Open in your browser" className="shrink-0 cursor-pointer text-label text-muted-foreground hover:text-foreground hover:underline">
-        localhost:{server.port}
-      </button>
-      <button type="button" onClick={onStop} aria-label={`Stop ${label}`} title="Stop" className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-foreground/70 hover:text-foreground">
-        <Square size={11} className="fill-current" />
-      </button>
+      <Address port={server.port} />
+      <SmallButton label={`Stop ${label}`} onClick={onStop} className="-mr-1">
+        <Square size={9} fill="currentColor" />
+      </SmallButton>
     </div>
   );
 }
 
-export function BackgroundTasksSections({
-  chatId,
-  root = null,
-  Section,
-  Divider,
-}: {
-  chatId: string | null;
-  /** Project folder: also lists servers other agents started there. */
-  root?: string | null;
-  Section: (props: { title: string; children: React.ReactNode }) => React.ReactElement;
-  Divider: () => React.ReactElement;
-}) {
+export function BackgroundTasksSections({ chatId, root = null }: { chatId: string | null; /** Project folder: also lists servers other agents started there. */ root?: string | null }) {
   const { tasks, refresh } = useBackgroundTasks(chatId);
   const detected = useDetectedServers(root);
   const [showFinished, setShowFinished] = useState(false);
   const { servers, jobs, finished } = splitTasks(tasks);
   const others = untrackedServers(detected.servers, tasks);
   const stop = (id: string) => void invoke("kode_bg_stop", { id }).then(refresh, refresh);
-  const stopDetected = (pid: number) =>
-    void invoke("kode_stop_detected_server", { root, pid }).then(detected.refresh, detected.refresh);
-  if (tasks.length === 0 && others.length === 0) return null;
+  const stopDetected = (pid: number) => void invoke("kode_stop_detected_server", { root, pid }).then(detected.refresh, detected.refresh);
   return (
     <>
       {servers.length || others.length ? (
-        <>
-          <Divider />
-          <Section title="Servers">
-            {servers.map((task) => (
-              <TaskRow key={task.id} task={task} icon={<Server size={14} />} onStop={() => stop(task.id)} />
-            ))}
-            {others.map((server) => (
-              <DetectedServerRow key={server.pid} server={server} onStop={() => stopDetected(server.pid)} />
-            ))}
-          </Section>
-        </>
+        <Group title="Servers">
+          {servers.map((task) => (
+            <TaskRow key={task.id} task={task} icon={<Server size={13} strokeWidth={1.7} />} onStop={() => stop(task.id)} />
+          ))}
+          {others.map((server) => (
+            <DetectedServerRow key={server.pid} server={server} onStop={() => stopDetected(server.pid)} />
+          ))}
+        </Group>
       ) : null}
       {jobs.length || finished.length ? (
-        <>
-          <Divider />
-          <Section title="Background tasks">
-            {jobs.map((task) => (
-              <TaskRow key={task.id} task={task} icon={<SquareTerminal size={14} />} onStop={() => stop(task.id)} />
-            ))}
-            {finished.length ? (
-              <>
-                <button type="button" onClick={() => setShowFinished((v) => !v)} className="flex w-full cursor-pointer items-center gap-2.5 py-1 text-left">
-                  <span className="shrink-0 text-muted-foreground">
-                    <CheckCircle2 size={14} />
-                  </span>
-                  <span className="flex-1 text-body text-foreground/90">{finished.length} finished</span>
-                  <ChevronRight size={12} className={cn("text-muted-foreground transition-transform", showFinished && "rotate-90")} />
-                </button>
-                {showFinished
-                  ? finished.map((task) => (
-                      <TaskRow
-                        key={task.id}
-                        task={task}
-                        icon={task.status === "failed" ? <XCircle size={14} className="text-red-500" /> : <SquareTerminal size={14} />}
-                      />
-                    ))
-                  : null}
-              </>
-            ) : null}
-          </Section>
-        </>
+        <Group title="Background tasks">
+          {jobs.map((task) => (
+            <TaskRow key={task.id} task={task} icon={<SquareTerminal size={14} strokeWidth={1.6} />} onStop={() => stop(task.id)} />
+          ))}
+          {finished.length ? (
+            <LineButton icon={<Check size={14} />} aria-expanded={showFinished} onClick={() => setShowFinished(!showFinished)} end={<ChevronRight size={12} className={cn("shrink-0 text-faint transition-transform", showFinished && "rotate-90")} />}>
+              {finished.length} finished
+            </LineButton>
+          ) : null}
+          {showFinished ? finished.map((task) => <TaskRow key={task.id} task={task} icon={task.status === "failed" ? <X size={14} className="text-danger" /> : <SquareTerminal size={14} strokeWidth={1.6} />} />) : null}
+        </Group>
       ) : null}
     </>
   );

@@ -1,7 +1,10 @@
+import { type PluginsTabId, setPluginsTab } from "./plugins-tab";
 import { mergeWorkspaces, readSharedWorkspace, writeSharedWorkspace } from "./kode-shared-workspace";
 import { quickTitle } from "@/lib/kode-chat-title";
 import { resolveFolderForPath } from "./kode-import-remote";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { confirm } from "@/lib/confirm";
+import { focusMessageBox } from "./kode-panel";
 import { getSettings } from "./app-settings";
 import { homeDir } from "@tauri-apps/api/path";
 import type { LanguageModelUsage } from "ai";
@@ -73,10 +76,37 @@ export type KodeChat = {
   archived: boolean;
   /** Where an imported chat came from (synced across devices by Convex). */
   importSource?: KodeConvexChat["importSource"];
+  /** Made here and never written in. */
+  unused?: boolean;
 };
 
-/** Home, Canvas and Tasks share the Home sidebar; Kode has its own. */
-export type KodeTab = "home" | "canvas" | "tasks" | "assistant" | "kode";
+/** Every screen on the rail. */
+export type KodeTab =
+  | "kode"
+  | "notifications"
+  | "automations"
+  | "plugins"
+  | "design"
+  | "home"
+  | "canvas"
+  | "tasks"
+  | "assistant";
+
+/** Screens about your code: they use local project folders and Kode threads.
+ *  The others use your Kontinue chats and cloud projects. */
+const CODE_TABS: ReadonlySet<KodeTab> = new Set<KodeTab>(["kode", "notifications", "automations", "plugins", "design"]);
+
+const LAST_TAB_KEY = "kontinue.last-tab";
+const ALL_TABS: readonly string[] = ["kode", "notifications", "automations", "plugins", "design", "home", "canvas", "tasks", "assistant"];
+
+function lastTab(): KodeTab {
+  try {
+    const saved = window.localStorage.getItem(LAST_TAB_KEY);
+    return saved && ALL_TABS.includes(saved) ? (saved as KodeTab) : "kode";
+  } catch {
+    return "kode";
+  }
+}
 
 export type KodeImportInput = {
   title: string;
@@ -95,24 +125,18 @@ export type KodeImportInput = {
 
 export type SettingsNavTab =
   | "general"
-  | "personalization"
-  | "appearance"
-  | "usage"
-  | "models"
   | "providers"
-  | "connectors"
-  | "customize"
-  | "plugins"
   | "agents"
-  | "skills"
-  | "mcp"
-  | "shortcuts"
-  | "snapshots"
-  | "scheduled"
+  | "personalization"
+  | "remote"
   | "source-control"
   | "storage"
-  | "webhooks"
-  | "remote"
+  | "terminal"
+  | "snapshots"
+  | "appearance"
+  | "notifications"
+  | "shortcuts"
+  | "usage"
   | "account"
   | "data";
 
@@ -128,6 +152,12 @@ type KodeWorkspaceContextValue = {
   chatsLoading: boolean;
   activeChatId: string | null;
   draftProjectId: string | null;
+  /** Counts Kode threads being opened or started, so a pane showing a file returns to the chat. */
+  chatOpens: number;
+  /** Point at the thread (or new thread) the pane in focus holds, without bringing it to the front. */
+  followThread: (chatId: string | null, draftProjectId: string | null) => void;
+  /** This is the chat you are looking at: the pane in focus, on screen. */
+  inFront: boolean;
   importFolder: () => Promise<void>;
   removeFolder: (folderId: string) => void;
   /** Reuse a folder for `path`, or add it and return its new local id. */
@@ -141,6 +171,7 @@ type KodeWorkspaceContextValue = {
     model?: string | null;
     messages: KodeImportInput["messages"];
   }) => Promise<number>;
+  /** Without an id, Kode keeps the current project; null means no project. */
   newChat: (projectId?: string | null) => void;
   selectChat: (chatId: string) => void;
   createProjectRecord: (input: {
@@ -166,6 +197,8 @@ type KodeWorkspaceContextValue = {
   folders: { id: string; name: string; path: string }[];
   /** Kode chats (independent of the active tab). */
   kodeChats: KodeChat[];
+  /** A message in a Kode chat, whatever screen is open. */
+  addKodeMessageRecord: KodeWorkspaceContextValue["addMessageRecord"];
   addMessageRecord: (input: {
     chatId: string;
     role: "user" | "assistant";
@@ -183,7 +216,7 @@ type KodeWorkspaceContextValue = {
   /** Archived chats from both Chat and Kode (Settings → Data). */
   archivedChats: { id: string; title: string; updatedAt: number; kind: "home" | "kode" }[];
   setChatArchived: (chatId: string, kind: "home" | "kode", archived: boolean) => Promise<void>;
-  renameChat: (chatId: string, title: string) => Promise<void>;
+  renameChat: (chatId: string, title: string, kind?: "home" | "kode") => Promise<void>;
   rewindAfter: (messageId: string) => Promise<void>;
 };
 
@@ -192,24 +225,41 @@ const KodeWorkspaceContext = createContext<KodeWorkspaceContextValue | null>(
 );
 
 export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
-  const [activeTab, setActiveTab] = useState<KodeTab>("home");
+  const [activeTab, setTab] = useState<KodeTab>(lastTab);
+  const inCode = CODE_TABS.has(activeTab);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // Settings covers the screen you were on, so going to a screen closes it.
+  const tabRef = useRef(activeTab);
+  const setActiveTab = useCallback((tab: KodeTab) => {
+    // Right away, so "go to Kode, then open this chat" works in one click.
+    tabRef.current = tab;
+    setTab(tab);
+    setIsSettingsOpen(false);
+    try {
+      window.localStorage.setItem(LAST_TAB_KEY, tab);
+    } catch {
+      // It opens on Kode next time.
+    }
+  }, []);
   const [settingsTab, setSettingsTab] = useState<SettingsNavTab>("general");
 
   const openSettings = useCallback((tab?: string) => {
     if (tab) {
-      // Older ids still used by some callers.
-      const aliases: Record<string, SettingsNavTab> = {
-        byok: "providers",
-        models: "providers",
-        integrations: "connectors",
-        keybindings: "shortcuts",
-        archive: "data",
-      };
-      setSettingsTab(aliases[tab] ?? (tab as SettingsNavTab));
+      // These have screens of their own on the rail.
+      const plugins: Record<string, PluginsTabId> = { connectors: "connectors", integrations: "connectors", mcp: "connectors", customize: "plugins", plugins: "plugins", skills: "skills" };
+      if (plugins[tab]) {
+        setPluginsTab(plugins[tab]);
+        setActiveTab("plugins");
+        return;
+      }
+      if (tab === "scheduled" || tab === "schedule" || tab === "webhooks") {
+        setActiveTab("automations");
+        return;
+      }
+      setSettingsTab(tab as SettingsNavTab);
     }
     setIsSettingsOpen(true);
-  }, []);
+  }, [setActiveTab]);
 
   const closeSettings = useCallback(() => {
     setIsSettingsOpen(false);
@@ -219,6 +269,8 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
   const [activeKodeChatId, setActiveKodeChatId] = useState<string | null>(null);
   const activeChatId = activeTab === "home" ? activeHomeChatId : activeKodeChatId;
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
+  const [chatOpens, setChatOpens] = useState(0);
+  const chatOpened = useCallback(() => setChatOpens((count) => count + 1), []);
   const foldersRef = useRef<KodeFolder[]>([]);
   const [folders, setFolders] = useState<KodeFolder[]>(() =>
     loadJSON<KodeFolder[]>(FOLDERS_KEY, []),
@@ -316,7 +368,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
 
   // Projects list: Home tab (and Canvas) shows Convex projects, Kode tab shows local imported folders
   const projects = useMemo<KodeProject[]>(() => {
-    if (activeTab !== "kode") {
+    if (!inCode) {
       return (convexHomeProjects ?? []).map((project: HomeConvexProject) => ({
         id: project._id,
         name: project.name,
@@ -324,13 +376,8 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
         path: "",
       }));
     }
-    return folders.map((folder: KodeFolder) => ({
-      id: folder.id,
-      name: folder.name,
-      hue: "var(--brand)",
-      path: folder.path,
-    }));
-  }, [activeTab, convexHomeProjects, folders]);
+    return folders.map(folderProject);
+  }, [inCode, convexHomeProjects, folders]);
 
   const kodeChats = useMemo<KodeChat[]>(() => {
     return (convexKodeChats ?? [])
@@ -351,12 +398,13 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
             ? chat.pinnedAt
             : null,
         archived: Boolean(chat.archived),
+        unused: !chat.importSource && chat.createdAt === chat.lastMessageAt,
       }));
   }, [convexKodeChats, chatFolder, folders]);
 
   // Chats list: Home tab (and Canvas) shows `chats` table, Kode tab shows `kodeChats` table
   const chats = useMemo<KodeChat[]>(() => {
-    if (activeTab !== "kode") {
+    if (!inCode) {
       return (convexHomeChats ?? [])
         .filter((chat: HomeConvexChat) => !chat.archived)
         .map((chat: HomeConvexChat) => ({
@@ -372,7 +420,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
         }));
     }
     return kodeChats;
-  }, [activeTab, convexHomeChats, kodeChats]);
+  }, [inCode, convexHomeChats, kodeChats]);
 
   const importFolder = useCallback(async () => {
     // Settings → General → Add project starts in ("~/" when empty).
@@ -400,7 +448,8 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
     }
     setActiveKodeChatId(null);
     setDraftProjectId(folder.id);
-  }, []);
+    chatOpened();
+  }, [chatOpened]);
 
   const removeFolder = useCallback((folderId: string) => {
     setFolders((current) => current.filter((folder) => folder.id !== folderId));
@@ -462,9 +511,10 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       setActiveKodeChatId(chatId);
       setDraftProjectId(null);
       setActiveTab("kode");
+      chatOpened();
       return chatId;
     },
-    [importKodeSessionMutation],
+    [importKodeSessionMutation, chatOpened],
   );
 
   const appendImportedMessages = useCallback(
@@ -488,29 +538,43 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
     [appendImportedMessagesMutation],
   );
 
-  const newChat = useCallback((projectId: string | null = null) => {
-    if (activeTab !== "kode") {
-      setActiveHomeChatId(null);
-      if (activeTab === "canvas" || activeTab === "tasks" || activeTab === "assistant") {
-        setActiveTab("home");
-      }
-    } else {
+  // In Kode, a new chat stays in the project you're in unless told otherwise.
+  const currentKodeProject = useRef<string | null>(null);
+  currentKodeProject.current = activeKodeChatId ? (chatFolder[activeKodeChatId] ?? null) : draftProjectId;
+  const newChat = useCallback((projectId?: string | null) => {
+    focusMessageBox();
+    if (CODE_TABS.has(tabRef.current)) {
       setActiveKodeChatId(null);
-    }
-    setDraftProjectId(projectId);
-  }, [activeTab]);
-
-  const selectChat = useCallback((chatId: string) => {
-    if (activeTab !== "kode") {
-      setActiveHomeChatId(chatId);
-      if (activeTab === "canvas" || activeTab === "tasks" || activeTab === "assistant") {
-        setActiveTab("home");
-      }
+      setDraftProjectId(projectId === undefined ? currentKodeProject.current : projectId);
+      setActiveTab("kode");
+      chatOpened();
     } else {
+      setActiveHomeChatId(null);
+      setDraftProjectId(projectId ?? null);
+      setActiveTab("home");
+    }
+  }, [chatOpened, setActiveTab]);
+
+  const followThread = useCallback((chatId: string | null, projectId: string | null) => {
+    setActiveKodeChatId(chatId);
+    setDraftProjectId(projectId);
+  }, []);
+
+  // A Kode thread always opens in Kode and a chat in Chat, wherever you are.
+  const kodeChatsRef = useRef<KodeChat[]>([]);
+  kodeChatsRef.current = kodeChats;
+  const selectChat = useCallback((chatId: string) => {
+    focusMessageBox();
+    if (CODE_TABS.has(tabRef.current) || kodeChatsRef.current.some((chat) => chat.id === chatId)) {
       setActiveKodeChatId(chatId);
+      setActiveTab("kode");
+      chatOpened();
+    } else {
+      setActiveHomeChatId(chatId);
+      setActiveTab("home");
     }
     setDraftProjectId(null);
-  }, [activeTab]);
+  }, [chatOpened, setActiveTab]);
 
   const createProjectRecord = useCallback(
     async ({ name, description }: { name: string; description?: string }) => {
@@ -526,7 +590,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
 
   const renameProjectRecord = useCallback(
     async (projectId: string, name: string, description?: string) => {
-      if (activeTab !== "kode") {
+      if (!inCode) {
         await updateHomeProject({
           projectId,
           name: name.trim(),
@@ -538,7 +602,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
         );
       }
     },
-    [activeTab, updateHomeProject],
+    [inCode, updateHomeProject],
   );
 
   const assignChatsToFolder = useCallback((chatIds: string[], folderId: string) => {
@@ -570,7 +634,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       const chatTitle = toChatTitle(title);
       let chatId: string;
 
-      if (activeTab !== "kode") {
+      if (!inCode) {
         chatId = await createHomeChat({
           title: chatTitle,
           provider: "manual",
@@ -588,56 +652,36 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
 
       return chatId;
     },
-    [activeTab, createHomeChat, createKodeChat],
+    [inCode, createHomeChat, createKodeChat],
   );
 
-  const addMessageRecord = useCallback(
-    async (input: {
-      chatId: string;
-      role: "user" | "assistant";
-      content: string;
-      model?: string;
-      tokens?: number;
-      sources?: { title: string; url: string }[];
-      todos?: { title: string; description?: string; status: string }[];
-    }) => {
-      if (activeTab !== "kode") {
-        return await addHomeMessage({
-          chatId: input.chatId as any,
-          role: input.role,
-          content: input.content,
-          model: input.model,
-          sources: input.sources,
-          todos: input.todos,
-        });
-      }
-      return await addKodeMessage({
-          chatId: input.chatId as any,
-          role: input.role,
-          content: input.content,
-          model: input.model,
-          tokens: input.tokens,
-          sources: input.sources,
-          todos: input.todos,
-        });
+  const addKodeMessageRecord = useCallback<KodeWorkspaceContextValue["addMessageRecord"]>(
+    ({ chatId, role, content, model, tokens, sources, todos }) => addKodeMessage({ chatId: chatId as any, role, content, model, tokens, sources, todos }),
+    [addKodeMessage],
+  );
+
+  const addMessageRecord = useCallback<KodeWorkspaceContextValue["addMessageRecord"]>(
+    async (input) => {
+      if (inCode) return await addKodeMessageRecord(input);
+      const { chatId, role, content, model, sources, todos } = input;
+      return await addHomeMessage({ chatId: chatId as any, role, content, model, sources, todos });
     },
-    [activeTab, addHomeMessage, addKodeMessage],
+    [inCode, addHomeMessage, addKodeMessageRecord],
   );
 
   const togglePinChat = useCallback(
     async (chatId: string, pinned: boolean) => {
       // Settings → General → Confirmations → Unpin confirmation.
       if (!pinned && getSettings().confirmUnpin) {
-        const ok = await ask("Unpin this chat?", { title: "Unpin chat", okLabel: "Unpin" }).catch(() => true);
-        if (!ok) return;
+        if (!(await confirm({ title: inCode ? "Unpin this thread?" : "Unpin this chat?", action: "Unpin" }))) return;
       }
-      if (activeTab !== "kode") {
+      if (!inCode) {
         await toggleHomeChatPin({ chatId: chatId as any, pinned });
       } else {
         await toggleKodeChatPin({ chatId: chatId as any, pinned });
       }
     },
-    [activeTab, toggleHomeChatPin, toggleKodeChatPin],
+    [inCode, toggleHomeChatPin, toggleKodeChatPin],
   );
 
   const archivedChats = useMemo(() => {
@@ -669,27 +713,22 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
 
   const archiveChat = useCallback(
     async (chatId: string, archived: boolean) => {
-      if (activeTab !== "kode") {
+      if (!inCode) {
         await setHomeChatArchived({ chatId: chatId as any, archived });
       } else {
         await setKodeChatArchived({ chatId: chatId as any, archived });
       }
     },
-    [activeTab, setHomeChatArchived, setKodeChatArchived],
+    [inCode, setHomeChatArchived, setKodeChatArchived],
   );
 
   const deleteChat = useCallback(
     async (chatId: string, kind?: "home" | "kode", options?: { confirm?: boolean }) => {
       // Settings → General → Confirmations.
       if (getSettings().confirmDelete && options?.confirm !== false) {
-        const ok = await ask("Delete this chat and its history? This can't be undone.", {
-          title: "Delete chat",
-          kind: "warning",
-          okLabel: "Delete",
-        }).catch(() => window.confirm("Delete this chat and its history? This can't be undone."));
-        if (!ok) return;
+        if (!(await confirm({ title: (kind ?? (inCode ? "kode" : "home")) === "home" ? "Delete this chat?" : "Delete this thread?", body: "Its history goes too. This can't be undone.", action: "Delete", danger: true }))) return;
       }
-      if ((kind ?? (activeTab === "kode" ? "kode" : "home")) === "home") {
+      if ((kind ?? (inCode ? "kode" : "home")) === "home") {
         await deleteHomeChatMutation({ chatId: chatId as any });
         setActiveHomeChatId((current) => (current === chatId ? null : current));
       } else {
@@ -704,20 +743,20 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       });
       removeImportContext(chatId);
     },
-    [activeTab, deleteHomeChatMutation, deleteKodeChatMutation],
+    [inCode, deleteHomeChatMutation, deleteKodeChatMutation],
   );
 
   const renameChat = useCallback(
-    async (chatId: string, title: string) => {
+    async (chatId: string, title: string, kind?: "home" | "kode") => {
       const clean = title.trim();
       if (!clean) return;
-      if (activeTab !== "kode") {
+      if ((kind ?? (inCode ? "kode" : "home")) === "home") {
         await updateHomeChatTitle({ chatId: chatId as any, title: clean });
       } else {
         await updateKodeChatTitle({ chatId: chatId as any, title: clean });
       }
     },
-    [activeTab, updateHomeChatTitle, updateKodeChatTitle],
+    [inCode, updateHomeChatTitle, updateKodeChatTitle],
   );
 
   const rewindAfter = useCallback(
@@ -738,11 +777,14 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       projects,
       chats,
       chatsLoading:
-        activeTab !== "kode"
+        !inCode
           ? convexHomeChats === undefined
           : convexKodeChats === undefined,
       activeChatId,
       draftProjectId,
+      chatOpens,
+      followThread,
+      inFront: true,
       importFolder,
       removeFolder,
       ensureFolder,
@@ -758,6 +800,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       folders,
       kodeChats,
       addMessageRecord,
+      addKodeMessageRecord,
       togglePinChat,
       archiveChat,
       archiveKodeChat,
@@ -775,6 +818,8 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       closeSettings,
       activeChatId,
       addMessageRecord,
+      addKodeMessageRecord,
+      followThread,
       archiveChat,
       archiveKodeChat,
       archivedChats,
@@ -791,6 +836,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       renameProjectRecord,
       deleteChat,
       draftProjectId,
+      chatOpens,
       importFolder,
       ensureFolder,
       importKodeSession,
@@ -811,6 +857,43 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
     </KodeWorkspaceContext.Provider>
   );
 }
+
+/** One pane's chat: its own thread, and always Kode's lists, even while another screen is open. */
+export function KodePaneScope({
+  chatId,
+  draftProjectId,
+  inFront,
+  onSelectChat,
+  children,
+}: {
+  chatId: string | null;
+  draftProjectId: string | null;
+  inFront: boolean;
+  onSelectChat: (chatId: string) => void;
+  children: ReactNode;
+}) {
+  const outer = useKodeWorkspace();
+  const { folders, kodeChats, createKodeChatRecord, addKodeMessageRecord } = outer;
+  const projects = useMemo(() => folders.map(folderProject), [folders]);
+  const value = useMemo<KodeWorkspaceContextValue>(
+    () => ({
+      ...outer,
+      activeTab: "kode",
+      projects,
+      chats: kodeChats,
+      activeChatId: chatId,
+      draftProjectId,
+      inFront,
+      selectChat: onSelectChat,
+      createChatRecord: createKodeChatRecord,
+      addMessageRecord: addKodeMessageRecord,
+    }),
+    [outer, projects, kodeChats, chatId, draftProjectId, inFront, onSelectChat, createKodeChatRecord, addKodeMessageRecord],
+  );
+  return <KodeWorkspaceContext.Provider value={value}>{children}</KodeWorkspaceContext.Provider>;
+}
+
+const folderProject = ({ id, name, path }: KodeFolder): KodeProject => ({ id, name, path, hue: "var(--brand)" });
 
 export function useKodeWorkspace() {
   const context = useContext(KodeWorkspaceContext);

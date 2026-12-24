@@ -16,10 +16,10 @@
 use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
+    let mut command = crate::system::command("git");
     command
         .arg("-C")
         .arg(root)
@@ -69,6 +69,42 @@ pub fn kode_checkpoint_create(root: String) -> Result<Option<String>, String> {
     snapshot(root).map(Some)
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointChange {
+    pub path: String,
+    /// Zero for binary files.
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// What changed in the project since the checkpoint, for the card under a
+/// finished turn. Empty when git no longer has the checkpoint.
+#[tauri::command(async)]
+pub fn kode_checkpoint_changes(root: String, tree: String) -> Result<Vec<CheckpointChange>, String> {
+    let root = Path::new(&root);
+    if !valid_tree(&tree) {
+        return Err("Not a checkpoint id.".into());
+    }
+    if git(root, None, &["cat-file", "-e", &format!("{tree}^{{tree}}")]).is_err() {
+        return Ok(vec![]);
+    }
+    let now = snapshot(root)?;
+    if now == tree {
+        return Ok(vec![]);
+    }
+    let diff = git(root, None, &["diff-tree", "-r", "--relative", "--no-renames", "--numstat", "-z", &tree, &now])?;
+    Ok(diff
+        .split('\0')
+        .filter_map(|entry| {
+            let mut fields = entry.splitn(3, '\t');
+            let additions = fields.next()?.parse().unwrap_or(0);
+            let deletions = fields.next()?.parse().unwrap_or(0);
+            Some(CheckpointChange { path: fields.next()?.to_string(), additions, deletions })
+        })
+        .collect())
+}
+
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointRestore {
@@ -107,13 +143,13 @@ pub fn kode_checkpoint_restore(root: String, tree: String, dry_run: bool) -> Res
         return Ok(out);
     }
 
-    let canon_root = std::fs::canonicalize(root_path).map_err(|e| e.to_string())?;
+    let canon_root = crate::system::real_path(root_path).map_err(|e| e.to_string())?;
     for path in &out.removed {
         let target = root_path.join(path);
         // Never follow a path out of the project.
         let inside = target
             .parent()
-            .and_then(|p| std::fs::canonicalize(p).ok())
+            .and_then(|p| crate::system::real_path(p).ok())
             .is_some_and(|p| p.starts_with(&canon_root));
         if inside {
             let _ = std::fs::remove_file(&target);
@@ -123,7 +159,7 @@ pub fn kode_checkpoint_restore(root: String, tree: String, dry_run: bool) -> Res
         let index = temp_index();
         let result = (|| -> Result<(), String> {
             git(root_path, Some(&index), &["read-tree", &tree])?;
-            let mut child = Command::new("git")
+            let mut child = crate::system::command("git")
                 .arg("-C")
                 .arg(root_path)
                 .args(["checkout-index", "-f", "-z", "--stdin"])
@@ -158,6 +194,7 @@ pub fn kode_checkpoint_restore(root: String, tree: String, dry_run: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn run(root: &Path, args: &[&str]) {
         assert!(Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success(), "git {args:?}");
@@ -180,6 +217,10 @@ mod tests {
         std::fs::remove_file(root.join("keep.txt")).unwrap();
         std::fs::write(root.join("src/new.txt"), "new").unwrap();
         std::fs::write(dir.join("outside.txt"), "changed").unwrap();
+
+        let changes = kode_checkpoint_changes(root.to_string_lossy().into(), tree.clone()).unwrap();
+        let change = |path: &str, additions, deletions| CheckpointChange { path: path.into(), additions, deletions };
+        assert_eq!(changes, [change("keep.txt", 0, 1), change("src/a.txt", 1, 1), change("src/new.txt", 1, 0)]);
 
         let preview = kode_checkpoint_restore(root.to_string_lossy().into(), tree.clone(), true).unwrap();
         assert_eq!(preview.removed, ["src/new.txt"]);

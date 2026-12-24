@@ -1,9 +1,9 @@
 // Prompts queued to send later, mostly "send when my limit resets".
 //
 // Kept in localStorage so they survive a restart, and mirrored to Convex
-// (kode-continuity.ts) for other computers. The chat view (PlanView)
-// sends due prompts for the open chat; for another chat it switches to it when
-// you have been idle for a while, or shows a "ready" bar you can click.
+// (kode-continuity.ts) for other computers. A thread's own view (PlanView)
+// sends its due prompts: the one in a pane, or a hidden one for a thread that
+// isn't open (view/kode/BackgroundRuns.tsx).
 
 import { useSyncExternalStore } from "react";
 import type { StagedAttachment } from "@/components/chat/ChatInput";

@@ -31,7 +31,6 @@ export function ShareModal({ isOpen, onClose, chatId, chatTitle }: ShareModalPro
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
-        eyebrow="Share"
         title={displayTitle}
         description="Anyone with this link can read this conversation."
       >
@@ -43,7 +42,7 @@ export function ShareModal({ isOpen, onClose, chatId, chatTitle }: ShareModalPro
               readOnly
               aria-label="Share link"
               onFocus={(e) => e.currentTarget.select()}
-              className={fieldClassName("h-8 min-w-0 flex-1 rounded-full font-mono text-label")}
+              className={fieldClassName("h-7 min-w-0 flex-1 rounded-lg font-mono text-label")}
             />
             <PillButton tone="primary" onClick={() => void copy()}>
               {copied ? <Check size={13} /> : <Copy size={13} />}

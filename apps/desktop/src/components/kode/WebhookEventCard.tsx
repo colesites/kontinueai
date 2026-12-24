@@ -20,24 +20,23 @@ export function WebhookEventCard({ content }: { content: string }) {
   const body = content.replace(HEAD, "");
   const [summary, ...rest] = body.split(/\n{2,}/);
   return (
-    <div className="kontinue-3d w-full rounded-[18px] px-4 py-3">
-      <div className="flex items-center gap-2 text-label text-muted-foreground">
-        <Webhook size={13} className="shrink-0 text-purple-500" />
-        <span className="font-medium text-foreground/80">{name}</span>
-        {source ? <span>· {source}</span> : null}
-        <span className="ml-auto">Incoming event</span>
-      </div>
-      <div className="mt-1.5 text-body text-foreground/90">
+    <div className="mb-5 w-full rounded-xl border border-edge px-3.5 py-3">
+      <p className="flex items-center gap-2 text-label text-muted-foreground">
+        <Webhook size={13} strokeWidth={1.7} className="shrink-0" />
+        <span className="text-foreground">{name}</span>
+        {source}
+      </p>
+      <div className="mt-2 text-body">
         <MessageResponse>{summary ?? ""}</MessageResponse>
       </div>
       {rest.length ? (
         <>
-          <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1.5 flex cursor-pointer items-center gap-1 text-label text-muted-foreground hover:text-foreground">
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="mt-2 flex items-center gap-1.5 text-label text-muted-foreground hover:text-foreground">
             <ChevronRight size={12} className={cn("transition-transform", open && "rotate-90")} />
-            {open ? "Hide instructions and payload" : "Show instructions and payload"}
+            What it sent
           </button>
           {open ? (
-            <div className="mt-1.5 text-body text-foreground/75">
+            <div className="mt-2 text-body text-muted-foreground">
               <MessageResponse>{rest.join("\n\n")}</MessageResponse>
             </div>
           ) : null}

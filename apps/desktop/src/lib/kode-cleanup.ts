@@ -9,6 +9,7 @@ import { getSettings, useAppSettings, type AppSettings } from "./app-settings";
 import { useKodeAgentRuntime, type ChatRunStatus } from "./kode-agent-runtime";
 import { getPrWatches } from "./kode-pr-watch";
 import { useKodeWorkspace, type KodeChat, type KodeFolder } from "./kode-workspace";
+import { isInside } from "@/lib/paths";
 
 export type Worktree = {
   path: string;
@@ -110,7 +111,7 @@ export async function runCleanup(deps: Deps): Promise<CleanupRun> {
   if (anyWorktreeRule) {
     const trees = await listWorktrees();
     for (const tree of trees) {
-      const folderIds = deps.folders.filter((f) => f.path === tree.path || f.path.startsWith(`${tree.path}/`)).map((f) => f.id);
+      const folderIds = deps.folders.filter((f) => isInside(f.path, tree.path)).map((f) => f.id);
       const chats = deps.chats.filter((c) => c.projectId && folderIds.includes(c.projectId));
       const entry = { path: tree.path, branch: tree.branch, bytes: tree.bytes };
       // Never pull a worktree out from under an open or running thread.

@@ -1,9 +1,8 @@
-import { DismissOnEscape } from "@/components/ui/dismiss-on-escape";
 // "Snapshot into a new thread": counts down so you can switch to the app you
 // want, captures the screen and its accessibility tree, then starts a Kode
 // thread with your question and the snapshot.
 
-import { Camera, Loader2, X } from "lucide-react";
+import { Camera, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -12,6 +11,8 @@ import { captureSnapshot, shrinkImage, snapshotPrompt, type Snapshot } from "@/l
 import { schedulePrompt } from "@/lib/kode-schedule";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { useAppSettings } from "@/lib/app-settings";
+import { Dialog, DialogBody, DialogContent, DialogFooter, fieldClassName } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 
 export function SnapshotDialog({ projectId, projectPath, onClose }: { projectId: string | null; projectPath: string | null; onClose: () => void }) {
   const { createKodeChatRecord, selectChat } = useKodeWorkspace();
@@ -72,43 +73,43 @@ export function SnapshotDialog({ projectId, projectPath, onClose }: { projectId:
     }
   };
 
+  const elements = snapshot ? snapshot.tree.split("\n").filter(Boolean).length : 0;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center kontinue-scrim p-4" role="dialog" aria-modal="true">
-      <DismissOnEscape onClose={onClose} />
-      <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="liquid-glass-dropdown relative z-10 w-full max-w-[480px] space-y-3 p-4 text-foreground">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lead font-semibold">Snapshot into a new thread</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="flex size-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground">
-            <X size={14} />
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent title="Ask about your screen" size="lg">
+        <DialogBody className="space-y-3">
+          {snapshot?.image ? <img src={`data:image/png;base64,${snapshot.image}`} alt="Your screen" className="max-h-64 w-full rounded-xl border border-edge object-contain" /> : null}
+          {snapshot ? (
+            <p className="text-label text-muted-foreground">
+              {[snapshot.app, snapshot.window].filter(Boolean).join(", ") || "Screen"}
+              {snapshotIncludeTree && elements ? `, with ${elements} buttons, fields and labels` : ""}
+            </p>
+          ) : (
+            <p className="text-body text-muted-foreground">
+              {countdown === null ? "Takes a picture of the app in front, and reads its buttons, fields and labels." : countdown > 0 ? `Switch to the app you want. Taking it in ${countdown}.` : "Taking it"}
+            </p>
+          )}
+          {snapshot?.notes.map((note) => (
+            <p key={note} className="text-label text-caution">
+              {note}
+            </p>
+          ))}
+          <textarea value={ask} onChange={(event) => setAsk(event.target.value)} rows={2} aria-label="What to do with it" placeholder="What should the agent do with it?" className={fieldClassName("resize-none py-2")} />
+          {error ? <p className="text-label text-danger">{error}</p> : null}
+        </DialogBody>
+        <DialogFooter>
+          <button type="button" onClick={() => void capture(delayMs)} disabled={countdown !== null || busy} className={cn("flex h-8 items-center gap-1.5 rounded-lg px-3 text-label font-medium disabled:opacity-60", snapshot ? "btn-quiet" : "btn-primary")}>
+            {countdown !== null ? <Loader2 size={12} className="animate-spin" /> : <Camera size={13} strokeWidth={1.7} />}
+            {snapshot ? "Take another" : delayMs ? `Take it in ${snapshotDelay} seconds` : "Take it now"}
           </button>
-        </div>
-        <p className="text-label text-muted-foreground">Captures the screen and the front app's accessibility tree (buttons, fields, labels) as text. macOS asks for Screen Recording and Accessibility access the first time.</p>
-
-        {snapshot?.image ? <img src={`data:image/png;base64,${snapshot.image}`} alt="Snapshot" className="max-h-56 w-full rounded-2xl border border-black/[0.07] object-contain dark:border-white/[0.08]" /> : null}
-        {snapshot ? (
-          <p className="text-caption text-muted-foreground">
-            {[snapshot.app, snapshot.window].filter(Boolean).join(" · ") || "Screen"} · {snapshot.tree.split("\n").filter(Boolean).length} elements
-            {snapshot.notes.map((note) => (
-              <span key={note} className="block text-amber-600 dark:text-amber-400">{note}</span>
-            ))}
-          </p>
-        ) : null}
-
-        <textarea value={ask} onChange={(event) => setAsk(event.target.value)} rows={2} placeholder="What should the agent do with it?" className="kontinue-3d w-full resize-none rounded-2xl bg-transparent px-3 py-2 text-body outline-none placeholder:text-muted-foreground/60" />
-        {error ? <p className="text-caption text-red-500">{error}</p> : null}
-
-        <div className="flex items-center justify-end gap-2">
-          <button type="button" onClick={() => void capture(delayMs)} disabled={countdown !== null || busy} className="kontinue-3d flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-label disabled:opacity-60">
-            {countdown !== null ? <Loader2 className="size-3.5 animate-spin" /> : <Camera className="size-3.5" />}
-            {countdown !== null ? (countdown > 0 ? `Switch apps… ${countdown}` : "Capturing…") : snapshot ? "Retake" : delayMs ? `Capture in ${snapshotDelay}s` : "Capture now"}
-          </button>
-          <button type="button" onClick={() => void start()} disabled={!snapshot || busy} className="kontinue-3d-primary flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-label font-medium disabled:cursor-default disabled:opacity-60">
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            Start thread
-          </button>
-        </div>
-      </div>
-    </div>
+          {snapshot ? (
+            <button type="button" onClick={() => void start()} disabled={busy} className="btn-primary flex h-8 items-center gap-1.5 rounded-lg px-3 text-label font-medium disabled:opacity-60">
+              {busy ? <Loader2 size={12} className="animate-spin" /> : null}
+              Start thread
+            </button>
+          ) : null}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

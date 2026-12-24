@@ -27,56 +27,57 @@ export const CODING_PROVIDER_META: Record<
     label: string;
     shortLabel: string;
     description: string;
-    icon: string;
+    /** ModelSelectorLogo key. */
+    logo: string;
   }
 > = {
   claude_code: {
     label: "Claude Code",
     shortLabel: "Claude",
     description: "Anthropic's terminal coding agent",
-    icon: "/claude-ai.svg",
+    logo: "anthropic",
   },
   codex: {
     label: "OpenAI Codex",
     shortLabel: "Codex",
     description: "OpenAI's coding agent",
-    icon: "/openai.svg",
+    logo: "openai",
   },
   gemini_cli: {
     label: "Gemini CLI",
     shortLabel: "Gemini",
     description: "Google's terminal coding agent",
-    icon: "/kontinueai.svg",
+    logo: "google",
   },
   cursor: {
     label: "Cursor",
     shortLabel: "Cursor",
     description: "Cursor's agent chats",
-    icon: "/kontinueai.svg",
+    logo: "cursor",
   },
   opencode: {
     label: "OpenCode",
     shortLabel: "OpenCode",
     description: "Open-source terminal agent",
-    icon: "/kontinueai.svg",
+    logo: "opencode",
   },
   aider: {
     label: "Aider",
     shortLabel: "Aider",
     description: "Aider chat history in the project",
-    icon: "/kontinueai.svg",
+    logo: "aider",
   },
   antigravity: {
     label: "Antigravity",
     shortLabel: "Antigravity",
     description: "Google's agent IDE",
-    icon: "/kontinueai.svg",
+    logo: "antigravity",
   },
   file: {
     label: "Exported transcript",
     shortLabel: "File",
     description: "A JSON or Markdown export",
-    icon: "/kontinueai.svg",
+    logo: "kontinue",
   },
 };
 
@@ -92,11 +93,19 @@ export function providerLabel(provider: string): string {
   );
 }
 
-export function providerIcon(provider: string): string {
-  return (
-    CODING_PROVIDER_META[provider as CodingProvider]?.icon ??
-    "/kontinueai.svg"
-  );
+/** A session's title without its Markdown. Names like `customer_id` keep their underscores. */
+export function sessionTitle(title: string): string {
+  const clean = title
+    .replace(/[*`]+/g, "")
+    .replace(/^\s*#+\s+/, "")
+    .replace(/(^|\s)_+(\S(?:.*?\S)?)_+(?=\s|$|[.,:;!?])/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean || "Untitled session";
+}
+
+export function providerLogoKey(provider: string): string {
+  return CODING_PROVIDER_META[provider as CodingProvider]?.logo ?? "kontinue";
 }
 
 export type CodingSessionSummary = {

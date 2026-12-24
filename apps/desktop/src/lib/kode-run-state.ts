@@ -12,6 +12,7 @@
 // useState, so the running turn keeps writing to it and any mounted view
 // reads the live value.
 
+import type { CompactionState } from "./kode-compact";
 import { useCallback, useSyncExternalStore } from "react";
 
 type Updater<T> = T | ((current: T) => T);
@@ -51,6 +52,10 @@ export function useRunSlot<T>(slot: RunSlot<T>): [T, (next: Updater<T>) => void]
 
 /** Abort controllers for running turns, by chat id (or the draft key). */
 export const runAborts = new Map<string, AbortController>();
+/** What each thread's older messages were shortened to. */
+export const runCompactions = new Map<string, CompactionState>();
+/** Threads where "Allow edits in this chat" was chosen. */
+export const runAutoEdits = new Set<string>();
 
 /** The permission mode each running turn should use now, by chat id. The
  *  picker writes it; the agent reads it before every step. */

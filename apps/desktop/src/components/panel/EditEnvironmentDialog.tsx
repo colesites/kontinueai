@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { addWorktree } from "@/lib/kode-branches";
-import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, Folder, Loader2, Plus, X } from "lucide-react";
+import { ChevronDown, Folder, GitBranch, Loader2, Plus, X } from "lucide-react";
 import { BranchPicker, useBranches } from "@/components/kode/BranchPicker";
 import { getEnvironment, saveEnvironment, type EnvVariable } from "@/lib/kode-environments";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
+import { Dialog, DialogBody, DialogContent, DialogFooter, fieldClassName } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { ScopedSettingsPanel, type ScopeTarget } from "./ScopedSettingsPanel";
 import { environmentSettings, loadProjectSettings, saveProjectSettings, type ScopedSettings } from "@/lib/kode-scoped-settings";
+import { nameOf } from "@/lib/paths";
 
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -25,11 +27,11 @@ export function EditEnvironmentDialog({
   const saved = getEnvironment(projectPath);
   const [name, setName] = useState(saved.name ?? projectName ?? "");
   const [variables, setVariables] = useState<EnvVariable[]>(saved.variables);
-  const [varsOpen, setVarsOpen] = useState(false);
   const [worktree, setWorktree] = useState(false);
   const [worktreeBranch, setWorktreeBranch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [setup, setSetup] = useState(saved.setup ?? "");
   const [scoped, setScoped] = useState<ScopedSettings>(() => environmentSettings(projectPath));
   const [scopeTarget, setScopeTarget] = useState<ScopeTarget>("environment");
   useEffect(() => {
@@ -43,13 +45,7 @@ export function EditEnvironmentDialog({
     });
   }, [projectPath]);
   const { branches, reload } = useBranches(projectPath);
-  const folderName = projectPath.split("/").filter(Boolean).pop() ?? projectPath;
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !saving && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, saving]);
+  const folderName = nameOf(projectPath);
 
   const badName = variables.find((v) => v.name.trim() && !NAME_RE.test(v.name.trim()));
 
@@ -63,13 +59,11 @@ export function EditEnvironmentDialog({
     try {
       const cleaned = variables.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value }));
       if (scopeTarget === "project") await saveProjectSettings(projectPath, scoped);
-      const env = { name: name.trim() || undefined, variables: cleaned, settings: scopeTarget === "environment" ? scoped : {} };
+      const env = { ...getEnvironment(projectPath), name: name.trim() || undefined, variables: cleaned, setup: setup.trim() || undefined, settings: scopeTarget === "environment" ? scoped : {} };
       saveEnvironment(projectPath, env);
       if (worktree) {
         if (!worktreeBranch.trim()) throw new Error("Enter a branch name for the worktree.");
         const path = await addWorktree(projectPath, worktreeBranch.trim());
-        // The worktree is its own folder; carry the same environment over.
-        saveEnvironment(path, env);
         newChat(ensureFolder(path));
       }
       onClose();
@@ -80,163 +74,93 @@ export function EditEnvironmentDialog({
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center kontinue-scrim p-4 animate-in fade-in duration-150"
-      onClick={() => !saving && onClose()}
-    >
-      <div className="liquid-glass-dropdown w-full max-w-lg p-5 text-foreground" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold">Edit environment</h2>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground"
-          >
-            <X size={15} />
-          </button>
-        </div>
+  const set = variables.filter((v) => v.name.trim()).length;
+  const change = (index: number, next: Partial<EnvVariable>) => setVariables((list) => list.map((v, i) => (i === index ? { ...v, ...next } : v)));
 
-        <label className="mb-1.5 block text-body font-medium text-foreground/85">Name</label>
-        <input
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="kontinue-3d mb-5 h-9 w-full rounded-full px-4 text-body outline-none"
-        />
+  return (
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
+      <DialogContent title="Environment" size="lg">
+        <DialogBody className="space-y-5">
+          <label className="block">
+            <span className="mb-1.5 block text-label font-medium">Name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} className={fieldClassName("h-9")} />
+          </label>
 
-        <p className="mb-1.5 text-body font-medium text-foreground/85">Folder</p>
-        <div className="kontinue-3d mb-3 rounded-[16px] px-3.5 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <Folder size={14} className="shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-body">{folderName}</span>
-            <BranchPicker root={projectPath} repoName={folderName} side="bottom" align="end" onChanged={() => void reload()}>
-              <button
-                type="button"
-                className="flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 font-mono text-label text-foreground/80 kontinue-hover"
-              >
-                {branches?.current ?? "branch"}
-                <span className="font-sans text-muted-foreground">Current</span>
-                <ChevronDown size={12} className="text-muted-foreground" />
-              </button>
-            </BranchPicker>
-            <label className="flex cursor-pointer items-center gap-1.5 text-label text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={worktree}
-                onChange={(e) => setWorktree(e.target.checked)}
-                className="size-3.5 accent-purple-500"
-              />
-              Worktree
-            </label>
-          </div>
-          {worktree ? (
-            <div className="mt-2.5 pl-6">
-              <input
-                value={worktreeBranch}
-                onChange={(e) => setWorktreeBranch(e.target.value)}
-                placeholder="Branch for the new worktree"
-                className="kontinue-3d h-8 w-full rounded-full px-3 text-label outline-none placeholder:text-muted-foreground/60"
-              />
-              <p className="mt-1 text-caption text-muted-foreground">
-                Creates a separate folder on that branch and moves this session there.
-              </p>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="kontinue-3d rounded-[16px]">
-          <button
-            type="button"
-            onClick={() => setVarsOpen((v) => !v)}
-            className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-body font-medium">Environment variables</span>
-              <span className="block text-label text-muted-foreground">
-                {variables.filter((v) => v.name.trim()).length === 0
-                  ? "None for this environment"
-                  : `${variables.filter((v) => v.name.trim()).length} set · used by the terminal and agent commands`}
-              </span>
-            </span>
-            <ChevronRight size={14} className={cn("shrink-0 text-muted-foreground transition-transform", varsOpen && "rotate-90")} />
-          </button>
-          {varsOpen ? (
-            <div className="space-y-1.5 border-t border-black/[0.06] px-3 py-3 dark:border-white/[0.06]">
-              {variables.map((variable, index) => (
-                <div key={index} className="flex items-center gap-1.5">
-                  <input
-                    value={variable.name}
-                    onChange={(e) =>
-                      setVariables((list) => list.map((v, i) => (i === index ? { ...v, name: e.target.value } : v)))
-                    }
-                    placeholder="NAME"
-                    spellCheck={false}
-                    className={cn(
-                      "h-8 w-[40%] rounded-full bg-black/[0.04] px-3 font-mono text-label outline-none dark:bg-white/[0.05]",
-                      variable.name.trim() && !NAME_RE.test(variable.name.trim()) && "ring-1 ring-rose-500/60",
-                    )}
-                  />
-                  <span className="text-muted-foreground">=</span>
-                  <input
-                    value={variable.value}
-                    onChange={(e) =>
-                      setVariables((list) => list.map((v, i) => (i === index ? { ...v, value: e.target.value } : v)))
-                    }
-                    placeholder="value"
-                    spellCheck={false}
-                    className="h-8 min-w-0 flex-1 rounded-full bg-black/[0.04] px-3 font-mono text-label outline-none dark:bg-white/[0.05]"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Remove variable"
-                    onClick={() => setVariables((list) => list.filter((_, i) => i !== index))}
-                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-rose-400"
-                  >
-                    <X size={13} />
+          <div>
+            <p className="mb-1.5 text-label font-medium">Folder</p>
+            <div className="divide-y divide-edge rounded-xl border border-edge">
+              <div className="flex h-11 items-center gap-2.5 pr-1.5 pl-3.5">
+                <Folder size={14} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />
+                <span title={projectPath} className="min-w-0 flex-1 truncate text-body">
+                  {folderName}
+                </span>
+                <BranchPicker root={projectPath} repoName={folderName} side="bottom" align="end" onChanged={() => void reload()}>
+                  <button type="button" className="flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-label text-muted-foreground row-hover hover:text-foreground">
+                    <GitBranch size={12} strokeWidth={1.7} className="shrink-0" />
+                    <span className="truncate">{branches?.current ?? "Branch"}</span>
+                    <ChevronDown size={11} className="shrink-0" />
                   </button>
+                </BranchPicker>
+              </div>
+              <label className="flex h-11 items-center gap-3 px-3.5">
+                <span className="flex-1 text-body">Move to a new worktree</span>
+                <Switch checked={worktree} onCheckedChange={setWorktree} />
+              </label>
+              {worktree ? (
+                <div className="px-3.5 py-3">
+                  <input value={worktreeBranch} onChange={(e) => setWorktreeBranch(e.target.value)} aria-label="Branch for the worktree" placeholder="Branch for the worktree" className={fieldClassName("h-8 text-label")} />
                 </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => setVariables((list) => [...list, { name: "", value: "" }])}
-                className="flex cursor-pointer items-center gap-1.5 px-1 pt-1 text-label font-medium text-purple-500 hover:underline"
-              >
-                <Plus size={12} /> Add variable
-              </button>
-              <p className="px-1 text-caption text-muted-foreground">
-                Stored on this Mac. PATH, HOME and other system variables can't be overridden.
-              </p>
+              ) : null}
             </div>
-          ) : null}
-        </div>
+          </div>
 
-        <ScopedSettingsPanel value={scoped} onChange={setScoped} target={scopeTarget} onTargetChange={setScopeTarget} />
+          <label className="block">
+            <span className="mb-1.5 block text-label font-medium">Set up new worktrees</span>
+            <input value={setup} onChange={(e) => setSetup(e.target.value)} placeholder="bun install" spellCheck={false} className={fieldClassName("h-8 font-mono text-label")} />
+            <span className="mt-1.5 block text-label text-muted-foreground">
+              Runs in each new worktree before its agent starts. <code className="font-mono">$KONTINUE_PROJECT</code> is this folder.
+            </span>
+          </label>
 
-        {error ? <p className="mt-3 text-label text-rose-400">{error}</p> : null}
+          <div>
+            <div className="mb-1.5 flex items-center">
+              <p className="flex-1 text-label font-medium">
+                Variables {set ? <span className="tnum ml-1 font-normal text-faint">{set}</span> : null}
+              </p>
+              <button type="button" onClick={() => setVariables((list) => [...list, { name: "", value: "" }])} className="flex h-6 items-center gap-1 rounded-md px-1.5 text-label text-muted-foreground row-hover hover:text-foreground">
+                <Plus size={12} /> Add
+              </button>
+            </div>
+            {variables.length ? (
+              <div className="space-y-1.5">
+                {variables.map((variable, index) => (
+                  <div key={index} className="flex items-center gap-1.5">
+                    <input value={variable.name} onChange={(e) => change(index, { name: e.target.value })} aria-label="Name" placeholder="NAME" spellCheck={false} className={fieldClassName(cn("h-8 w-[40%] font-mono text-label", variable.name.trim() && !NAME_RE.test(variable.name.trim()) && "border-danger"))} />
+                    <input value={variable.value} onChange={(e) => change(index, { value: e.target.value })} aria-label="Value" placeholder="value" spellCheck={false} className={fieldClassName("h-8 min-w-0 flex-1 font-mono text-label")} />
+                    <button type="button" aria-label="Remove" onClick={() => setVariables((list) => list.filter((_, i) => i !== index))} className="grid size-7 shrink-0 place-items-center rounded-lg text-faint row-hover hover:text-foreground">
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-label text-muted-foreground">Terminals and agents in this folder get these. They stay on this computer.</p>
+            )}
+          </div>
 
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            className="kontinue-3d h-9 cursor-pointer rounded-full px-4 text-body text-foreground/85"
-          >
+          <ScopedSettingsPanel value={scoped} onChange={setScoped} target={scopeTarget} onTargetChange={setScopeTarget} />
+          {error ? <p className="text-label text-danger">{error}</p> : null}
+        </DialogBody>
+        <DialogFooter>
+          <button type="button" onClick={onClose} disabled={saving} className="btn-quiet h-8 rounded-lg px-3 text-label font-medium">
             Cancel
           </button>
-          <button
-            type="button"
-            onClick={() => void save()}
-            disabled={saving}
-            className="kontinue-3d-primary flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-body font-medium disabled:opacity-60"
-          >
+          <button type="button" onClick={() => void save()} disabled={saving} className="btn-primary flex h-8 items-center gap-1.5 rounded-lg px-3 text-label font-medium disabled:opacity-60">
             {saving ? <Loader2 size={13} className="animate-spin" /> : null}
             Save
           </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

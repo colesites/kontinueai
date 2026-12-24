@@ -3,17 +3,18 @@
 // import context current: store subscription, cross-device rebuild,
 // migration of old imports, and the shared sync dependencies.
 
-import { AlertTriangle, Download, FileJson, GitMerge, Loader2, RefreshCw, Sparkles, Timer } from "lucide-react";
+import { ModelSelectorLogo } from "@/components/chat/ModelPickerPopover";
+import { AlignLeft, Download, FileJson, Loader2, MoreHorizontal, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { KODE_MODEL_ID } from "@repo/ai/lib/kode";
 import {
   formatActivity,
   getImportContext,
-  providerIcon,
+  providerLogoKey,
   providerLabel,
   readCodingSession,
   readProjectState,
@@ -232,98 +233,87 @@ export function ImportedChatBar({
   };
 
   const conflict = context.conflict;
-  const pill = "flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-caption text-foreground/50 transition-colors kontinue-hover hover:text-foreground/80 disabled:cursor-default disabled:opacity-50";
+  const folder = context.projectPath?.split(/[\\/]/).filter(Boolean).pop() ?? context.projectName;
+  const live = context.autoSync !== false;
 
   return (
-    <div className={cn("mx-auto mb-2 w-[min(48rem,calc(100%-3rem))] space-y-1.5", className)}>
-      <div className="flex items-center gap-2 rounded-full border border-purple-500/20 bg-purple-500/[0.06] px-3 py-1.5 text-caption text-foreground/60">
-        <img src={providerIcon(context.provider)} alt="" className="size-3.5 shrink-0 invert dark:invert-0" />
-        <span className="min-w-0 truncate">
-          Imported from <span className="font-medium text-foreground/80">{providerLabel(context.provider)}</span>
-          {context.lastActivity ? ` · last active ${formatActivity(context.lastActivity)}` : ""}
-          {context.projectPath
-            ? ` · ${context.projectPath.split(/[\\/]/).filter(Boolean).pop() ?? "project"}`
-            : context.projectName
-              ? ` · ${context.projectName} (not open here)`
-              : " · no project attached"}
+    <div className={cn("mx-auto mb-2 w-[min(48rem,calc(100%-3rem))]", className)}>
+      <div className="flex h-8 items-center gap-2 text-label text-muted-foreground">
+        <ModelSelectorLogo provider={providerLogoKey(context.provider)} className="size-3.5 shrink-0" />
+        <span className="min-w-0 truncate" title={[folder, context.redactions > 0 ? `${context.redactions} secrets taken out` : ""].filter(Boolean).join(", ")}>
+          From {providerLabel(context.provider)}
+          {context.lastActivity ? `, ${formatActivity(context.lastActivity)}` : ""}
         </span>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {context.redactions > 0 ? <span className="hidden text-foreground/40 md:inline">{context.redactions} redacted</span> : null}
-          {context.lastMessageHash && context.sourcePath ? (
-            <button
-              type="button"
-              onClick={() => update({ ...context, autoSync: context.autoSync === false, conflict: context.autoSync === false ? undefined : context.conflict })}
-              title="Append new turns from the source automatically, even when this chat isn't open"
-              className={pill}
-            >
-              <span className={cn("size-1.5 rounded-full", context.autoSync === false ? "bg-foreground/25" : "bg-emerald-500")} />
-              Auto {context.autoSync === false ? "off" : "on"}
+        <span className="ml-auto" />
+        {context.sourcePath ? (
+          <button type="button" onClick={onSync} disabled={syncing} title="Read new turns from the original" className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 row-hover hover:text-foreground disabled:opacity-60">
+            <RefreshCw size={12} strokeWidth={1.7} className={cn(syncing && "animate-spin")} />
+            {syncing ? "Updating" : "Update"}
+          </button>
+        ) : null}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="grid size-7 shrink-0 place-items-center rounded-lg row-hover hover:text-foreground" aria-label="More for the imported session">
+              <MoreHorizontal size={14} />
             </button>
-          ) : null}
-          {context.sourcePath ? (
-            <button type="button" onClick={onSync} disabled={syncing} title="Read new turns from the source transcript" className={pill}>
-              <RefreshCw className={cn("size-3", syncing && "animate-spin")} />
-              {syncing ? "Syncing" : "Sync"}
-            </button>
-          ) : null}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className={pill} aria-label="More import actions">
-                •••
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
-              <DropdownMenuItem disabled={!context.sourcePath || busy === "summary"} onClick={() => void summarize()}>
-                <Sparkles className="size-3.5" />
-                {context.summary ? "Refresh architecture summary" : "Add architecture summary"}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => update({ ...context, autoContinue: context.autoContinue === false })}>
-                <Timer className="size-3.5" />
-                {context.autoContinue === false ? "Auto-continue after limits: off" : "Auto-continue after limits: on"}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void exportChat("md")}>
-                <Download className="size-3.5" />
-                Export as Markdown
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void exportChat("json")}>
-                <FileJson className="size-3.5" />
-                Export as JSON
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-64">
+            {context.lastMessageHash && context.sourcePath ? (
+              <DropdownMenuCheckboxItem checked={live} onCheckedChange={(on) => update({ ...context, autoSync: on, conflict: on ? undefined : context.conflict })}>
+                Keep it up to date
+              </DropdownMenuCheckboxItem>
+            ) : null}
+            <DropdownMenuCheckboxItem checked={context.autoContinue !== false} onCheckedChange={(on) => update({ ...context, autoContinue: on })}>
+              Continue when limits reset
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={!context.sourcePath || busy === "summary"} onClick={() => void summarize()}>
+              <AlignLeft size={13} />
+              {context.summary ? "Summarize its decisions again" : "Summarize its decisions"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void exportChat("md")}>
+              <Download size={13} /> Export as Markdown
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void exportChat("json")}>
+              <FileJson size={13} /> Export as JSON
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {conflict ? (
-        <div className="kontinue-3d flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2 text-label">
-          <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
-          <span className="min-w-0 flex-1 text-foreground/75">
-            <span className="font-medium text-foreground">Sync paused.</span> {conflict.message}
-          </span>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 rounded-xl border border-edge py-2 pr-2 pl-3.5 text-body">
+          <span className="min-w-48 flex-1">{conflict.message}</span>
           {conflict.kind === "chat_changed" ? (
-            <ConflictButton busy={busy === "after_kode_turns"} onClick={() => void fix("after_kode_turns")} icon={<GitMerge className="size-3" />}>
-              Add new turns after mine
+            <ConflictButton busy={busy === "after_kode_turns"} onClick={() => void fix("after_kode_turns")}>
+              Add its new turns after mine
             </ConflictButton>
           ) : null}
           {conflict.kind !== "missing" ? (
             <>
-              <ConflictButton busy={busy === "reanchor"} onClick={() => void fix("reanchor")}>Sync from now on</ConflictButton>
-              <ConflictButton busy={busy === "fresh"} onClick={() => void fix("fresh")}>Import a fresh copy</ConflictButton>
+              <ConflictButton busy={busy === "reanchor"} onClick={() => void fix("reanchor")}>
+                Update from now on
+              </ConflictButton>
+              <ConflictButton busy={busy === "fresh"} onClick={() => void fix("fresh")}>
+                Import again
+              </ConflictButton>
             </>
           ) : null}
-          <ConflictButton busy={false} onClick={() => void fix("stop")}>Stop syncing</ConflictButton>
+          <ConflictButton busy={false} onClick={() => void fix("stop")}>
+            Stop updating
+          </ConflictButton>
         </div>
       ) : null}
 
-      {error || notice ? <p className={cn("px-3 text-caption", error ? "text-amber-500" : "text-muted-foreground")}>{error ?? notice}</p> : null}
+      {error || notice ? <p className={cn("mt-1 text-label", error ? "text-caution" : "text-muted-foreground")}>{error ?? notice}</p> : null}
     </div>
   );
 }
 
-function ConflictButton({ busy, onClick, icon, children }: { busy: boolean; onClick: () => void; icon?: React.ReactNode; children: React.ReactNode }) {
+function ConflictButton({ busy, onClick, children }: { busy: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onClick} disabled={busy} className="kontinue-3d flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-caption text-foreground/80 hover:text-foreground disabled:cursor-default disabled:opacity-60">
-      {busy ? <Loader2 className="size-3 animate-spin" /> : icon}
+    <button type="button" onClick={onClick} disabled={busy} className="btn-quiet flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-label font-medium disabled:opacity-60">
+      {busy ? <Loader2 size={12} className="animate-spin" /> : null}
       {children}
     </button>
   );

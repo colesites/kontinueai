@@ -1,7 +1,5 @@
-import { useUser } from "@clerk/clerk-react";
 import { useTemporaryChatCleanup } from "@/lib/kode-temporary";
-import { cn } from "@/lib/utils";
-import { hasCheckpoint, previewRestore, restoreCheckpoint } from "@/lib/kode-checkpoints";
+import { hasCheckpoint, previewRestore, restoreCheckpoint, type TurnChange, useCheckpoints } from "@/lib/kode-checkpoints";
 import { RewindDialog, type RewindRequest } from "./plan/RewindDialog";
 import { addAllowRule } from "@/lib/kode-permissions";
 import {
@@ -11,10 +9,9 @@ import {
 } from "@repo/ai/lib/kode";
 import { useConvex, useConvexAuth, useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import {
-  ArrowUpRight,
-  Ghost,
   ClipboardList,
   Loader2,
+  X,
 } from "lucide-react";
 import {
   useCallback,
@@ -50,18 +47,28 @@ import { CollapsibleUserText } from "@/components/chat/CollapsibleUserText";
 import { UserAttachments } from "@/components/chat/UserAttachments";
 import type { ChatTurn } from "@/components/chat/DesktopChatTurnNavigator";
 import { TodoSummary } from "@/components/chat/TodoList";
+import { TurnChanges } from "@/components/chat/TurnChanges";
+import { TurnTimeContext } from "@/components/ai-elements/turn-context";
+import { ThreadContextRow } from "@/components/kode/ThreadContextRow";
+import { TurnStopped } from "./plan/TurnStopped";
+import { WorkingFor } from "./plan/WorkingFor";
 import { TodoDock } from "@/components/chat/TodoDock";
 import { KodeComposerPrompt } from "@/components/chat/KodeComposerPrompt";
 import { ToolStepList } from "@/components/chat/ToolStep";
 import { KodeComposerBar } from "@/components/kode/KodeComposerBar";
-import KodeSessionImport from "@/components/kode/KodeSessionImport";
+import { ModelSelectorLogo } from "@/components/chat/ModelPickerPopover";
+import { PillButton } from "@/components/settings/settings-ui";
+import { BotIntro } from "./plan/BotIntro";
+import { NewThreadHeading, NewThreadLinks } from "./plan/NewThreadIntro";
+import { useCompose } from "@/lib/kode-compose";
+import { replaceDraft } from "@/lib/kode-drafts";
+import { getPanes, paneOf, threadTab } from "@/lib/kode-panes";
 import { ModelPlanUsage } from "@/components/usage/ModelPlanUsage";
 import { usePlanTier } from "@/hooks/use-plan-tier";
 import { useAppSettings, type ProviderInstance } from "@/lib/app-settings";
 import { getScopedSettings, loadProjectSettings, useScopedSettings } from "@/lib/kode-scoped-settings";
 import { getChatPrefs, setChatPrefs, useChatPrefs } from "@/lib/kode-chat-prefs";
 import { api } from "@/lib/convex-api";
-import { KODE_STARTER_PROMPTS } from "./plan/starter-prompts";
 import {
   getModelName,
   HISTORY_PAGE,
@@ -91,13 +98,14 @@ import { accountGroups, accountKey, activeAccountId, modelOnAccount, nativeSessi
 import { homeDir } from "@tauri-apps/api/path";
 import { useSkills } from "@/hooks/use-skills";
 import { discoverMcpTools, loadMcpConfigs, useMcpVersion } from "@/lib/kode-mcp";
+import { useBotOfChat } from "@/lib/kode-bots";
 import { pluginMcpConfigs, usePlugins } from "@/lib/kode-plugins";
 import { loadConnectorTools } from "@/lib/kode-connectors";
 import type { KodeExtraTool } from "@/lib/kode-agent";
 import type { KodeToolDefinition } from "@/lib/kode-chat";
 import { publishChatContext } from "@/lib/kode-chat-context";
-import { liveModes, runAborts, useRunSlot } from "@/lib/kode-run-state";
-import { interruptedReply } from "@/lib/kode-turn-notes";
+import { liveModes, runAborts, runAutoEdits, runCompactions, useRunSlot } from "@/lib/kode-run-state";
+import { interruptedReply, splitInterrupted } from "@/lib/kode-turn-notes";
 import { clearCheckpoint, leftoverCheckpoints } from "@/lib/kode-turn-checkpoint";
 import {
   contextTokensFor,
@@ -111,9 +119,10 @@ import {
   getCliSession,
   getProvider,
   parseCliModelId,
+  providerLogo,
   useCliStore,
 } from "@/lib/kode-cli";
-import { type CompactionState, estimateTokens } from "@/lib/kode-compact";
+import { estimateTokens } from "@/lib/kode-compact";
 import {
   type ContextWindows,
   getContextWindow,
@@ -124,7 +133,6 @@ import { resumeOffer, resumePrompt } from "@/lib/kode-import-resume";
 import { ImportResumeCard } from "@/components/kode/ImportResumeCard";
 import { setChatBusy, syncImportContext } from "@/lib/kode-import-sync";
 import { ImportedChatBar, useImportContext, useImportSyncDeps } from "@/components/kode/ImportedChatBar";
-import { IncomingProjectMoves } from "@/components/kode/ProjectMove";
 import { NoProjectBar } from "@/components/kode/NoProjectBar";
 import { PrStatusBar } from "@/components/kode/PrStatusBar";
 import { isWebhookEvent, WebhookEventCard } from "@/components/kode/WebhookEventCard";
@@ -134,6 +142,7 @@ import { FILE_AND_SHELL_TOOLS, needsApproval, type KodeAgentMode, type KodeTodo 
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { useReasoningPreference } from "@/lib/use-reasoning-preference";
 import { LimitCard, ScheduledBar } from "@/components/kode/ScheduledPrompts";
+import { runSteers, steeringSlot } from "@/lib/kode-steer";
 import { mergeQueued, QueuedMessages, type QueuedMessage } from "@/components/chat/QueuedMessages";
 import { buildHandoff, handoffBudget } from "@/lib/kode-handoff";
 import { redactSecrets, scanSecrets } from "@/lib/kode-secrets";
@@ -146,26 +155,21 @@ import { rememberChatModel } from "@/lib/kode-pr-watch";
 import { publishSubagentModels } from "@/lib/kode-fanout";
 import { finishRemoteSend, remoteInboxSlot } from "@/lib/kode-remote-host";
 import { claimScheduledPrompt } from "@/lib/kode-continuity";
-import { setAnnotationScope, takeAnnotations } from "@/lib/kode-annotations";
+import { setAnnotationScope, takeAnnotations, NOTES_ONLY } from "@/lib/kode-annotations";
 import { splitUserAttachments } from "@/lib/kode-attachments";
 import {
   getScheduledPrompts,
-  idleFor,
   removeScheduledPrompt,
   schedulePrompt,
   useScheduledPrompts,
   type ScheduledPrompt,
 } from "@/lib/kode-schedule";
 
-/** Switch to a chat with a due scheduled prompt only after this much idle time. */
-const SCHEDULE_IDLE_MS = 2 * 60_000;
 
 // Recover turns left by a previous run of the app once per launch.
 let checkpointsRecovered = false;
 
 const PlanView = () => {
-  const { user } = useUser();
-  const firstName = user?.firstName || user?.fullName || "there";
   const planTier = normalizePlanTier(usePlanTier());
   const { reasoningEnabled: legacyReasoningEnabled, setReasoningEnabled } =
     useReasoningPreference();
@@ -208,7 +212,7 @@ const PlanView = () => {
         .map((m) => ({ id: m.id, name: m.name, provider: m.provider })),
     );
   }, [kodeModels, planTier]);
-  // A CLI model that was turned off (or whose CLI went away) falls back to Kode.
+  // A model that is gone falls back to its agent's first one, then to Kode.
   // An empty or failed discovery must not clear the chat's saved model.
   useEffect(() => {
     const current = parseCliModelId(selectedModelId);
@@ -218,7 +222,11 @@ const PlanView = () => {
     const instance = getProvider(current.instanceId, appSettings);
     const activeId = instance ? activeAccountId(accountKey(instance), appSettings.kodeProviders, appSettings.kodeActiveAccounts) : null;
     const moved = activeId ? modelOnAccount(selectedModelId, activeId) : null;
-    setSelectedModelId(moved && kodeModels.some((m) => m.id === moved) ? moved : KODE_DEFAULT_MODEL_ID);
+    if (moved && kodeModels.some((m) => m.id === moved)) return setSelectedModelId(moved);
+    // The agent is still there but renamed or dropped the model: stay with the
+    // agent (and the plan you pay for).
+    const sameAgent = kodeModels.find((m) => parseCliModelId(m.id)?.instanceId === current.instanceId);
+    setSelectedModelId(sameAgent?.id ?? KODE_DEFAULT_MODEL_ID);
   }, [cliStatuses, cliStore.checking, cliStore.modelErrors, kodeModels, selectedModelId, appSettings, setSelectedModelId]);
 
   const homeDirRef = useRef("");
@@ -244,7 +252,7 @@ const PlanView = () => {
     if (!group) {
       say(
         groups.length === 0
-          ? "There is only one account per provider. Add another in Settings → Providers → Accounts, then use /switch."
+          ? "There is only one account per provider. Add another in Settings, Agents, then use /switch."
           : `Pick a model from ${groups.map((g) => getProvider(g.accounts[0].id, appSettings)?.label ?? g.key).join(" or ")} first, or name the account: /switch-<account>.`,
       );
       return;
@@ -275,11 +283,7 @@ const PlanView = () => {
   const [compactingChats, setCompactingChats] = useRunSlot(compactingSlot);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
-  const [seed, setSeed] = useState<{ text: string; nonce: number }>({
-    text: "",
-    nonce: 0,
-  });
-  // Design mode isn't available yet; fall back to Supervised.
+  // Design was a mode once; it is its own screen now.
   const defaultMode: KodeAgentMode = appDefaults.defaultKodeMode === "design" ? "supervised" : appDefaults.defaultKodeMode;
   const mode = chatPrefs.mode ?? defaultMode;
   const setMode = useCallback((next: KodeAgentMode) => setChatPrefs(prefsKeyRef.current, { mode: next }), []);
@@ -289,7 +293,7 @@ const PlanView = () => {
     void loadContextWindows().then(setContextWindows);
   }, []);
   // Per-chat compaction summary cache + which chats have been compacted (for UI).
-  const compactionByChat = useRef<Map<string, CompactionState>>(new Map());
+  const compactionByChat = useRef(runCompactions);
   // Per-run AbortController so the Stop button can cancel an in-flight agent run.
   const abortByChat = useRef(runAborts);
   const [compactedChats, setCompactedChats] = useState<Record<string, boolean>>(
@@ -312,7 +316,7 @@ const PlanView = () => {
     selectChat,
     rewindAfter,
     ensureFolder,
-    activeTab,
+    inFront,
     newChat,
     assignChatsToFolder,
   } = useKodeWorkspace();
@@ -505,11 +509,11 @@ const PlanView = () => {
 
   const resolveApproval = runtime.resolveApproval;
   // Chats where "Allow edits in this chat" was chosen.
-  const autoEditChats = useRef(new Set<string>());
+  const autoEditChats = useRef(runAutoEdits);
   const resolveOptions = runtime.resolveOptions;
 
   const rewindMessage = async (messageId: string, text: string) => {
-    setSeed((current) => ({ text, nonce: current.nonce + 1 }));
+    replaceDraft(composerKey, text);
     try {
       await rewindAfter(messageId);
       // The history was cut back: the last reported total no longer applies.
@@ -645,8 +649,8 @@ const PlanView = () => {
   // lib/kode-annotations), so neither follows you to another thread.
   const composerKey = activeChatId ? `kode:${activeChatId}` : `kode:new:${draftProjectId ?? "none"}`;
   useEffect(() => {
-    setAnnotationScope(composerKey);
-  }, [composerKey]);
+    if (inFront) setAnnotationScope(composerKey);
+  }, [composerKey, inFront]);
 
   // ---- Messages typed while Kode is working (sent when the turn ends) ----
   const [queuedByChat, setQueuedByChat] = useRunSlot(queuedSlot);
@@ -656,6 +660,17 @@ const PlanView = () => {
       ...current,
       [currentKey]: [...(current[currentKey] ?? []), { ...item, id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }],
     }));
+  // "Send now": into the running turn when it's the same model, otherwise as
+  // the next one once the current step is done.
+  const steering = useRunSlot(steeringSlot)[0][currentKey] ?? [];
+  const sendQueuedNow = () => {
+    const steer = runSteers.get(currentKey);
+    const next = mergeQueued(queued);
+    if (!steer || !next) return;
+    if (next.modelId !== steer.modelId) return steer.handOver();
+    setQueuedByChat((current) => ({ ...current, [currentKey]: [] }));
+    steer.send({ id: crypto.randomUUID(), text: next.text, attachments: next.attachments, annotations: next.annotations });
+  };
   const removeQueued = (id: string) =>
     setQueuedByChat((current) => ({ ...current, [currentKey]: (current[currentKey] ?? []).filter((item) => item.id !== id) }));
   // A new chat starts as a draft and gets its id mid-run: its queue follows.
@@ -677,12 +692,37 @@ const PlanView = () => {
     [persistedMessages, overlay],
   );
   const isCurrentSending = !!sendingChats[currentKey];
+  // What a reply took and changed, by the id of the message that says so.
+  const checkpoints = useCheckpoints();
+  const turns = useMemo(() => {
+    const info = new Map<string, { took: number | null; changes?: TurnChange[] }>();
+    let asked: ChatMessage | null = null;
+    let last: string | null = null;
+    const end = () => {
+      const changes = asked && last ? checkpoints[asked.id]?.changes : undefined;
+      if (last && changes?.length) info.set(last, { took: info.get(last)?.took ?? null, changes });
+      last = null;
+    };
+    for (const message of messages) {
+      if (message.role === "user") {
+        end();
+        asked = message;
+      } else if (!message.notice) {
+        const took = asked?.createdAt && message.createdAt ? message.createdAt - asked.createdAt : 0;
+        // Imported sessions can have a day between two messages.
+        info.set(message.id, { took: took >= 1000 && took < 6 * 3_600_000 ? took : null });
+        last = message.id;
+      }
+    }
+    end();
+    return info;
+  }, [messages, checkpoints]);
   // Temporary chats are deleted once you leave them (kode-temporary.ts).
   const { deleteChat: deleteChatRecord } = useKodeWorkspace();
   useTemporaryChatCleanup({
     activeChatId,
     draftKey: DRAFT_KEY,
-    isRunning: (id) => !!sendingChats[id],
+    isRunning: (id) => !!sendingChats[id] || paneOf(getPanes(), threadTab(id)) !== null,
     deleteChat: (id) => deleteChatRecord(id, "kode", { confirm: false }),
   });
   // An imported session that stopped on a usage limit: offer to carry on.
@@ -850,15 +890,24 @@ const PlanView = () => {
     const next = mergeQueued(queued);
     setQueuedByChat((current) => ({ ...current, [currentKey]: [] }));
     if (!next) return;
-    void submitRef.current(next.text || (next.annotations.length ? "Please address my notes." : next.text), next.modelId, next.attachments, next.reasoning, undefined, undefined, next.annotations);
+    void submitRef.current(next.text || (next.annotations.length ? NOTES_ONLY : next.text), next.modelId, next.attachments, next.reasoning, undefined, undefined, next.annotations);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sendingChats, currentKey, queued.length]);
+  // A thread that was just opened is still reading its history, import and
+  // tools. A prompt that sends itself waits for them.
+  const [loadedChat, setLoadedChat] = useState<string | null>(null);
+  useEffect(() => {
+    if (!activeChatId || messagesLoading) return;
+    const timer = window.setTimeout(() => setLoadedChat(activeChatId), 1_500);
+    return () => window.clearTimeout(timer);
+  }, [activeChatId, messagesLoading]);
+  const chatLoaded = loadedChat === activeChatId;
   // A prompt sent from your phone or the web app (lib/kode-remote-host.tsx):
   // the host opened its chat; send it once the chat is here and idle.
   const [remoteInbox] = useRunSlot(remoteInboxSlot);
   useEffect(() => {
     const next = remoteInbox.find((item) => item.chatId === activeChatId);
-    if (!next || sendingChats[next.chatId] || !chats.some((chat) => chat.id === next.chatId)) return;
+    if (!next || !chatLoaded || sendingChats[next.chatId] || !chats.some((chat) => chat.id === next.chatId)) return;
     remoteInboxSlot.set((list) => list.filter((item) => item.commandId !== next.commandId));
     const modelId = next.modelId && kodeModels.some((model) => model.id === next.modelId) ? next.modelId : undefined;
     finishRemoteSend(next, true);
@@ -866,7 +915,7 @@ const PlanView = () => {
       console.warn("[Kode remote] send failed:", error),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remoteInbox, activeChatId, sendingChats, chats]);
+  }, [remoteInbox, activeChatId, chatLoaded, sendingChats, chats]);
   const sendScheduled = (item: ScheduledPrompt) => {
     removeScheduledPrompt(item.id);
     // Another open computer may have sent it already (kode-continuity.ts).
@@ -894,24 +943,10 @@ const PlanView = () => {
       }
     }
     const here = due.find((item) => item.chatId === activeChatId);
-    if (here) {
-      if (!sendingChats[here.chatId]) sendScheduled(here);
-      return;
-    }
-    // Another chat is due: go there only if you've stepped away and the chat
-    // in view isn't busy; otherwise the bar above the composer offers it.
-    const elsewhere = due.find((item) =>
-      chats.some((chat) => chat.id === item.chatId),
-    );
-    if (
-      elsewhere &&
-      !sendingChats[currentKey] &&
-      idleFor(now) >= SCHEDULE_IDLE_MS
-    ) {
-      selectChat(elsewhere.chatId);
-    }
+    // Other threads send theirs from kode/BackgroundRuns.
+    if (here && chatLoaded && !sendingChats[here.chatId]) sendScheduled(here);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scheduleNow, scheduled, activeChatId, chats, sendingChats]);
+  }, [scheduleNow, scheduled, activeChatId, chatLoaded, chats, sendingChats]);
 
   const scheduleFromLimit = (
     limit: NonNullable<ChatMessage["limit"]>,
@@ -1037,7 +1072,7 @@ const PlanView = () => {
       delete next[currentKey];
       return next;
     });
-    setSeed((current) => ({ text: limit.text, nonce: current.nonce + 1 }));
+    replaceDraft(composerKey, limit.text);
   };
 
   // Whole-chat context usage. Three sources, in order of trust:
@@ -1050,6 +1085,7 @@ const PlanView = () => {
   // which is exactly the frame Convex returns `undefined` on a chat switch: the
   // meter flashed 0% before settling. `historyLoaded` distinguishes "empty chat"
   // from "not loaded yet", and the store keeps the last known number meanwhile.
+  const bot = useBotOfChat(activeChatId);
   const historyLoaded = !messagesLoading || messages.length > 0;
   const importTokens =
     messages.length > 0 && importContext
@@ -1078,17 +1114,21 @@ const PlanView = () => {
     getModelName(selectedModelId),
   );
   useEffect(() => {
+    if (!inFront) return;
     publishChatContext({
       used: usedTokens,
       max: contextWindow,
       modelName: getModelName(selectedModelId),
       modelId: selectedModelId,
     });
-  }, [usedTokens, contextWindow, selectedModelId]);
-  // Leaving Kode (this view unmounts) shouldn't leave the workspace panel's
-  // Environment tab showing the last chat's number.
-  useEffect(() => () => publishChatContext(null), []);
+  }, [inFront, usedTokens, contextWindow, selectedModelId]);
   const inChat = activeChatId !== null || messages.length > 0;
+  // A prompt from another screen (a pull request, a review, a design).
+  useCompose(!inFront ? null : inChat ? "thread" : "new", ({ text, send }) => {
+    if (!send) replaceDraft(composerKey, text);
+    else if (isCurrentSending) enqueue({ text, modelId: selectedModelId, attachments: [], reasoning: reasoningEnabled, annotations: [] });
+    else void submitPrompt(text);
+  });
   const [jumpSlot, setJumpSlot] = useState<HTMLDivElement | null>(null);
   const userTurns = useMemo<ChatTurn[]>(
     () =>
@@ -1107,6 +1147,36 @@ const PlanView = () => {
         }),
     [messages],
   );
+  const contextMeter = (
+    <Context
+      maxTokens={contextWindow}
+      modelId={selectedModelId}
+      usage={latestUsage}
+      usedTokens={usedTokens}
+      openDelay={120}
+      closeDelay={250}
+    >
+      <ContextTrigger className="h-7 gap-1.5 rounded-lg px-2 text-label text-muted-foreground row-hover hover:text-foreground @max-[26rem]/composer:px-1.5 @max-[15rem]/composer:hidden [&_svg]:size-3.5 @max-[26rem]/composer:[&>span]:hidden" />
+      <ContextContent
+        align="end"
+        side="top"
+        sideOffset={8}
+        className="surface-overlay w-80 divide-y divide-edge p-0 text-foreground"
+      >
+        <ContextContentHeader className="space-y-2 px-4 py-3.5">
+          <ChatContextSummary
+            used={usedTokens}
+            max={contextWindow}
+          />
+        </ContextContentHeader>
+        <ModelPlanUsage
+          modelId={selectedModelId}
+          className="px-4 py-3.5"
+          onSeeAll={() => openSettings("usage")}
+        />
+      </ContextContent>
+    </Context>
+  );
   return (
     <div
       className={`relative flex h-full w-full flex-col overflow-hidden ${inChat ? "" : "px-6 pb-5"}`}
@@ -1123,7 +1193,7 @@ const PlanView = () => {
       >
         {inChat && importContext ? (
           <ImportedChatBar
-            className="mt-[4.5rem]"
+            className="mt-4"
             context={importContext}
             loadPersisted={allPersistedMessages}
             syncing={syncingImport}
@@ -1133,62 +1203,31 @@ const PlanView = () => {
           />
         ) : null}
         {!inChat ? (
-          <div className="w-full text-center space-y-6 mb-6">
-            <div className="flex items-center justify-center">
-              <img
-                src="/kontinueai.svg"
-                alt="Kontinue AI"
-                className="h-10 dark:invert-0 invert"
-              />
-            </div>
-            <h1 className="text-3xl sm:text-4xl font-normal tracking-tight text-zinc-900 dark:text-zinc-100">
-              How can I help you,{" "}
-              <span className="font-bold text-purple-600 dark:text-purple-400">
-                {firstName}
-              </span>
-              ?
-            </h1>
-            <div className="flex items-center justify-center gap-2">
-              <KodeSessionImport
-                projectPath={projectRoot}
-                projectName={activeProject?.name ?? null}
-              />
-              <button
-                type="button"
-                aria-pressed={!!chatPrefs.temporary}
-                onClick={() => setChatPrefs(DRAFT_KEY, { temporary: !chatPrefs.temporary })}
-                title="A temporary chat doesn't use or save memory and is deleted when you leave it."
-                className={cn(
-                  "flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-label font-medium transition-colors",
-                  chatPrefs.temporary
-                    ? "kontinue-capsule text-purple-900 dark:text-purple-100"
-                    : "kontinue-3d text-foreground/70 hover:text-foreground",
-                )}
-              >
-                <Ghost size={13} />
-                {chatPrefs.temporary ? "Temporary chat on" : "Temporary chat"}
-              </button>
-            </div>
-            <IncomingProjectMoves />
-          </div>
+          <NewThreadHeading project={activeProject} />
         ) : messages.length === 0 && messagesLoading ? (
           <div className="flex min-h-0 flex-1 items-center justify-center">
-            <Loader2 className="size-5 animate-spin text-foreground/35" />
+            <Loader2 className="size-5 animate-spin text-faint" />
           </div>
+        ) : messages.length === 0 && bot ? (
+          <BotIntro bot={bot} />
         ) : (
           <CodeRunContext.Provider value={codeRunTarget}>
-          <Conversation className="min-h-0 flex-1 overflow-hidden">
+          <Conversation
+            chat={activeChatId}
+            lastSent={overlay.findLast((item) => item.role === "user")?.id ?? null}
+            className="min-h-0 flex-1 overflow-hidden"
+          >
             <ConversationContent
               style={inChat && bottomDockHeight ? { paddingBottom: bottomDockHeight + 24 } : undefined}
-              className={`mx-auto w-full max-w-[51rem] gap-6 px-6 pb-28 ${importContext || syncError ? "pt-4" : "pt-[4.5rem]"}`}
+              className="mx-auto w-full max-w-[51rem] gap-1 px-6 pb-28 pt-6"
             >
               {hasEarlierMessages ? (
-                <div className="flex justify-center">
+                <div className="mb-4 flex justify-center">
                   <button
                     type="button"
                     onClick={() => setHistoryLimit((limit) => limit + HISTORY_PAGE)}
                     disabled={recentPage === undefined}
-                    className="kontinue-3d flex h-8 items-center gap-1.5 rounded-full px-3.5 text-label text-foreground/85 hover:text-foreground disabled:opacity-60"
+                    className="btn-quiet flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-label text-muted-foreground hover:text-foreground disabled:opacity-60"
                   >
                     {recentPage === undefined ? <Loader2 size={12} className="animate-spin" /> : null}
                     Show earlier messages
@@ -1236,53 +1275,42 @@ const PlanView = () => {
                     >
                       {message.role === "assistant" ? (
                         <>
-                          {(() => {
-                            // Not every model emits reasoning tokens, and they
-                            // arrive after a beat when they do. Only render the
-                            // reasoning BOX when there's real content; while waiting,
-                            // show a single clean shimmer header (no empty box).
-                            const reasoningText = message.reasoning?.trim();
-                            const isThinking = message.status === "thinking";
-                            if (!reasoningText && !isThinking) return null;
-                            return (
-                              <ChainOfThought defaultOpen={false} className="mb-2">
-                                <ChainOfThoughtHeader>
-                                  {message.status === "thinking" && !message.content ? (
-                                    <Shimmer>Thinking</Shimmer>
-                                  ) : (
-                                    "Thought"
-                                  )}
-                                </ChainOfThoughtHeader>
-                                {reasoningText ? (
-                                  <ChainOfThoughtContent>
-                                    <div className="whitespace-pre-wrap text-body leading-relaxed text-foreground/60">
-                                      {reasoningText}
-                                    </div>
-                                  </ChainOfThoughtContent>
-                                ) : null}
-                              </ChainOfThought>
-                            );
-                          })()}
+                          {message.status === "thinking" ? <WorkingFor since={message.createdAt} /> : null}
 
-                          {message.toolTodos && message.toolTodos.length > 0 ? (
-                            <TodoSummary todos={message.toolTodos} />
+                          {message.reasoning?.trim() ? (
+                            <ChainOfThought defaultOpen={false}>
+                              <ChainOfThoughtHeader>{message.status === "thinking" && !message.content ? <Shimmer>Thinking</Shimmer> : "Thought"}</ChainOfThoughtHeader>
+                              <ChainOfThoughtContent>
+                                <div className="text-body leading-relaxed whitespace-pre-wrap text-muted-foreground">{message.reasoning.trim()}</div>
+                              </ChainOfThoughtContent>
+                            </ChainOfThought>
                           ) : null}
 
-                          {message.content ? (
-                            <div
-                              data-annotate-source={`Reply from ${getModelName(message.modelId ?? selectedModelId)}`}
-                            >
-                              <MessageResponse>{message.content}</MessageResponse>
-                            </div>
-                          ) : message.toolSteps?.length ? null : (
-                            <div className="text-sm text-foreground/45">
-                              Waiting for model response...
-                            </div>
-                          )}
+                          {/* While it runs, the plan sits above the composer. */}
+                          {message.status !== "thinking" && message.toolTodos && message.toolTodos.length > 0 ? (
+                            <TodoSummary todos={message.toolTodos} />
+                          ) : null}
 
                           {message.toolSteps && message.toolSteps.length > 0 ? (
                             <ToolStepList steps={message.toolSteps} />
                           ) : null}
+
+                          {/* A usage limit says it once, on its card. */}
+                          {splitInterrupted(message.content).text && !message.limit ? (
+                            <div data-annotate-source={`Reply from ${getModelName(message.modelId ?? selectedModelId)}`}>
+                              <TurnTimeContext.Provider value={turns.get(message.id)?.took ?? null}>
+                                <MessageResponse>{splitInterrupted(message.content).text}</MessageResponse>
+                              </TurnTimeContext.Provider>
+                            </div>
+                          ) : null}
+                          {splitInterrupted(message.content).stopped && !messages[index + 1]?.limitCard ? (
+                            <TurnStopped
+                              reason={splitInterrupted(message.content).stopped ?? ""}
+                              onContinue={index === messages.length - 1 && !isCurrentSending ? () => void submitPrompt("continue", selectedModelId) : undefined}
+                            />
+                          ) : null}
+
+                          {turns.get(message.id)?.changes ? <TurnChanges changes={turns.get(message.id)?.changes ?? []} /> : null}
 
                           {message.status === "error" && message.limit ? (
                             <LimitCard
@@ -1312,13 +1340,13 @@ const PlanView = () => {
                             }
                             rows={3}
                             aria-label="Edit message"
-                            className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none"
+                            className="w-full resize-none bg-transparent text-lead leading-relaxed text-foreground outline-none"
                           />
                           <div className="flex justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => setEditingMessageId(null)}
-                              className="kontinue-3d rounded-full px-3 py-1 text-xs"
+                              className="h-7 rounded-lg px-2.5 text-label text-muted-foreground row-hover hover:text-foreground"
                             >
                               Cancel
                             </button>
@@ -1327,7 +1355,7 @@ const PlanView = () => {
                               onClick={() =>
                                 void editMessage(index, message.id, editDraft)
                               }
-                              className="kontinue-3d-primary rounded-full px-3 py-1 text-xs font-semibold"
+                              className="btn-primary h-7 rounded-lg px-2.5 text-label font-medium"
                             >
                               Save
                             </button>
@@ -1391,27 +1419,27 @@ const PlanView = () => {
                   );
                 };
                 return (
-                  <div className="kontinue-3d flex flex-wrap items-center gap-2 rounded-[20px] px-4 py-3">
+                  <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-edge bg-raised px-4 py-3">
                     <ClipboardList
                       size={14}
-                      className="shrink-0 text-purple-500"
+                      className="shrink-0 text-foreground"
                     />
-                    <p className="min-w-0 flex-1 text-body text-foreground/85">
+                    <p className="min-w-0 flex-1 text-body">
                       Ready to build this plan?
                     </p>
                     <button
                       type="button"
                       onClick={() => approve("supervised")}
-                      className="kontinue-3d h-8 cursor-pointer rounded-full px-3.5 text-label text-foreground/85 hover:text-foreground"
+                      className="btn-quiet h-8 rounded-lg px-3 text-label"
                     >
                       Approve, review each edit
                     </button>
                     <button
                       type="button"
                       onClick={() => approve("auto_edits")}
-                      className="kontinue-3d-primary h-8 cursor-pointer rounded-full px-3.5 text-label font-medium"
+                      className="btn-primary h-8 rounded-lg px-3 text-label font-medium"
                     >
-                      Approve &amp; build
+                      Approve and build
                     </button>
                   </div>
                 );
@@ -1438,11 +1466,6 @@ const PlanView = () => {
                 : undefined
             }
           >
-          {inChat && activeChatId && !activeProject && !importContext?.projectPath && activeTab === "kode" ? (
-            <div className="pointer-events-auto mx-auto mb-2 flex justify-center">
-              <NoProjectBar inChat onPick={(projectId) => assignChatsToFolder([activeChatId], projectId)} className="liquid-glass-pill rounded-full px-3 py-1" />
-            </div>
-          ) : null}
           {/* The chat's pull request sits with the plan, right above the
               input, so Merge is where your hands already are. */}
           {inChat && activeChatId && importContext && resumeOfferNow && !isCurrentSending ? (
@@ -1489,6 +1512,13 @@ const PlanView = () => {
               className="pointer-events-none absolute inset-x-0 bottom-full z-40 mb-3 flex justify-center"
             />
           ) : null}
+          {cliNotSignedIn ? (
+            <div className="mb-2 flex items-center gap-3 rounded-2xl border border-edge bg-raised py-2.5 pr-2.5 pl-4 text-body">
+              <ModelSelectorLogo provider={providerLogo(cliNotSignedIn)} className="size-4" />
+              <span className="min-w-0 flex-1 truncate">{cliNotSignedIn.label} isn't signed in.</span>
+              <PillButton onClick={() => openSettings("providers")}>Sign in</PillButton>
+            </div>
+          ) : null}
           <ChatInput
             draftKey={composerKey}
             onDropChat={contextFromChat}
@@ -1496,38 +1526,7 @@ const PlanView = () => {
             compact={inChat}
             skills={skills}
             projectRoot={projectRoot}
-            trailing={
-              inChat ? (
-                <Context
-                  maxTokens={contextWindow}
-                  modelId={selectedModelId}
-                  usage={latestUsage}
-                  usedTokens={usedTokens}
-                  openDelay={120}
-                  closeDelay={250}
-                >
-                  <ContextTrigger className="h-6 gap-1 rounded-md px-1 text-caption text-foreground/55 kontinue-hover hover:text-foreground [&_svg]:size-3" />
-                  <ContextContent
-                    align="end"
-                    side="top"
-                    sideOffset={8}
-                    className="liquid-glass-dropdown w-80 divide-y divide-black/[0.05] p-0 text-foreground dark:divide-white/[0.06]"
-                  >
-                    <ContextContentHeader className="space-y-2 px-4 py-3.5">
-                      <ChatContextSummary
-                        used={usedTokens}
-                        max={contextWindow}
-                      />
-                    </ContextContentHeader>
-                    <ModelPlanUsage
-                      modelId={selectedModelId}
-                      className="px-4 py-3.5"
-                      onSeeAll={() => openSettings("usage")}
-                    />
-                  </ContextContent>
-                </Context>
-              ) : undefined
-            }
+            trailing={contextMeter}
             topBar={(() => {
               const pending = [...messages]
                 .reverse()
@@ -1558,65 +1557,32 @@ const PlanView = () => {
                   />
                 );
               }
-              const hasScheduled = scheduled.some(
-                (item) =>
-                  item.chatId === activeChatId || item.fireAt <= scheduleNow,
-              );
-              if (!hasScheduled && queued.length === 0) return undefined;
+              const later = scheduled.filter((item) => item.chatId === activeChatId);
+              if (later.length === 0 && queued.length === 0 && steering.length === 0) return undefined;
               return (
                 <div className="flex w-full min-w-0 flex-col gap-2">
-                  <QueuedMessages items={queued} onRemove={removeQueued} onSendNow={stopCurrentRun} />
-                  {hasScheduled ? (
+                  <QueuedMessages items={queued} sending={steering} onRemove={removeQueued} onSendNow={sendQueuedNow} />
+                  {later.length > 0 ? (
                     <ScheduledBar
-                      items={scheduled}
-                      activeChatId={activeChatId}
+                      items={later}
                       now={scheduleNow}
                       modelName={getModelName}
                       onSendNow={sendScheduled}
                       onCancel={(item) => removeScheduledPrompt(item.id)}
-                      onOpenChat={(item) => selectChat(item.chatId)}
                     />
                   ) : null}
                 </div>
               );
             })()}
             bottomBar={
-              !inChat && !activeProject && activeTab === "kode" ? (
+              !inChat && !activeProject ? (
                 <NoProjectBar onPick={(projectId) => newChat(projectId)} />
               ) : !inChat && activeProject ? (
-                <KodeComposerBar
-                  project={activeProject}
-                  end={
-                    <Context
-                      maxTokens={contextWindow}
-                      modelId={selectedModelId}
-                      usage={latestUsage}
-                      usedTokens={usedTokens}
-                      openDelay={120}
-                      closeDelay={250}
-                    >
-                      <ContextTrigger className="h-6 gap-1 rounded-md px-1 text-caption text-foreground/55 kontinue-hover hover:text-foreground [&_svg]:size-3" />
-                      <ContextContent
-                        align="end"
-                        side="top"
-                        sideOffset={8}
-                        className="liquid-glass-dropdown w-80 divide-y divide-black/[0.05] p-0 text-foreground dark:divide-white/[0.06]"
-                      >
-                        <ContextContentHeader className="space-y-2 px-4 py-3.5">
-                          <ChatContextSummary
-                            used={usedTokens}
-                            max={contextWindow}
-                          />
-                        </ContextContentHeader>
-                        <ModelPlanUsage
-                          modelId={selectedModelId}
-                          className="px-4 py-3.5"
-                          onSeeAll={() => openSettings("usage")}
-                        />
-                      </ContextContent>
-                    </Context>
-                  }
-                />
+                <KodeComposerBar project={activeProject} />
+              ) : activeProject ? (
+                <ThreadContextRow project={activeProject} />
+              ) : activeChatId && !importContext?.projectPath ? (
+                <NoProjectBar onPick={(projectId) => assignChatsToFolder([activeChatId], projectId)} />
               ) : undefined
             }
             loading={isCurrentSending}
@@ -1633,7 +1599,7 @@ const PlanView = () => {
                 return;
               }
               void submitPrompt(
-                text || (notes.length ? "Please address my notes." : text),
+                text || (notes.length ? NOTES_ONLY : text),
                 mId,
                 atts,
                 r,
@@ -1644,21 +1610,12 @@ const PlanView = () => {
             }}
             mode={mode}
             onModeChange={setMode}
-            seedText={seed.text}
-            seedNonce={seed.nonce}
-            placeholder={
-              isCurrentSending
-                ? "Kode is working. Type to queue a message…"
-                : inChat
-                  ? "Ask anything, @ to tag files or folders, / for commands"
-                  : "What should we build or fix? @ for files, / for commands"
-            }
+            placeholder={isCurrentSending ? "Type to queue the next message" : undefined}
             planTier={planTier}
             reasoningEnabled={reasoningEnabled}
             onReasoningToggle={setReasoningEnabled}
             chatReasoning={chatReasoning}
             chatContextWindow={chatContextChoice}
-            resolvedContextWindow={contextWindow}
             onChatReasoningChange={(next) => setChatPrefs(prefsKeyRef.current, { reasoning: next })}
             onChatContextWindowChange={(next) => setChatPrefs(prefsKeyRef.current, { contextWindow: next })}
             chatUltra={chatPrefs.ultra ?? false}
@@ -1666,83 +1623,35 @@ const PlanView = () => {
           />
 
           {showSummary && compactionByChat.current.get(currentKey) ? (
-            <div className="mb-2 rounded-lg border border-white/[0.08] bg-white/[0.02] p-3">
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-caption font-medium uppercase text-foreground/45">
-                  Compacted context summary
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowSummary(false)}
-                  className="text-caption text-foreground/40 hover:text-foreground/70"
-                >
-                  Close
+            <div className="surface-overlay absolute inset-x-0 bottom-full z-50 mb-2 p-4">
+              <div className="mb-2 flex items-center justify-between text-label">
+                <span className="font-medium">What the agent still remembers</span>
+                <button type="button" aria-label="Close" onClick={() => setShowSummary(false)} className="text-muted-foreground hover:text-foreground">
+                  <X size={13} />
                 </button>
               </div>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-label text-foreground/65">
+              <pre className="max-h-72 overflow-auto font-sans text-label leading-relaxed whitespace-pre-wrap text-muted-foreground select-text">
                 {compactionByChat.current.get(currentKey)?.summary}
               </pre>
             </div>
           ) : null}
 
-          {cliNotSignedIn || isCompacting || compactedChats[currentKey] ? (
-            <div className="mt-2 flex items-center justify-end gap-2">
-              {/* Which plan an agent uses is in the model picker; here only when it can't run. */}
-              {cliNotSignedIn ? (
-                <span className="mr-auto rounded-full bg-amber-500/10 px-2 py-0.5 text-caption text-amber-600 dark:text-amber-400">
-                  {cliNotSignedIn.label} is not signed in. Sign in from Settings → Providers
-                </span>
-              ) : null}
+          {isCompacting || compactedChats[currentKey] ? (
+            <div className="flex justify-end px-2 pt-1.5 text-label text-muted-foreground">
               {isCompacting ? (
-                <span className="mr-auto flex items-center gap-1.5 text-caption text-foreground/45">
-                  <Loader2 className="size-3 animate-spin" />
-                  <Shimmer>Compacting context…</Shimmer>
-                </span>
-              ) : null}
-              {compactedChats[currentKey] ? (
-                <button
-                  type="button"
-                  onClick={() => setShowSummary((v) => !v)}
-                  className="text-caption text-foreground/40 underline-offset-2 hover:text-foreground/70 hover:underline"
-                  title="Older messages were summarized to fit the model's context window. Click to view."
-                >
-                  context compacted · view summary
+                <Shimmer>Shortening older messages</Shimmer>
+              ) : (
+                <button type="button" onClick={() => setShowSummary((v) => !v)} className="hover:text-foreground" title="Older messages were summarized to fit the model's context window">
+                  Older messages were shortened
                 </button>
-              ) : null}
+              )}
             </div>
           ) : null}
           </div>
         </div>
 
         {!inChat ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl mx-auto w-full pt-4 text-left">
-            {KODE_STARTER_PROMPTS.map((starter) => (
-              <button
-                key={starter.title}
-                type="button"
-                onClick={() => submitPrompt(starter.prompt)}
-                className="liquid-glass-card group flex items-start gap-3 rounded-[22px] p-3.5 text-left cursor-pointer transition-all active:scale-[0.99]"
-              >
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-purple-500/10 dark:bg-purple-500/15 border border-purple-500/20 text-base shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] group-hover:scale-105 transition-transform">
-                  {starter.icon}
-                </div>
-                <div className="min-w-0 flex-1 pt-0.5">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-purple-600 dark:group-hover:text-purple-300 transition-colors">
-                      {starter.title}
-                    </p>
-                    <ArrowUpRight
-                      size={12}
-                      className="text-purple-500/40 opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all"
-                    />
-                  </div>
-                  <p className="text-label text-zinc-500 dark:text-zinc-400 line-clamp-1 mt-0.5 leading-relaxed group-hover:text-zinc-700 dark:group-hover:text-zinc-300 transition-colors">
-                    {starter.prompt}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
+          <NewThreadLinks project={activeProject} temporary={!!chatPrefs.temporary} onTemporary={(temporary) => setChatPrefs(DRAFT_KEY, { temporary })} />
         ) : null}
       </div>
     </div>

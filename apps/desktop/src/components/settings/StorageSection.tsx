@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { confirm } from "@/lib/confirm";
 import { ChevronRight, FolderOpen, GitBranch, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { clearFinishedPrWatches, usePrWatches } from "@/lib/kode-pr-watch";
 import { getSettings, updateSettings, useAppSettings } from "@/lib/app-settings";
@@ -12,6 +12,7 @@ import { cleanupEnabled, listWorktrees, runCleanup, useCleanupDeps, useLastClean
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { Card, Empty, formatBytes, staleBuildMessage, LinkButton, PillButton, Row, Select, Tag, TextField } from "./settings-ui";
+import { showInFolder, thisComputer } from "@/lib/platform";
 
 type StorageEntry = { id: string; path: string; bytes: number };
 
@@ -31,7 +32,7 @@ type AgentStorage = { id: string; name: string; bytes: number; folders: AgentFol
 const AGENT_IDS = ["claude", "codex", "cursor", "gemini", "opencode", "copilot", "qwen"];
 
 // One color per agent in the usage bar.
-const AGENT_COLORS = ["#a855f7", "#f59e0b", "#10b981", "#3b82f6", "#ec4899", "#14b8a6", "#f97316", "#64748b"];
+const AGENT_COLORS = ["#e07a5f", "#5aa9ff", "#4fc587", "#f2b84b", "#3fb6a8", "#c7c7cf", "#d98c4a", "#7b8794"];
 
 const homePath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~");
 
@@ -90,12 +91,12 @@ export function StorageSection() {
 
   const remove = async (tree: Worktree) => {
     const dirty = tree.changes > 0;
-    const ok = await ask(
-      dirty
-        ? `${tree.branch} has ${tree.changes} uncommitted change${tree.changes === 1 ? "" : "s"}. Removing the worktree deletes them. The branch and its commits are kept.`
-        : `Remove the worktree for ${tree.branch}? The branch and its commits are kept.`,
-      { title: "Remove worktree", kind: "warning", okLabel: dirty ? "Delete changes and remove" : "Remove" },
-    ).catch(() => false);
+    const ok = await confirm({
+      title: `Remove the worktree for ${tree.branch}?`,
+      body: `${dirty ? `Its ${tree.changes} uncommitted change${tree.changes === 1 ? " is" : "s are"} deleted. ` : ""}The branch and its commits are kept.`,
+      action: dirty ? "Delete changes and remove" : "Remove",
+      danger: true,
+    });
     if (!ok) return;
     setBusy(tree.path);
     setError(null);
@@ -116,7 +117,7 @@ export function StorageSection() {
       <CleanupRules onRan={() => void load()} />
 
       <Card
-        title={`Worktrees on this Mac${worktrees?.length ? ` (${worktrees.length} · ${formatBytes(total)})` : ""}`}
+        title={`Worktrees on ${thisComputer}${worktrees?.length ? ` (${worktrees.length}, ${formatBytes(total)})` : ""}`}
         action={
           <LinkButton onClick={() => void load()} disabled={loading}>
             <RefreshCw size={12} className={loading ? "animate-spin" : undefined} />
@@ -136,17 +137,17 @@ export function StorageSection() {
             <div key={tree.path} className="flex items-center gap-4 px-5 py-3">
               <GitBranch size={14} className="shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 text-body font-medium text-foreground/90">
+                <p className="flex items-center gap-2 text-body font-medium">
                   <span className="truncate">
                     {tree.repo} <span className="font-mono text-label font-normal text-muted-foreground">{tree.branch}</span>
                   </span>
                   {tree.changes ? <Tag tone="amber">{tree.changes} uncommitted</Tag> : null}
                 </p>
                 <p className="mt-0.5 truncate text-caption text-muted-foreground">
-                  {formatBytes(tree.bytes)} · changed {ago(tree.modified)} · <span className="font-mono">{tree.path.replace(/^\/Users\/[^/]+/, "~")}</span>
+                  {formatBytes(tree.bytes)}, changed {ago(tree.modified)}, <span className="font-mono">{tree.path.replace(/^\/Users\/[^/]+/, "~")}</span>
                 </p>
               </div>
-              <PillButton onClick={() => reveal(tree.path)} title="Show in Finder">
+              <PillButton onClick={() => reveal(tree.path)} title={showInFolder}>
                 <FolderOpen size={12} />
               </PillButton>
               <PillButton tone="danger" onClick={() => void remove(tree)} disabled={busy === tree.path} title="Remove worktree">
@@ -156,7 +157,7 @@ export function StorageSection() {
           ))
         )}
       </Card>
-      {error ? <p className="-mt-5 mb-6 px-1 text-label text-rose-500">{error}</p> : null}
+      {error ? <p className="-mt-5 mb-6 px-1 text-label text-danger">{error}</p> : null}
 
       <DiskUsageCard version={diskVersion} />
 
@@ -243,7 +244,7 @@ function DiskUsageCard({ version }: { version: number }) {
 
   return (
     <Card
-      title={`Disk usage on this Mac${agents && usage ? ` · ${formatBytes(total)}` : ""}`}
+      title={`Disk usage on ${thisComputer}${agents && usage ? `, ${formatBytes(total)}` : ""}`}
       action={
         <LinkButton onClick={() => void load()} disabled={loading}>
           {loading ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Refresh
@@ -255,12 +256,12 @@ function DiskUsageCard({ version }: { version: number }) {
           Kontinue's own data, plus the sessions, caches and installed versions each coding agent keeps in its own
           folders. Agent folders are shown for reference; manage or clear them from each agent.
         </p>
-        <div className="flex h-2 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.06]">
+        <div className="flex h-2 overflow-hidden rounded-full bg-hover">
           {segments.map((segment) =>
             segment.bytes > 0 ? (
               <span
                 key={segment.id}
-                title={`${segment.name} · ${formatBytes(segment.bytes)}`}
+                title={`${segment.name}, ${formatBytes(segment.bytes)}`}
                 style={{ width: `${(segment.bytes / Math.max(total, 1)) * 100}%`, backgroundColor: colorOf(segment.id) }}
                 className="h-full min-w-[3px] border-r border-[var(--background)] transition-[width] duration-300 last:border-r-0"
               />
@@ -281,7 +282,7 @@ function DiskUsageCard({ version }: { version: number }) {
             </span>
           ) : null}
         </div>
-        {error ? <p className="text-label text-rose-500">{error}</p> : null}
+        {error ? <p className="text-label text-danger">{error}</p> : null}
       </div>
 
       {usage ? (
@@ -298,7 +299,7 @@ function DiskUsageCard({ version }: { version: number }) {
             return (
               <div key={entry.id} className="flex items-center gap-3 py-1">
                 <div className="min-w-0 flex-1">
-                  <p className="text-label text-foreground/85">{meta.label}</p>
+                  <p className="text-label">{meta.label}</p>
                   <p className="truncate text-caption text-muted-foreground">
                     {entry.id === "worktrees" ? homePath(entry.path) : meta.description}
                   </p>
@@ -324,7 +325,7 @@ function DiskUsageCard({ version }: { version: number }) {
           {agent.folders.map((folder) => (
             <div key={folder.path} className="pb-1">
               <div className="flex items-center gap-3 py-1">
-                <span className="min-w-0 flex-1 truncate font-mono text-label text-foreground/85">{homePath(folder.path)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-label">{homePath(folder.path)}</span>
                 <span className="font-mono text-label text-muted-foreground">{formatBytes(folder.bytes)}</span>
                 <RevealButton path={folder.path} />
               </div>
@@ -362,11 +363,11 @@ function UsageRow({
 }) {
   return (
     <div>
-      <button type="button" onClick={onToggle} className="kontinue-hover flex w-full cursor-pointer items-center gap-3 px-5 py-3.5 text-left">
+      <button type="button" onClick={onToggle} className="row-hover flex w-full items-center gap-3 px-5 py-3.5 text-left">
         <ChevronRight size={13} className={cn("shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
         <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
         <span className="min-w-0 flex-1">
-          <span className="block text-body font-medium text-foreground/90">{name}</span>
+          <span className="block text-body font-medium">{name}</span>
           <span className="block truncate font-mono text-caption text-muted-foreground">{detail}</span>
         </span>
         <span className="shrink-0 font-mono text-label text-muted-foreground">{formatBytes(bytes)}</span>
@@ -379,7 +380,7 @@ function UsageRow({
 function SizeBar({ bytes, of, color }: { bytes: number; of: number; color: string }) {
   return (
     <>
-      <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.06]">
+      <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-hover">
         <span className="block h-full rounded-full" style={{ width: `${(bytes / Math.max(of, 1)) * 100}%`, backgroundColor: color }} />
       </span>
       <span className="w-16 shrink-0 text-right font-mono text-caption text-muted-foreground">{formatBytes(bytes)}</span>
@@ -391,10 +392,10 @@ function RevealButton({ path, disabled }: { path: string; disabled?: boolean }) 
   return (
     <button
       type="button"
-      title="Show in Finder"
+      title={showInFolder}
       disabled={disabled}
       onClick={() => reveal(path)}
-      className="kontinue-hover flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-30"
+      className="row-hover flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-30"
     >
       <FolderOpen size={12} />
     </button>
@@ -420,7 +421,7 @@ function AppStateCard() {
   const finished = Object.values(watches).filter((w) => w.state === "MERGED" || w.state === "CLOSED").length;
 
   return (
-    <Card title="App data on this Mac">
+    <Card title={`App data on ${thisComputer}`}>
       <Row label="Preferences and local state" description="Settings, queued tasks, PR watches, drafts and layout. Chats live in your account, not here.">
         <span className="font-mono text-label text-muted-foreground">{formatBytes(bytes)}</span>
       </Row>
@@ -464,11 +465,7 @@ function CleanupRules({ onRan }: { onRan: () => void }) {
   const enabled = cleanupEnabled(settings);
 
   const deleteNow = async () => {
-    const ok = await ask("Run the cleanup rules now? Matching worktrees are removed (their branches are kept).", {
-      title: "Delete now",
-      kind: "warning",
-      okLabel: "Delete now",
-    }).catch(() => false);
+    const ok = await confirm({ title: "Run the cleanup rules now?", body: "Worktrees that match are removed. Their branches are kept.", action: "Clean up", danger: true });
     if (!ok) return;
     setRunning(true);
     setError(null);
@@ -575,14 +572,14 @@ function CleanupRules({ onRan }: { onRan: () => void }) {
             <button
               type="button"
               onClick={() => setShowLast((v) => !v)}
-              className="flex cursor-pointer items-center gap-2 text-body font-medium text-foreground/90"
+              className="flex items-center gap-2 text-body font-medium"
             >
               <ChevronRight size={13} className={showLast ? "rotate-90 transition-transform" : "transition-transform"} />
               Last run
               <span className="font-normal text-muted-foreground">
                 {last.removed.length} removed, {last.kept.length} kept
                 {last.attachments.removed ? `, ${last.attachments.removed} files (${formatBytes(last.attachments.bytes)})` : ""}
-                {" · "}
+                {", "}
                 {new Date(last.at).toLocaleString()}
               </span>
             </button>
@@ -590,16 +587,16 @@ function CleanupRules({ onRan }: { onRan: () => void }) {
               <ul className="mt-2 space-y-1 pl-5 text-label text-muted-foreground">
                 {last.removed.map((entry) => (
                   <li key={`r-${entry.path}`}>
-                    <span className="text-foreground/80">Removed</span> <span className="font-mono">{entry.branch}</span> · {entry.reason} · {formatBytes(entry.bytes)}
+                    Removed <span className="font-mono">{entry.branch}</span>, {entry.reason}, {formatBytes(entry.bytes)}
                   </li>
                 ))}
                 {last.kept.map((entry) => (
                   <li key={`k-${entry.path}`}>
-                    <span className="text-foreground/80">Kept</span> <span className="font-mono">{entry.branch}</span> · {entry.reason}
+                    Kept <span className="font-mono">{entry.branch}</span>, {entry.reason}
                   </li>
                 ))}
                 {last.errors.map((err) => (
-                  <li key={err} className="text-rose-500">
+                  <li key={err} className="text-danger">
                     {err}
                   </li>
                 ))}
@@ -609,7 +606,7 @@ function CleanupRules({ onRan }: { onRan: () => void }) {
           </div>
         ) : null}
       </Card>
-      {error ? <p className="-mt-5 mb-6 px-1 text-label text-amber-600 dark:text-amber-400">{error}</p> : null}
+      {error ? <p className="-mt-5 mb-6 px-1 text-label text-caution">{error}</p> : null}
     </>
   );
 }

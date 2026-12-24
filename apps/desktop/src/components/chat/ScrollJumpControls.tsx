@@ -11,22 +11,20 @@ type ScrollJumpControlsProps = {
   style?: CSSProperties;
 };
 
-// Floating "back to top" + "Jump to latest" controls shared by the Home and
-// Kode chats. Sits centered above the composer.
-export function ScrollJumpControls({ showTop, showLatest, onTop, onLatest, className, style }: ScrollJumpControlsProps) {
-  if (!showTop && !showLatest) return null;
+const pill = "btn-quiet jump-pill pointer-events-auto h-7 text-label animate-in fade-in zoom-in-95 duration-150";
 
+/** Above the composer while you read further up: to the newest message, or the first. */
+export function ScrollJumpControls({ showTop, showLatest, onTop, onLatest, className, style }: ScrollJumpControlsProps) {
+  if (!showLatest) return null;
   return (
     <div className={cn("pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5", className)} style={style}>
+      <button type="button" onClick={onLatest} className={cn(pill, "flex items-center gap-1.5 rounded-lg pr-2.5 pl-2")}>
+        <ArrowDown size={13} strokeWidth={1.8} />
+        Latest
+      </button>
       {showTop ? (
-        <button type="button" onClick={onTop} title="Back to top" aria-label="Back to top" className="kontinue-3d kontinue-jump pointer-events-auto flex size-8 cursor-pointer items-center justify-center rounded-full text-foreground/75 animate-in fade-in zoom-in-95 duration-150 hover:text-foreground">
-          <ArrowUp size={13} />
-        </button>
-      ) : null}
-      {showLatest ? (
-        <button type="button" onClick={onLatest} className="kontinue-3d kontinue-jump pointer-events-auto flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-foreground/85 animate-in fade-in zoom-in-95 duration-150 hover:text-foreground">
-          <ArrowDown size={13} className="text-purple-500 dark:text-purple-300" />
-          Jump to latest
+        <button type="button" onClick={onTop} title="Back to the start" aria-label="Back to the start" className={cn(pill, "grid w-7 place-items-center rounded-lg")}>
+          <ArrowUp size={13} strokeWidth={1.8} />
         </button>
       ) : null}
     </div>

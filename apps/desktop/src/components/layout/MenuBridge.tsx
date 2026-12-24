@@ -5,8 +5,11 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTheme } from "@/components/theme/theme-provider";
+import { getSettings } from "@/lib/app-settings";
+import { runEditorAction } from "@/lib/editor-commands";
 import {
   onKeybindingsPaused,
   ranFromKeyboard,
@@ -14,12 +17,16 @@ import {
   runCommand,
   subscribeBindings,
 } from "@/lib/kode-keybindings";
-import { useKodeWorkspace } from "@/lib/kode-workspace";
+import { openPanel } from "@/lib/kode-panel";
+import { type KodeTab, useKodeWorkspace } from "@/lib/kode-workspace";
 import { checkForUpdates } from "@/lib/updater";
 
 const HELP_URL = "https://kontinueai.com";
 const RELEASES_URL = "https://github.com/colesites/kontinueai/releases";
 const SUPPORT_URL = "mailto:support@kontinueai.com?subject=Kontinue%20AI%20desktop";
+
+/** Commands of the Kode screen: picked from the menu elsewhere, they go there first. */
+const IN_KODE = new Set(["kode.newChat", "kode.reopenTab", "kode.snapshot", "file.goTo", "pane.terminal", "pane.browser", "pane.splitRight", "pane.splitDown", "app.terminal"]);
 
 /** Wait for React to render a tab switch before running something that depends on it. */
 const afterRender = (run: () => void) => requestAnimationFrame(() => requestAnimationFrame(run));
@@ -55,8 +62,17 @@ export function MenuBridge() {
         const command = id.slice(4);
         // Some systems deliver a shortcut to both the page and the menu.
         if (ranFromKeyboard(command)) return;
-        if (command === "kode.newChat" || command === "kode.importSession" || command === "kode.reopenTab") {
-          if (ws.activeTab !== "kode") {
+        // No tab to close here: ⌘W closes the window, like in a browser.
+        if (command === "kode.closeTab") {
+          if (!runCommand(command)) void getCurrentWindow().close();
+          return;
+        }
+        if (command === "kode.snapshot" && !getSettings().snapshotsEnabled) {
+          ws.openSettings("snapshots");
+          return;
+        }
+        if (IN_KODE.has(command)) {
+          if (ws.activeTab !== "kode" || ws.isSettingsOpen) {
             ws.setActiveTab("kode");
             afterRender(() => runCommand(command));
             return;
@@ -68,13 +84,28 @@ export function MenuBridge() {
         return;
       }
 
+      if (id.startsWith("go:")) {
+        ws.setActiveTab(id.slice(3) as KodeTab);
+        return;
+      }
+      if (id.startsWith("edit:") || id === "app:save") {
+        // The file in front, not one behind another screen.
+        if (ws.activeTab === "kode" && !ws.isSettingsOpen) runEditorAction(id === "app:save" ? "kontinue.save" : id.slice(5));
+        return;
+      }
+
       switch (id) {
+        case "app:agents":
+          ws.openSettings("providers");
+          break;
+        case "app:changes":
+        case "app:review":
+          ws.setActiveTab("kode");
+          afterRender(() => openPanel(id === "app:review" ? "review" : "changes"));
+          break;
         case "app:new-chat":
-          if (ws.activeTab === "home") ws.newChat();
-          else {
-            ws.setActiveTab("home");
-            afterRender(() => latest.current.workspace.newChat());
-          }
+          // A thread in the project you're in, or a chat from the other screens.
+          ws.newChat();
           break;
         case "app:open-project":
           ws.setActiveTab("kode");

@@ -1,15 +1,16 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
+import { isMac } from "@/lib/platform";
 
 /**
- * True only when the native window is in macOS fullscreen. The traffic lights
- * are hidden then; otherwise they overlay the top-left of the app and the
- * sidebar controls need to sit to their right.
+ * Whether the top left corner of the app is free. On a Mac the traffic lights
+ * sit there, except in fullscreen. Windows and Linux have their own title bar.
  */
-export function useIsFullscreen(): boolean {
+export function useCornerIsFree(): boolean {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
+    if (!isMac) return;
     const window = getCurrentWindow();
     let unlisten: (() => void) | undefined;
 
@@ -34,5 +35,5 @@ export function useIsFullscreen(): boolean {
     return () => unlisten?.();
   }, []);
 
-  return isFullscreen;
+  return isFullscreen || !isMac;
 }

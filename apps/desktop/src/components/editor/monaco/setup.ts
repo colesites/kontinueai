@@ -1,16 +1,21 @@
 // One-time editor setup, run before the first editor mounts.
 
-import { registerAutoImports } from "./auto-import";
+import { registerTagRenaming } from "./auto-tags";
+import { registerEmmet } from "./emmet";
+import { registerFormatting, setFormatProblemHandler } from "./format";
 import { monaco } from "./monaco";
 import { configureLanguageServices } from "./services";
+import { registerSnippets } from "./snippets";
 import { registerLanguageIds } from "./textmate";
 import { applyTheme, followAppTheme } from "./themes";
-import { initTypeScriptDefaults } from "./typescript-project";
+import { setupTypeScript } from "./typescript-project";
 
 type Opener = {
   root: string;
   open: (path: string, selection: monaco.IRange | monaco.IPosition | undefined) => void;
 };
+
+type MessageBubble = monaco.editor.IEditorContribution & { showMessage(message: string, position: monaco.IPosition): void };
 
 const openers = new Map<string, Opener>();
 
@@ -36,8 +41,16 @@ export function setupMonaco(): Promise<void> {
   ready ??= (async () => {
     registerLanguageIds();
     configureLanguageServices();
-    initTypeScriptDefaults();
-    registerAutoImports();
+    setupTypeScript();
+    registerTagRenaming();
+    registerSnippets();
+    registerEmmet();
+    registerFormatting();
+    setFormatProblemHandler((model, message) => {
+      const editor = monaco.editor.getEditors().find((each) => each.getModel() === model && each.hasTextFocus()) ?? monaco.editor.getEditors().find((each) => each.getModel() === model);
+      const position = editor?.getPosition();
+      if (editor && position) editor.getContribution<MessageBubble>("editor.contrib.messageController")?.showMessage(message, position);
+    });
     monaco.editor.registerEditorOpener({
       openCodeEditor(source, resource, selectionOrPosition) {
         if (source.getModel()?.uri.toString() === resource.toString()) return false;

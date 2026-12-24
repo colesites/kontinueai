@@ -22,7 +22,7 @@ export const KODE_AGENT_MODES: {
   id: KodeAgentMode;
   label: string;
   description: string;
-  icon: "Lock" | "FileEdit" | "Sparkles" | "Zap" | "Palette" | "ClipboardList";
+  icon: "Lock" | "FileEdit" | "Sparkles" | "Zap" | "ClipboardList";
 }[] = [
   {
     id: "plan",
@@ -32,13 +32,13 @@ export const KODE_AGENT_MODES: {
   },
   {
     id: "supervised",
-    label: "Supervised",
+    label: "Ask first",
     description: "Asks before edits and commands",
     icon: "Lock",
   },
   {
     id: "auto_edits",
-    label: "Auto-accept edits",
+    label: "Edit files",
     description: "Edits freely, asks before commands",
     icon: "FileEdit",
   },
@@ -53,12 +53,6 @@ export const KODE_AGENT_MODES: {
     label: "Full access",
     description: "Never asks. Use in trusted projects",
     icon: "Zap",
-  },
-  {
-    id: "design",
-    label: "Design",
-    description: "Focus on UI, layout and visual polish",
-    icon: "Palette",
   },
 ];
 

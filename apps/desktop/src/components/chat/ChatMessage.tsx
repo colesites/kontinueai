@@ -1,7 +1,8 @@
 import { ExpandableImage } from "@/components/ui/image-viewer";
-import { Brain, ChevronRight } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtHeader } from "@/components/ai-elements/chain-of-thought";
 import { MessageResponse } from "@/components/ai-elements/message";
+import { Shimmer } from "@/components/ai-elements/shimmer";
 import { CollapsibleUserText } from "@/components/chat/CollapsibleUserText";
 import { CopyIcon, EditIcon, ForkIcon, RewindIcon, SpeakIcon } from "@/components/chat/message-action-icons";
 import { cn } from "@/lib/utils";
@@ -54,7 +55,7 @@ function IconButton({ title, onClick, disabled, children }: { title: string; onC
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground/80 transition-colors kontinue-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+      className="flex size-6 items-center justify-center rounded-md text-faint transition-colors row-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
     >
       {children}
     </button>
@@ -95,7 +96,6 @@ export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onF
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(content);
   const [copied, setCopied] = useState(false);
-  const [isReasoningOpen, setIsReasoningOpen] = useState(false);
   const [thinkingSeconds, setThinkingSeconds] = useState(0);
   const timerRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -165,14 +165,12 @@ export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onF
   return (
     <div className={cn("py-2.5", isUser ? "flex justify-end" : "flex justify-start")}>
       <div className={cn("group max-w-[92%] sm:max-w-[85%]", isUser ? "ml-auto w-fit" : "w-full max-w-full")}>
-        {/* Content Container */}
         {isUser ? (
           <div className="flex flex-col items-end gap-1.5">
-            {/* Image attachments preview if any */}
             {images && images.length > 0 && (
               <div className="flex flex-wrap justify-end gap-2 mb-1">
                 {images.map((src) => (
-                  <div key={src} className="overflow-hidden rounded-xl border border-purple-500/20 bg-black/40 shadow-sm">
+                  <div key={src} className="overflow-hidden rounded-xl border border-edge">
                     <ExpandableImage src={src} alt="Attachment" wrapperClassName="block" className="max-h-40 max-w-64 object-cover" />
                   </div>
                 ))}
@@ -180,10 +178,11 @@ export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onF
             )}
 
             {isEditing && onEdit ? (
-              <div className="kontinue-user-bubble w-full min-w-[280px] p-3 sm:min-w-[420px]">
+              <div className="user-bubble w-full min-w-[280px] p-3 sm:min-w-[420px]">
                 <textarea
                   ref={textareaRef}
                   value={draft}
+                  aria-label="Edit message"
                   onChange={(e) => {
                     setDraft(e.target.value);
                     const el = e.currentTarget;
@@ -200,30 +199,27 @@ export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onF
                     }
                   }}
                   rows={1}
-                  className="w-full resize-none bg-transparent text-lead leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
-                  placeholder="Edit your message..."
+                  className="w-full resize-none bg-transparent px-1 text-lead leading-relaxed outline-none"
                 />
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-purple-500/20">
-                  <span className="mr-auto text-micro text-muted-foreground font-mono">⌘↵ to save · esc to cancel</span>
-                  <button type="button" onClick={cancelEdit} className="kontinue-3d rounded-full px-3 py-1 text-xs text-foreground/80 cursor-pointer">
+                <div className="flex items-center justify-end gap-1.5 pt-1.5">
+                  <button type="button" onClick={cancelEdit} className="h-7 rounded-lg px-2.5 text-label text-muted-foreground row-hover hover:text-foreground">
                     Cancel
                   </button>
-                  <button type="button" onClick={saveEdit} disabled={!draft.trim() || draft.trim() === content.trim()} className="kontinue-3d-primary inline-flex items-center justify-center rounded-full px-3 py-1 text-xs font-semibold disabled:opacity-40 cursor-pointer">
-                    Save
+                  <button type="button" onClick={saveEdit} disabled={!draft.trim() || draft.trim() === content.trim()} className="btn-primary h-7 rounded-lg px-3 text-label font-medium disabled:opacity-40">
+                    Send
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="kontinue-user-bubble px-4 py-2.5 text-lead leading-relaxed">
+              <div className="user-bubble px-4 py-2.5 text-lead leading-relaxed">
                 <CollapsibleUserText>
                   <div className="whitespace-pre-wrap">{content}</div>
                 </CollapsibleUserText>
               </div>
             )}
 
-            {/* Subtle Time & Actions beneath user bubble */}
             {!isEditing && (
-              <div className="msg-actions flex items-center gap-0.5 pr-1 text-caption text-muted-foreground/70 transition-opacity">
+              <div className="msg-actions flex items-center gap-0.5 pr-1 text-caption text-faint transition-opacity">
                 {timeStr ? <span>{timeStr}</span> : null}
                 <IconButton title="Copy" onClick={handleCopy}>
                   <CopyIcon copied={copied} />
@@ -247,28 +243,20 @@ export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onF
             )}
           </div>
         ) : (
-          /* Assistant: Sits cleanly directly on page */
           <div className="w-full py-1 text-foreground">
-            {reasoning && (
-              <div className="mb-3">
-                <button type="button" onClick={() => setIsReasoningOpen(!isReasoningOpen)} className="liquid-glass-pill rounded-full inline-flex items-center gap-1.5 px-3 py-1 text-xs text-purple-700 dark:text-purple-300 transition-colors cursor-pointer">
-                  <Brain size={13} className={cn("text-purple-600 dark:text-purple-400 transition-all", isStreaming && !content && "animate-pulse text-purple-600 dark:text-purple-300")} />
-                  <span>{isStreaming && !content ? `Thinking (${thinkingSeconds}s)...` : `Thought for ${thinkingSeconds > 0 ? `${thinkingSeconds}s` : "a few seconds"}`}</span>
-                  <ChevronRight size={12} className={cn("transition-transform duration-200 text-purple-600/50 dark:text-purple-300/40 group-hover:text-purple-800 dark:group-hover:text-purple-300", isReasoningOpen && "rotate-90")} />
-                </button>
-                {isReasoningOpen && (
-                  <div className="mt-2 mb-2 p-3.5 rounded-2xl bg-purple-50/60 dark:bg-purple-950/20 border border-purple-200/50 dark:border-purple-800/30 text-xs text-purple-950 dark:text-purple-200/85 whitespace-pre-wrap leading-relaxed backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.7)]">{reasoning}</div>
-                )}
-              </div>
-            )}
+            {reasoning ? (
+              <ChainOfThought className="mb-3">
+                <ChainOfThoughtHeader>{isStreaming && !content ? <Shimmer>Thinking</Shimmer> : thinkingSeconds > 0 ? `Thought for ${thinkingSeconds}s` : "Thought"}</ChainOfThoughtHeader>
+                <ChainOfThoughtContent className="mt-2 border-l border-edge pl-4 text-body leading-relaxed whitespace-pre-wrap text-muted-foreground">{reasoning}</ChainOfThoughtContent>
+              </ChainOfThought>
+            ) : null}
 
-            <div className="prose max-w-none break-words text-foreground dark:prose-invert text-[15px] leading-relaxed">
+            <div className="prose max-w-none break-words text-foreground dark:prose-invert text-lead leading-relaxed">
               <MessageResponse>{content}</MessageResponse>
             </div>
 
-            {/* Bottom Actions below Assistant Message */}
             {!isStreaming && (
-              <div className="msg-actions mt-0.5 -ml-1 flex items-center gap-0.5 text-muted-foreground/70 transition-opacity">
+              <div className="msg-actions mt-0.5 -ml-1 flex items-center gap-0.5 text-faint transition-opacity">
                 <IconButton title="Copy" onClick={handleCopy}>
                   <CopyIcon copied={copied} />
                 </IconButton>

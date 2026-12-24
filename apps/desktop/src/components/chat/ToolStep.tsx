@@ -1,4 +1,6 @@
-import { ChevronRight, FilePen, FilePlus, FileText, FolderOpen, Globe, Loader2, MessageCircleQuestion, Search, Sparkles, Terminal, Trash2, Wrench, type LucideIcon } from "lucide-react";
+// What the agent did, one quiet line at a time.
+
+import { BookOpen, Bot, Check, ChevronRight, FilePen, FileText, FolderOpen, Globe, Loader2, type LucideIcon, MessageCircleQuestion, Search, Terminal, Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
 import type { KodeToolStep } from "@/lib/kode-agent";
 import { useFanOuts } from "@/lib/kode-fanout";
@@ -25,48 +27,78 @@ function stepStatus(step: KodeToolStep): StepStatus {
   return "done";
 }
 
-/** Plural, past-tense summary for a run of the same tool call. */
-const GROUP_LABELS: Record<string, (n: number) => string> = {
-  read_file: (n) => `Read ${n} file${n === 1 ? "" : "s"}`,
-  list_dir: (n) => `Listed ${n} folder${n === 1 ? "" : "s"}`,
-  write_file: (n) => `Wrote ${n} file${n === 1 ? "" : "s"}`,
-  edit_file: (n) => `Edited ${n} file${n === 1 ? "" : "s"}`,
-  delete_file: (n) => `Deleted ${n} item${n === 1 ? "" : "s"}`,
-  run_command: (n) => `Ran ${n} command${n === 1 ? "" : "s"}`,
-  web_search: (n) => `Searched the web ${n} time${n === 1 ? "" : "s"}`,
-  fetch_url: (n) => `Read ${n} page${n === 1 ? "" : "s"}`,
-  load_skill: (n) => `Loaded ${n} skill${n === 1 ? "" : "s"}`,
-  search_docs: (n) => `Searched docs ${n} time${n === 1 ? "" : "s"}`,
-};
+type Kind = "command" | "edit" | "delete" | "read" | "list" | "search" | "web" | "skill" | "agent" | "other";
 
-/** Icon for a tool row, by what the tool does. */
-function toolIcon(name: string): LucideIcon {
-  if (/read|view/.test(name)) return FileText;
-  if (/edit|patch|str_replace/.test(name)) return FilePen;
-  if (/write|create/.test(name)) return FilePlus;
-  if (/delete|remove/.test(name)) return Trash2;
-  if (/list|dir|glob/.test(name)) return FolderOpen;
-  if (/search|grep|find/.test(name)) return Search;
-  if (/fetch|web|url|browse/.test(name)) return Globe;
-  if (/skill/.test(name)) return Sparkles;
-  if (/command|bash|shell|exec/.test(name)) return Terminal;
-  return Wrench;
+function kindOf(name: string): Kind {
+  const lower = name.toLowerCase();
+  if (/^(task|agent|subagent)$|run_subagents/.test(lower)) return "agent";
+  if (lower.startsWith("mcp__")) return "other";
+  if (/fetch|web|url|browse/.test(lower)) return "web";
+  if (/skill/.test(lower)) return "skill";
+  if (/delete|remove/.test(lower)) return "delete";
+  if (/edit|patch|str_replace|write|create/.test(lower)) return "edit";
+  if (/search|grep|find/.test(lower)) return "search";
+  if (/list|dir|glob|^ls$/.test(lower)) return "list";
+  if (/read|view/.test(lower)) return "read";
+  if (/command|bash|shell|exec|terminal/.test(lower)) return "command";
+  return "other";
 }
 
-const OUTPUT_BOX =
-  "mt-1 ml-5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-black/[0.04] px-3 py-2 font-mono text-label leading-5 text-foreground/65 dark:bg-white/[0.05]";
+const ICON: Record<Kind, LucideIcon> = { command: Terminal, edit: FilePen, delete: Trash2, read: FileText, list: FolderOpen, search: Search, web: Globe, skill: BookOpen, agent: Bot, other: Wrench };
+
+const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const DID: Record<Kind, (n: number) => string> = {
+  command: (n) => `ran ${some(n, "command")}`,
+  edit: (n) => `edited ${some(n, "file")}`,
+  delete: (n) => `deleted ${some(n, "file")}`,
+  read: (n) => `read ${some(n, "file")}`,
+  list: (n) => `listed ${some(n, "folder")}`,
+  search: (n) => `searched ${n === 1 ? "once" : `${n} times`}`,
+  web: (n) => `opened ${some(n, "page")}`,
+  skill: (n) => `used ${some(n, "skill")}`,
+  agent: (n) => `started ${some(n, "agent")}`,
+  other: (n) => `used ${some(n, "tool")}`,
+};
+
+/** "Ran 2 commands and read 1 file", in the order they first happened. */
+export function whatTheyDid(steps: Pick<KodeToolStep, "name" | "args" | "description">[]): string {
+  const counts = new Map<Kind, Set<string>>();
+  steps.forEach((step, index) => {
+    const kind = kindOf(step.name);
+    const seen = counts.get(kind) ?? new Set();
+    const path = kind === "edit" || kind === "read" || kind === "delete" ? (step.args?.path ?? step.args?.file_path) : null;
+    // One file edited five times is one file.
+    seen.add(typeof path === "string" ? path : String(index));
+    counts.set(kind, seen);
+  });
+  const parts = [...counts].map(([kind, seen]) => DID[kind](seen.size));
+  const last = parts.pop();
+  if (!last) return "";
+  const sentence = parts.length ? `${parts.join(", ")} and ${last}` : last;
+  return sentence[0].toUpperCase() + sentence.slice(1);
+}
+
+const row = "flex min-h-6 max-w-full items-center gap-2 text-left text-body text-muted-foreground transition-colors";
+const OUTPUT_BOX = "mt-1 mb-1.5 ml-[22px] max-h-60 overflow-auto rounded-xl border border-edge bg-raised px-3 py-2 font-mono text-label leading-5 whitespace-pre-wrap text-muted-foreground select-text [overflow-wrap:anywhere]";
+
+function StepIcon({ status, icon: Icon }: { status?: StepStatus; icon: LucideIcon }) {
+  return status === "running" ? <Loader2 size={14} strokeWidth={1.6} className="shrink-0 animate-spin" /> : <Icon size={14} strokeWidth={1.6} className="shrink-0" />;
+}
+
+/** Failing is often harmless (a guessed path), so it only gets a word. */
+const Failed = () => <span className="shrink-0 text-label text-danger">failed</span>;
+
+const Chevron = ({ open }: { open: boolean }) => <ChevronRight size={12} className={cn("shrink-0 text-faint transition-transform", open && "rotate-90")} />;
 
 export function CommandBlock({ command, status, result }: { command: string; status?: StepStatus; result?: string }) {
   const [open, setOpen] = useState(false);
-  const preview = command.split("\n")[0] ?? command;
-
   return (
-    <div className="my-0.5">
-      <button type="button" onClick={() => setOpen((current) => !current)} className="flex w-full cursor-pointer items-center gap-1.5 text-left text-body text-foreground/55 hover:text-foreground/80">
-        {status === "running" ? <Loader2 className="size-3 shrink-0 animate-spin" /> : <Terminal className="size-3 shrink-0" />}
-        <span className="truncate font-mono text-label">{preview}</span>
-        {status === "error" ? <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 text-caption text-red-500 dark:text-red-400">failed</span> : null}
-        <ChevronRight size={12} className={cn("shrink-0 opacity-50 transition-transform", open && "rotate-90")} />
+    <div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn(row, "hover:text-foreground")}>
+        <StepIcon status={status} icon={Terminal} />
+        <span className="truncate font-mono text-label">{command.split("\n")[0] || command}</span>
+        {status === "error" ? <Failed /> : null}
+        <Chevron open={open} />
       </button>
       {open ? <pre className={OUTPUT_BOX}>{result ? `$ ${command}\n\n${result}` : `$ ${command}`}</pre> : null}
     </div>
@@ -84,10 +116,10 @@ export function ToolStepView({ step }: { step: KodeToolStep; onApprove?: (id: st
   if (step.name === "ask_options" && step.result) {
     const answer = step.result.replace(/^User selected:\s*/, "").replace(/^User did not select anything\.?$/, "no answer");
     return (
-      <div className="my-0.5 flex min-w-0 items-center gap-1.5 text-body text-foreground/50">
-        <MessageCircleQuestion size={12} className="shrink-0" />
+      <div className={row}>
+        <MessageCircleQuestion size={14} strokeWidth={1.6} className="shrink-0" />
         <span className="min-w-0 truncate">{step.description.replace(/`/g, "")}</span>
-        <span className="shrink-0 text-foreground/80">→ {answer}</span>
+        <span className="shrink-0 text-foreground">{answer}</span>
       </div>
     );
   }
@@ -105,56 +137,38 @@ export function ToolStepView({ step }: { step: KodeToolStep; onApprove?: (id: st
   return <ResultBlock name={step.name} description={step.description} result={step.result} status={status} />;
 }
 
-/** Non-command tools (read / write / edit / search…): collapse into a single
- *  row and expand to reveal the result, matching the reference clients. */
+/** Everything that isn't a command: one row, with its result a click away. */
 function ResultBlock({ name, description, result, status }: { name: string; description: string; result?: string; status: StepStatus }) {
-  const Icon = toolIcon(name);
   const [open, setOpen] = useState(false);
   const detail = typeof result === "string" && result.trim() ? result : null;
-  const expandable = Boolean(detail);
-
   return (
-    <div className="my-0.5">
-      <button
-        type="button"
-        onClick={() => expandable && setOpen((current) => !current)}
-        disabled={!expandable}
-        className={cn(
-          "flex w-full items-center gap-1.5 text-left text-body text-foreground/50",
-          expandable ? "cursor-pointer hover:text-foreground/75" : "cursor-default",
-        )}
-      >
-        {status === "running" ? <Loader2 className="size-3 shrink-0 animate-spin" /> : <Icon className="size-3 shrink-0" />}
-        <span className="truncate">
-          {status === "running" ? "Working · " : ""}
-          {description}
-        </span>
-        {/* A failed read or search is usually harmless (a guessed path), so
-            it gets a small label rather than turning the whole row red. */}
-        {status === "error" ? <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 text-caption text-red-500 dark:text-red-400">failed</span> : null}
-        {expandable ? <ChevronRight size={12} className={cn("shrink-0 opacity-50 transition-transform", open && "rotate-90")} /> : null}
+    <div>
+      <button type="button" aria-expanded={detail ? open : undefined} disabled={!detail} onClick={() => setOpen(!open)} className={cn(row, detail && "hover:text-foreground")}>
+        <StepIcon status={status} icon={ICON[kindOf(name)]} />
+        <span className="truncate">{description}</span>
+        {status === "error" ? <Failed /> : null}
+        {detail ? <Chevron open={open} /> : null}
       </button>
       {open && detail ? <pre className={OUTPUT_BOX}>{detail}</pre> : null}
     </div>
   );
 }
 
-/** A run of consecutive identical tool calls collapses into one counted row. */
+/** A stretch of finished work, as one line. */
 function ToolStepGroup({ steps }: { steps: KodeToolStep[] }) {
   const [open, setOpen] = useState(false);
-  const name = steps[0].name;
-  const label = GROUP_LABELS[name]?.(steps.length) ?? `${name} × ${steps.length}`;
-  const GroupIcon = toolIcon(name);
-
+  const kinds = new Set(steps.map((step) => kindOf(step.name)));
+  const failed = steps.filter((step) => step.state === "error").length;
   return (
-    <div className="my-0.5">
-      <button type="button" onClick={() => setOpen((current) => !current)} className="flex w-full cursor-pointer items-center gap-1.5 text-left text-body text-foreground/55 hover:text-foreground/80">
-        <GroupIcon className="size-3 shrink-0" />
-        <span className="truncate">{label}</span>
-        <ChevronRight size={12} className={cn("shrink-0 opacity-50 transition-transform", open && "rotate-90")} />
+    <div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn(row, "hover:text-foreground")}>
+        <StepIcon icon={kinds.size === 1 ? ICON[[...kinds][0]] : Wrench} />
+        <span className="truncate">{whatTheyDid(steps)}</span>
+        {failed ? <span className="shrink-0 text-label text-danger">{failed} failed</span> : <Check size={13} className="shrink-0 text-faint" />}
+        <Chevron open={open} />
       </button>
       {open ? (
-        <div className="mt-0.5 border-l border-black/[0.06] pl-4 dark:border-white/[0.08]">
+        <div className="ml-[6.5px] border-l border-edge pl-[15px]">
           {steps.map((step) => (
             <ToolStepView key={step.id} step={step} />
           ))}
@@ -240,8 +254,7 @@ export function withSubagents(steps: KodeToolStep[]): Entry[] {
   return entries;
 }
 
-/** Renders a list of tool steps, collapsing consecutive same-tool calls and
- *  gathering sub-agents' steps into one group. */
+/** The steps of a turn, with each sub-agent's gathered into one group. */
 export function ToolStepList({ steps }: { steps: KodeToolStep[] }) {
   // Runs of plain steps stay together so same-tool calls still collapse.
   const blocks: ({ kind: "steps"; steps: KodeToolStep[] } | { kind: "subagents"; items: SubagentItem[] })[] = [];
@@ -252,7 +265,7 @@ export function ToolStepList({ steps }: { steps: KodeToolStep[] }) {
     else blocks.push({ kind: "steps", steps: [entry.step] });
   }
   return (
-    <>
+    <div className="flex flex-col gap-0.5">
       {blocks.map((block, index) =>
         block.kind === "subagents" ? (
           <SubagentGroup key={`subagents-${index}`} items={block.items} />
@@ -260,32 +273,19 @@ export function ToolStepList({ steps }: { steps: KodeToolStep[] }) {
           <PlainSteps key={block.steps[0].id} steps={block.steps} />
         ),
       )}
-    </>
+    </div>
   );
 }
 
-/** Consecutive same-tool calls collapse into one counted row. */
+const finished = (step: KodeToolStep) => (step.state === "done" || step.state === "error") && step.name !== "ask_options" && !/(^|__)run_subagents$/.test(step.name);
+
+/** Finished steps in a row become one line; what is running stays on its own. */
 function PlainSteps({ steps }: { steps: KodeToolStep[] }) {
   const groups: KodeToolStep[][] = [];
   for (const step of steps) {
     const last = groups[groups.length - 1];
-    const canGroup = last && last[0].name === step.name && last[0].state === "done" && step.state === "done";
-    if (canGroup) {
-      last.push(step);
-    } else {
-      groups.push([step]);
-    }
+    if (last && finished(last[0]) && finished(step)) last.push(step);
+    else groups.push([step]);
   }
-
-  return (
-    <>
-      {groups.map((group) =>
-        group.length > 1 ? (
-          <ToolStepGroup key={group[0].id} steps={group} />
-        ) : (
-          <ToolStepView key={group[0].id} step={group[0]} />
-        ),
-      )}
-    </>
-  );
+  return groups.map((group) => (group.length > 1 ? <ToolStepGroup key={group[0].id} steps={group} /> : <ToolStepView key={group[0].id} step={group[0]} />));
 }

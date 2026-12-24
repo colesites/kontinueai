@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Long user messages (pasted prompts, specs) collapse to a short preview with
-// a fade, so one message can't turn into a wall of purple.
+// a fade, so one message can't turn into a wall of text.
 const COLLAPSED_HEIGHT = 168;
 
 export function CollapsibleUserText({ children }: { children: ReactNode }) {
@@ -40,7 +40,7 @@ export function CollapsibleUserText({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={() => setExpanded((value) => !value)}
-          className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-label font-medium text-foreground/60 transition-colors hover:text-foreground"
+          className="mt-1.5 inline-flex items-center gap-1 text-label font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           {expanded ? "Show less" : "Show more"}
           <ChevronDown

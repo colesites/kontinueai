@@ -15,3 +15,11 @@ export function interruptedReply(partial: string, reason: string, todos: KodeTod
 
 ${note}` : note;
 }
+
+const NOTE = /(?:^|\n\n)> \*\*This turn stopped before finishing\.\*\* ([^\n]*?) Send \*continue\* to pick up from there\.\s*$/;
+
+/** The same reply taken apart again, to show the reason as its own row. */
+export function splitInterrupted(content: string): { text: string; stopped: string | null } {
+  const found = content.match(NOTE);
+  return found ? { text: content.slice(0, found.index), stopped: found[1].trim() } : { text: content, stopped: null };
+}

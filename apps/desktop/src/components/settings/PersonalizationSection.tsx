@@ -10,11 +10,12 @@ import { PROJECT_INSTRUCTION_FILES, RESPONSE_STYLES, type ResponseStyle } from "
 import { removeAllowRule } from "@/lib/kode-permissions";
 import { savePersonalization } from "@/lib/kode-personal-sync";
 import { Card, Empty, LinkButton, PillButton, Row, Select, TextField } from "./settings-ui";
+import { nameOf } from "@/lib/paths";
 
 const AREA =
-  "kontinue-3d w-full resize-y rounded-[16px] bg-transparent px-3.5 py-2.5 text-body outline-none placeholder:text-muted-foreground/50";
+  "btn-quiet w-full resize-y rounded-lg bg-transparent px-3.5 py-2.5 text-body outline-none placeholder:text-faint";
 
-const folderName = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
+const folderName = nameOf;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -46,14 +47,14 @@ function MemoryRow({ entry, onError }: { entry: MemoryEntry; onError: (message: 
               setEditing(false);
             }
           }}
-          className="kontinue-3d h-8 min-w-0 flex-1 rounded-full bg-transparent px-3.5 text-body outline-none"
+          className="btn-quiet h-7 min-w-0 flex-1 rounded-lg bg-transparent px-2.5 text-body outline-none"
         />
       ) : (
         <button
           type="button"
           onClick={() => setEditing(true)}
           title="Click to edit"
-          className="min-w-0 flex-1 cursor-text py-1 text-left text-body text-foreground/90"
+          className="min-w-0 flex-1 cursor-text py-1 text-left text-body"
         >
           {entry.text}
           <span className="ml-2 text-caption text-muted-foreground">
@@ -66,7 +67,7 @@ function MemoryRow({ entry, onError }: { entry: MemoryEntry; onError: (message: 
         onClick={() => void removeMemory(entry.id).catch((e) => onError(errorText(e)))}
         aria-label="Forget this"
         title="Forget this"
-        className="mt-1 shrink-0 cursor-pointer text-muted-foreground transition-colors hover:text-rose-500"
+        className="mt-1 shrink-0 text-muted-foreground transition-colors hover:text-danger"
       >
         <Trash2 size={14} />
       </button>
@@ -110,7 +111,7 @@ export function PersonalizationSection() {
           />
         </Row>
         <div className="space-y-2 px-5 py-3.5">
-          <p className="text-body font-medium text-foreground/90">What should Kode know about you?</p>
+          <p className="text-body font-medium">What should Kode know about you?</p>
           <textarea
             value={settings.personalAbout}
             onChange={(e) => savePersonalization({ personalAbout: e.target.value })}
@@ -120,7 +121,7 @@ export function PersonalizationSection() {
           />
         </div>
         <div className="space-y-2 px-5 py-3.5">
-          <p className="text-body font-medium text-foreground/90">How should Kode respond?</p>
+          <p className="text-body font-medium">How should Kode respond?</p>
           <textarea
             value={settings.personalInstructions}
             onChange={(e) => savePersonalization({ personalInstructions: e.target.value })}
@@ -194,7 +195,7 @@ export function PersonalizationSection() {
             <Plus size={13} /> Add
           </PillButton>
         </div>
-        {memoryError ? <p className="px-5 pb-3 text-label text-rose-500">{memoryError}</p> : null}
+        {memoryError ? <p className="px-5 pb-3 text-label text-danger">{memoryError}</p> : null}
         {memories.length === 0 ? (
           <Empty title="Nothing remembered yet">Kode saves memories as you work, or add your own above.</Empty>
         ) : (
@@ -202,7 +203,7 @@ export function PersonalizationSection() {
             <div key={scope} className="py-1.5">
               <div className="flex items-center justify-between px-5 pt-2 pb-1">
                 <p className="truncate text-caption font-medium text-muted-foreground" title={scope}>
-                  {scope === "global" ? "All chats" : `Project · ${folderName(scope)}`}
+                  {scope === "global" ? "All chats" : folderName(scope)}
                 </p>
                 {scope !== "global" ? (
                   <LinkButton onClick={() => forget(scope)}>Forget project</LinkButton>

@@ -4,7 +4,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink, GitPullRequest, Loader2, RefreshCw } from "lucide-react";
+import { ModelPickerPopover } from "@/components/chat/ModelPickerPopover";
+import { useReviewModel } from "@/components/panel/ReviewTab";
 import { Switch } from "@/components/ui/switch";
+import { usePlanTier } from "@/hooks/use-plan-tier";
+import { toPlan } from "./GeneralSection";
 import { updateSettings, useAppSettings } from "@/lib/app-settings";
 import { setPrAutoFix, usePrWatches, type PrWatch } from "@/lib/kode-pr-watch";
 import { prThreadFor, usePrThreads } from "@/lib/kode-prs";
@@ -12,6 +16,7 @@ import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { staleBuildMessage } from "./settings-ui";
 import { Card, Empty, LinkButton, openExternal, PillButton, Row, Select, Tag, TextField } from "./settings-ui";
 import { normalizePrefix } from "@/lib/kode-branches";
+import { cn } from "@/lib/utils";
 
 type ToolStatus = {
   id: "git" | "gh";
@@ -21,9 +26,9 @@ type ToolStatus = {
   signedIn: boolean | null;
 };
 
-const STATE_TAG: Record<string, { label: string; tone: "green" | "purple" | "neutral" | "red" }> = {
+const STATE_TAG: Record<string, { label: string; tone: "green" | "strong" | "neutral" | "red" }> = {
   OPEN: { label: "Open", tone: "green" },
-  MERGED: { label: "Merged", tone: "purple" },
+  MERGED: { label: "Merged", tone: "strong" },
   CLOSED: { label: "Closed", tone: "neutral" },
 };
 
@@ -69,7 +74,7 @@ export function SourceControlSection({ onClose }: { onClose: () => void }) {
             value={settings.branchPrefix}
             onChange={(value) => updateSettings({ branchPrefix: value })}
             placeholder="No prefix"
-            className="w-44 rounded-xl font-mono"
+            className="w-44 font-mono"
           />
         </Row>
       </Card>
@@ -86,7 +91,7 @@ export function SourceControlSection({ onClose }: { onClose: () => void }) {
         </Row>
         <Row
           label="Auto-archive merged threads"
-          description="When a PR a Kode thread opened merges, archive that thread (unless it's open). Find it in Data → Archived."
+          description="When a PR a Kode thread opened merges, archive that thread (unless it's open). Find it in Data, Archived."
         >
           <Switch
             checked={settings.autoArchiveMerged}
@@ -118,8 +123,26 @@ export function SourceControlSection({ onClose }: { onClose: () => void }) {
         </Row>
       </Card>
 
+      <ReviewCard />
+
       <WatchedPrsCard onClose={onClose} />
     </>
+  );
+}
+
+function ReviewCard() {
+  const { autoReview } = useAppSettings();
+  const { models, modelId } = useReviewModel();
+  const plan = toPlan(usePlanTier());
+  return (
+    <Card title="Code review">
+      <Row label="Review with" description="The agent that reads your changes when you press Review.">
+        <ModelPickerPopover models={models} selectedModelId={modelId} onSelectModel={(model) => updateSettings({ reviewModelId: model.id })} align="end" kodePlan={plan} />
+      </Row>
+      <Row label="Review finished threads" description="Starts a review whenever a thread that changed files is done. It counts toward that agent's usage.">
+        <Switch checked={autoReview} onCheckedChange={(checked) => updateSettings({ autoReview: checked })} />
+      </Row>
+    </Card>
   );
 }
 
@@ -165,11 +188,11 @@ function ToolsCard() {
         </LinkButton>
       }
     >
-      {error ? <p className="px-5 py-3 text-label text-amber-600 dark:text-amber-400">{error}</p> : null}
+      {error ? <p className="px-5 py-3 text-label text-caution">{error}</p> : null}
       <Row
         label="Git"
         badge={git?.version ? <span className="font-mono text-caption font-normal text-muted-foreground">{git.version}</span> : null}
-        description={!tools ? "Checking…" : error ? "Couldn't check." : git?.available ? "Available" : "Not found. Install the Xcode Command Line Tools (xcode-select --install)."}
+        description={!tools ? "Checking" : error ? "Couldn't check." : git?.available ? "Available" : "Not found. Install the Xcode Command Line Tools (xcode-select --install)."}
       >
         <StatusDot ok={git?.available} loading={!tools} />
       </Row>
@@ -178,7 +201,7 @@ function ToolsCard() {
         badge={gh?.version ? <span className="font-mono text-caption font-normal text-muted-foreground">gh {gh.version}</span> : null}
         description={
           !tools
-            ? "Checking…"
+            ? "Checking"
             : error
               ? "Couldn't check."
               : !gh?.available
@@ -203,7 +226,7 @@ function StatusDot({ ok, loading }: { ok: boolean | undefined; loading: boolean 
   if (loading) return <Loader2 size={13} className="animate-spin text-muted-foreground" />;
   return (
     <span
-      className={ok ? "size-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]" : "size-2 rounded-full bg-zinc-400/60"}
+      className={cn("size-2 rounded-full", ok ? "bg-success" : "bg-faint")}
       aria-label={ok ? "Available" : "Unavailable"}
     />
   );
@@ -246,7 +269,7 @@ function WatchedPrsCard({ onClose }: { onClose: () => void }) {
             <div key={watch.url} className="flex items-center gap-4 px-5 py-3">
               <GitPullRequest size={14} className="shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 text-body font-medium text-foreground/90">
+                <p className="flex items-center gap-2 text-body font-medium">
                   <span className="truncate">
                     {watch.number ? `#${watch.number} ` : ""}
                     {watch.title ?? watch.url}
@@ -262,13 +285,13 @@ function WatchedPrsCard({ onClose }: { onClose: () => void }) {
                   ) : null}
                   {checks && checks.total ? (
                     <span>
-                      {" · "}
-                      {checks.failed ? `${checks.failed} failing` : checks.pending ? `${checks.pending} running` : "Checks passed"}
+                      {", "}
+                      {checks.failed ? `${checks.failed} failing` : checks.pending ? `${checks.pending} running` : "checks passed"}
                     </span>
                   ) : null}
                   {thread ? (
                     <>
-                      {" · "}
+                      {", "}
                       <button
                         type="button"
                         className="cursor-pointer hover:text-foreground hover:underline"

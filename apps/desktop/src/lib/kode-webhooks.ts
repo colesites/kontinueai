@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { useConvex } from "convex/react";
 import { KODE_MODEL_ID } from "@repo/ai/lib/kode";
 import { webhooksApi, type KodeWebhookEvent } from "./convex-api";
+import { getBots, useBotThreads } from "./kode-bots";
 import { schedulePrompt } from "./kode-schedule";
 import { resolveFolderForPath } from "./kode-import-remote";
 import { useKodeWorkspace } from "./kode-workspace";
@@ -88,6 +89,7 @@ export function useWebhookThreads() {
   const { folders, createKodeChatRecord } = useKodeWorkspace();
   const latest = useRef({ folders, createKodeChatRecord });
   latest.current = { folders, createKodeChatRecord };
+  const { assign } = useBotThreads();
 
   useEffect(() => {
     let running = false;
@@ -106,12 +108,17 @@ export function useWebhookThreads() {
         }
         for (const event of events) {
           const { folder, missing } = eventFolder(event, latest.current.folders);
+          const bot = getBots().find((item) => item.webhooks.includes(event.webhookName));
           // Leave it for a device that has the project open.
-          if (missing) continue;
+          if (missing && !bot) continue;
           const claimed = await convex
             .mutation(webhooksApi.kodeWebhooks.claimWebhookEvent, { eventId: event.id, deviceId: deviceId() })
             .catch(() => false);
           if (!claimed) continue;
+          if (bot) {
+            await assign(bot.id, webhookPrompt(event)).catch(() => {});
+            continue;
+          }
           const title = `${event.webhookName}: ${event.summary.split("\n")[0].slice(0, 50)}`;
           const chatId = await latest.current.createKodeChatRecord({ title, projectId: folder?.id ?? null });
           schedulePrompt({
@@ -131,5 +138,5 @@ export function useWebhookThreads() {
     void tick();
     const timer = window.setInterval(() => void tick(), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [convex]);
+  }, [convex, assign]);
 }

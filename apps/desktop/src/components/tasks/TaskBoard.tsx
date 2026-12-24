@@ -53,19 +53,19 @@ export function TaskBoard({
               setOver(null);
             }}
             className={cn(
-              "flex min-h-[240px] flex-col rounded-[20px] border p-2 transition-colors",
+              "flex min-h-[240px] flex-col rounded-xl border p-2 transition-colors",
               isTarget
                 ? "border-[var(--brand)] bg-[var(--brand-soft)]"
-                : "border-[var(--edge)] bg-black/[0.015] dark:bg-white/[0.02]",
+                : "border-[var(--edge)] bg-hover",
             )}
           >
             <header className="flex h-8 items-center justify-between px-2">
               <h2 className="text-label font-medium text-muted-foreground">{column.label}</h2>
-              <span className="text-caption tabular-nums text-muted-foreground/70">{items.length}</span>
+              <span className="text-caption tabular-nums text-faint">{items.length}</span>
             </header>
             <div className="flex flex-1 flex-col gap-1.5">
               {items.length === 0 ? (
-                <p className="flex flex-1 items-center justify-center px-3 py-8 text-center text-label text-muted-foreground/60">
+                <p className="flex flex-1 items-center justify-center px-3 py-8 text-center text-label text-faint">
                   {dragging ? "Drop here" : "Nothing here"}
                 </p>
               ) : (
@@ -96,7 +96,7 @@ export function TaskBoard({
                       }
                     }}
                     className={cn(
-                      "liquid-glass-card flex cursor-grab items-start gap-2.5 rounded-[14px] p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] active:cursor-grabbing",
+                      "surface-card flex cursor-grab items-start gap-2.5 rounded-lg p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] active:cursor-grabbing",
                       task._id === selectedId && "!border-[var(--brand)]",
                       dragging === task._id && "opacity-40",
                     )}

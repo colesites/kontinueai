@@ -1,416 +1,220 @@
-import { BackgroundTasksSections } from "./BackgroundTasks";
-import { SubagentsSection } from "./SubagentsSection";
-import { isWorktreePath } from "@/lib/kode-branches";
-import { useState, type ComponentProps, type ReactNode } from "react";
+// Where this thread works: the computer, the folder, the apps that can open
+// it, its scripts, branch and changes, then what is running there.
+
+import { rememberHome } from "@/lib/kode-worktree-home";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { Check, ChevronDown, ChevronRight, CodeXml, Copy, FileDiff, Folder, FolderOpen, GitBranch, GitFork, Laptop, Plug2, Plus, SlidersHorizontal, SquareTerminal } from "lucide-react";
 import { useQuery } from "convex/react";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import {
-  ChevronDown,
-  ChevronRight,
-  FileDiff,
-  Folder,
-  GitBranch,
-  GitFork,
-  Globe,
-  Laptop,
-  Settings2,
-} from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { BranchPicker } from "@/components/kode/BranchPicker";
-import { useEnvironment } from "@/lib/kode-environments";
-import { EditEnvironmentDialog } from "./EditEnvironmentDialog";
-import { api } from "@/lib/convex-api";
-import { useKodeWorkspace } from "@/lib/kode-workspace";
-import { useChatContext } from "@/lib/kode-chat-context";
-import { PlanUsageLimits, UsageBar } from "@/components/usage/KodeUsageCard";
+import { useState } from "react";
+import { BranchPicker, useBranches } from "@/components/kode/BranchPicker";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ModelSelectorLogo } from "@/components/chat/ModelPickerPopover";
+import { UsageBar } from "@/components/usage/KodeUsageCard";
 import { ModelPlanUsage } from "@/components/usage/ModelPlanUsage";
+import { api } from "@/lib/convex-api";
+import { isWorktreePath } from "@/lib/kode-branches";
+import { useChatContext } from "@/lib/kode-chat-context";
+import { type OpenInApp, useOpenIn } from "@/lib/kode-open-in";
+import { useComputerName } from "@/lib/kode-remote-host";
+import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { cn } from "@/lib/utils";
-import { githubWebUrl, type GitStatus } from "./panel-api";
-import { ShipDialog } from "./ShipDialog";
-import type { ShipAction } from "@/lib/kode-ship";
+import { BackgroundTasksSections } from "./BackgroundTasks";
+import { EditEnvironmentDialog } from "./EditEnvironmentDialog";
+import { Group, Line, LineButton } from "./environment-ui";
+import { errorText } from "./panel-api";
+import { ProjectScripts } from "./ProjectScripts";
+import { Counts } from "./SourceControlTab";
+import { SubagentsSection } from "./SubagentsSection";
+import type { useGitStatus } from "./use-git-status";
 import type { PanelTab } from "./WorkspacePanel";
+import { showInFolder } from "@/lib/platform";
 
-type GitState = {
-  status: GitStatus | null;
-  error: string | null;
-  loading: boolean;
-  refresh: () => Promise<void>;
-};
-
+const down = <ChevronDown size={13} className="shrink-0 text-faint" />;
 const compact = new Intl.NumberFormat("en-US", { notation: "compact" });
-const open = (url: string) => void openUrl(url).catch(() => window.open(url, "_blank"));
 
-/** Environment, context, connectors and changes for the current session (like Claude Code's panel). */
-export function EnvironmentTab({
-  projectName,
-  projectPath,
-  git,
-  onOpenTab,
-}: {
-  projectName: string | null;
-  projectPath: string;
-  git: GitState;
-  onOpenTab: (tab: PanelTab) => void;
-}) {
-  const { openSettings, activeChatId, chats } = useKodeWorkspace();
-  const context = useChatContext();
-  const connectors = useQuery(api.connectors.listConnectors, {});
-  const [contextOpen, setContextOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
-  const environment = useEnvironment(projectPath);
-  const [connectorsOpen, setConnectorsOpen] = useState(false);
-  // Commit / push / PR dialog (null = closed).
-  const [ship, setShip] = useState<ShipAction | null>(null);
-  const chatTitle = chats.find((chat) => chat.id === activeChatId)?.title ?? null;
-
-  const status = git.status;
-  const inWorktree = isWorktreePath(projectPath);
-  const shortPath = projectPath.replace(/^\/Users\/[^/]+/, "~");
-  const contextPct = context && context.max > 0 ? Math.min(100, (context.used / context.max) * 100) : 0;
-
-  const now = Date.now();
-  const connected = (connectors ?? []).filter(
-    (c) => c.connected && !(c.tokenExpiresAt && c.tokenExpiresAt < now),
-  );
-  const needsReconnect = (connectors ?? []).filter(
-    (c) => !c.connected || (c.tokenExpiresAt && c.tokenExpiresAt < now),
-  );
-
-  const repoUrl = githubWebUrl(status?.remoteUrl ?? null);
-  const branch = status?.branch ?? null;
-  const hasChanges = (status?.files.length ?? 0) > 0;
-  const canShip = !!status?.isRepo && (hasChanges || (status?.ahead ?? 0) > 0 || !!status?.branch);
-  const prHint = !repoUrl
-    ? "Commit your changes (this project has no GitHub remote for a pull request)"
-    : "Commit, push and open a pull request, all from here";
-
-  return (
-    <div className="flex-1 overflow-y-auto px-4 py-3">
-      {editOpen ? (
-        <EditEnvironmentDialog projectName={projectName} projectPath={projectPath} onClose={() => setEditOpen(false)} />
-      ) : null}
-      <Section title="Environment">
-        <Row
-          icon={inWorktree ? <GitFork size={14} /> : <Laptop size={14} />}
-          label={environment.name || projectName || "Project"}
-          trailing={
-            <IconButton title="Edit environment" onClick={() => setEditOpen(true)}>
-              <Settings2 size={13} />
-            </IconButton>
-          }
-        />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <RowButton
-              icon={<Folder size={14} />}
-              label={
-                <>
-                  {projectPath.split("/").filter(Boolean).pop()}
-                  <span className="text-muted-foreground"> · {shortPath}</span>
-                </>
-              }
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" sideOffset={6} className="w-60 p-1.5">
-            <DropdownMenuItem onSelect={() => void revealItemInDir(projectPath).catch(() => undefined)}>
-              Show in Finder
-            </DropdownMenuItem>
-            {repoUrl ? (
-              <DropdownMenuItem onSelect={() => open(repoUrl)}>Open repository on GitHub</DropdownMenuItem>
-            ) : null}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(projectPath).catch(() => undefined)}>
-              Copy path
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => onOpenTab("terminal")}>Open in terminal</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        {status?.isRepo ? (
-          <BranchPicker root={projectPath} repoName={projectName} side="bottom" onChanged={() => void git.refresh()}>
-            <RowButton
-              icon={<GitBranch size={14} />}
-              label={
-                <>
-                  {branch ?? "detached"}
-                  {status.ahead > 0 ? <span className="text-muted-foreground"> · ↑{status.ahead}</span> : null}
-                  {status.behind > 0 ? <span className="text-muted-foreground"> · ↓{status.behind}</span> : null}
-                </>
-              }
-            />
-          </BranchPicker>
-        ) : (
-          <Row
-            icon={<GitBranch size={14} />}
-            label={<span className="text-muted-foreground">{status ? "Not a git repository" : "Checking…"}</span>}
-          />
-        )}
-        {repoUrl ? (
-          <RowButton
-            icon={<Globe size={14} />}
-            label={<span className="text-muted-foreground">{repoUrl.replace("https://", "")}</span>}
-            onClick={() => open(repoUrl)}
-            title="Open repository on GitHub"
-          />
-        ) : null}
-      </Section>
-
-      <Divider />
-
-      <Disclosure
-        title="Context"
-        open={contextOpen}
-        onToggle={() => setContextOpen((v) => !v)}
-        summary={
-          <span className="flex items-center gap-2">
-            <span className="tabular-nums">{context ? `${contextPct < 1 && contextPct > 0 ? contextPct.toFixed(1) : Math.round(contextPct)}%` : "—"}</span>
-            <span className="w-8">
-              <UsageBar pct={contextPct} className="h-1.5" />
-            </span>
-          </span>
-        }
-      >
-        <div className="space-y-4 pt-2 pb-1">
-          <div className="text-label text-muted-foreground">
-            {context ? (
-              <>
-                <span className="text-foreground/90">
-                  {compact.format(context.used)} / {compact.format(context.max)} tokens
-                </span>{" "}
-                · {context.modelName}
-              </>
-            ) : (
-              "Open a chat to see its context."
-            )}
-          </div>
-          {/* The plan the selected model counts toward: Kontinue's, or the
-              user's own agent's (Claude Code, Codex, Cursor…). */}
-          {context ? (
-            <ModelPlanUsage modelId={context.modelId} onSeeAll={() => openSettings("usage")} />
-          ) : (
-            <PlanUsageLimits onSeeAll={() => openSettings("usage")} />
-          )}
-        </div>
-      </Disclosure>
-
-      <Divider />
-
-      <Disclosure
-        title="Connectors"
-        open={connectorsOpen}
-        onToggle={() => setConnectorsOpen((v) => !v)}
-        summary={
-          connectors === undefined
-            ? "…"
-            : needsReconnect.length > 0
-              ? `${needsReconnect.length} to reconnect`
-              : `${connected.length} connected`
-        }
-      >
-        <div className="space-y-0.5 pt-1.5">
-          {(connectors ?? []).map((c) => {
-            const bad = needsReconnect.includes(c);
-            return (
-              <div key={c._id} className="flex items-center gap-2.5 py-1 text-body">
-                <span className={cn("size-1.5 rounded-full", bad ? "bg-amber-500" : "bg-emerald-500")} />
-                <span className="min-w-0 flex-1 truncate capitalize">{c.provider.replace(/_/g, " ")}</span>
-                <span className="text-caption text-muted-foreground">{bad ? "Reconnect" : (c.accountLabel ?? "Connected")}</span>
-              </div>
-            );
-          })}
-          {connectors && connectors.length === 0 ? (
-            <p className="py-1 text-label text-muted-foreground">No connectors yet.</p>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => openSettings("connectors")}
-            className="cursor-pointer pt-1 text-label font-medium text-purple-500 hover:underline"
-          >
-            Manage connectors
-          </button>
-        </div>
-      </Disclosure>
-
-      <Divider />
-
-      <Section title="Changes">
-        {status?.isRepo ? (
-          <>
-          <div className="flex items-center gap-2.5 py-1">
-            <button
-              type="button"
-              onClick={() => onOpenTab("changes")}
-              title="View changes"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
-            >
-              <FileDiff size={14} className="shrink-0 text-muted-foreground" />
-              {status.files.length === 0 ? (
-                <span className="text-body text-muted-foreground">No changes</span>
-              ) : (
-                <span className="font-mono text-body">
-                  <span className="text-emerald-500">+{status.additions.toLocaleString()}</span>{" "}
-                  <span className="text-rose-500">−{status.deletions.toLocaleString()}</span>
-                </span>
-              )}
-            </button>
-            <div className="flex shrink-0 items-center">
-              <button
-                type="button"
-                disabled={!canShip}
-                title={prHint}
-                onClick={() => setShip(repoUrl ? "pr" : "commit")}
-                className="kontinue-3d h-7 cursor-pointer rounded-l-full pr-2.5 pl-3 text-label text-foreground/85 disabled:cursor-default disabled:opacity-45"
-              >
-                {repoUrl ? "Create PR" : "Commit"}
-              </button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    disabled={!canShip}
-                    aria-label="More git actions"
-                    className="kontinue-3d ml-px flex h-7 w-6 cursor-pointer items-center justify-center rounded-r-full text-foreground/70 disabled:cursor-default disabled:opacity-45"
-                  >
-                    <ChevronDown size={12} />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem onSelect={() => setShip("commit")}>Commit…</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!repoUrl} onSelect={() => setShip("push")}>Commit and push…</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!repoUrl} onSelect={() => setShip("pr")}>Create PR…</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-          <ShipDialog
-            open={ship !== null}
-            onOpenChange={(next) => !next && setShip(null)}
-            root={projectPath}
-            chatTitle={chatTitle}
-            initialAction={ship ?? "pr"}
-            onDone={() => void git.refresh()}
-            onViewPullRequests={() => onOpenTab("prs")}
-          />
-          </>
-        ) : (
-          <p className="py-1 text-label text-muted-foreground">{git.error ?? "Not a git repository."}</p>
-        )}
-      </Section>
-
-      {/* Sub-agents this chat's agent started (run_subagents). */}
-      <SubagentsSection Section={Section} Divider={Divider} />
-
-      {/* Servers / background commands the agent started in this chat. */}
-      <BackgroundTasksSections chatId={activeChatId} root={projectPath} Section={Section} Divider={Divider} />
-    </div>
-  );
+function AppIcon({ app, size = 14 }: { app: OpenInApp; size?: number }) {
+  if (app.id === "cursor") return <ModelSelectorLogo provider="cursor" className="size-3.5" />;
+  return app.terminal ? <SquareTerminal size={size} strokeWidth={1.6} /> : <CodeXml size={size} strokeWidth={1.6} />;
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function OpenIn({ path }: { path: string }) {
+  const { apps, preferred, open } = useOpenIn();
+  const [error, setError] = useState<string | null>(null);
+  if (!preferred) return null;
+  const go = (app: OpenInApp) => {
+    setError(null);
+    open(app, path).catch((reason: unknown) => setError(errorText(reason)));
+  };
   return (
-    <section className="py-2">
-      <h3 className="mb-1.5 text-body font-medium text-foreground/90">{title}</h3>
-      <div className="space-y-0.5">{children}</div>
-    </section>
-  );
-}
-
-function Disclosure({
-  title,
-  summary,
-  open,
-  onToggle,
-  children,
-}: {
-  title: string;
-  summary: ReactNode;
-  open: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <section className="py-2">
-      <button type="button" onClick={onToggle} className="flex w-full cursor-pointer items-center gap-1.5 text-left">
-        <span className="text-body font-medium text-foreground/90">{title}</span>
-        <ChevronRight size={12} className={cn("text-muted-foreground transition-transform", open && "rotate-90")} />
-        <span className="ml-auto text-label text-muted-foreground">{summary}</span>
-      </button>
-      {open ? children : null}
-    </section>
-  );
-}
-
-function Row({
-  icon,
-  label,
-  trailing,
-  onClick,
-  title,
-}: {
-  icon: ReactNode;
-  label: ReactNode;
-  trailing?: ReactNode;
-  onClick?: () => void;
-  title?: string;
-}) {
-  const body = (
     <>
-      <span className="shrink-0 text-muted-foreground">{icon}</span>
-      <span className="min-w-0 flex-1 truncate text-body text-foreground/90">{label}</span>
+      <div className="flex items-center">
+        <LineButton icon={<AppIcon app={preferred} />} onClick={() => go(preferred)} className={apps.length > 1 ? "rounded-r-none pr-0" : undefined}>
+          Open in {preferred.name}
+        </LineButton>
+        {apps.length > 1 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label="Open in another app" title="Open in another app" className="grid h-8 w-8 shrink-0 place-items-center rounded-r-lg row-hover data-[state=open]:bg-selected">
+                {down}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              {apps.map((app) => (
+                <DropdownMenuItem key={app.id} onSelect={() => go(app)}>
+                  <AppIcon app={app} />
+                  <span className="flex-1">{app.name}</span>
+                  {app.id === preferred.id ? <Check size={13} /> : null}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </div>
+      {error ? <p className="px-2.5 pb-1 text-label text-danger">{error}</p> : null}
     </>
   );
+}
+
+function Checkout({ path, onEdit }: { path: string; onEdit: () => void }) {
+  const { newChat, ensureFolder } = useKodeWorkspace();
+  const { branches, reload } = useBranches(path);
+  const inWorktree = isWorktreePath(path);
+  const others = (branches?.worktrees ?? []).filter((worktree) => worktree.path !== path);
   return (
-    <div className="flex items-center gap-2.5 py-1">
-      {onClick ? (
-        <button type="button" title={title} onClick={onClick} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left hover:text-foreground">
-          {body}
-        </button>
-      ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">{body}</div>
-      )}
-      {trailing}
+    <DropdownMenu onOpenChange={(open) => open && void reload()}>
+      <DropdownMenuTrigger asChild>
+        <LineButton icon={inWorktree ? <GitFork size={14} strokeWidth={1.6} /> : <Folder size={14} strokeWidth={1.6} />} title={path} end={down}>
+          {inWorktree ? "This worktree" : "Current checkout"}
+        </LineButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width) min-w-60">
+        {others.length ? (
+          <>
+            <p className="px-2.5 pt-1 pb-1.5 text-label text-faint">Start a thread in</p>
+            {others.map((worktree) => (
+              <DropdownMenuItem key={worktree.path} title={worktree.path} onSelect={() => {
+                  rememberHome(worktree.path, path);
+                  newChat(ensureFolder(worktree.path));
+                }}>
+                <GitFork size={14} strokeWidth={1.5} />
+                <span className="truncate">{worktree.branch}</span>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        <DropdownMenuItem onSelect={onEdit}>
+          <Plus size={14} strokeWidth={1.5} />
+          New worktree
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void revealItemInDir(path).catch(() => undefined)}>
+          <FolderOpen size={14} strokeWidth={1.5} />
+          {showInFolder}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(path).catch(() => undefined)}>
+          <Copy size={14} strokeWidth={1.5} />
+          Copy path
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function Context() {
+  const { openSettings } = useKodeWorkspace();
+  const context = useChatContext();
+  const [open, setOpen] = useState(false);
+  if (!context || context.max <= 0) return null;
+  const share = Math.min(100, (context.used / context.max) * 100);
+  return (
+    <Group>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-body row-hover">
+        <span className="flex-1 text-left">Context</span>
+        <span className="w-14">
+          <UsageBar pct={share} className="h-1" />
+        </span>
+        <span className="tnum text-label text-muted-foreground">{share > 0 && share < 1 ? "<1" : Math.round(share)}%</span>
+        <ChevronRight size={12} className={cn("text-faint transition-transform", open && "rotate-90")} />
+      </button>
+      {open ? (
+        <div className="space-y-3.5 px-2.5 pt-1.5 pb-2">
+          <p className="tnum text-label text-muted-foreground">
+            {compact.format(context.used)} of {compact.format(context.max)} tokens, {context.modelName}
+          </p>
+          <ModelPlanUsage modelId={context.modelId} onSeeAll={() => openSettings("usage")} />
+        </div>
+      ) : null}
+    </Group>
+  );
+}
+
+export function EnvironmentTab({ projectName, projectPath, git, onOpenTab }: { projectName: string | null; projectPath: string; git: ReturnType<typeof useGitStatus>; onOpenTab: (tab: PanelTab | "terminal") => void }) {
+  const { activeChatId, setActiveTab } = useKodeWorkspace();
+  const computer = useComputerName();
+  const connectors = useQuery(api.connectors.listConnectors, {});
+  const [editing, setEditing] = useState(false);
+  const { status } = git;
+  const edit = () => setEditing(true);
+  const now = Date.now();
+  const stale = (connectors ?? []).filter((connector) => connector.connected && connector.tokenExpiresAt && connector.tokenExpiresAt < now).length;
+  const connected = (connectors ?? []).filter((connector) => connector.connected).length - stale;
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      {editing ? <EditEnvironmentDialog projectName={projectName} projectPath={projectPath} onClose={() => setEditing(false)} /> : null}
+      <Group>
+        <Line icon={<Laptop size={14} strokeWidth={1.6} />} className="text-muted-foreground">
+          {computer}
+        </Line>
+        <Checkout path={projectPath} onEdit={edit} />
+        <OpenIn path={projectPath} />
+        <ProjectScripts root={projectPath} />
+        <LineButton icon={<SlidersHorizontal size={13} strokeWidth={1.7} />} onClick={edit}>
+          Variables and settings
+        </LineButton>
+      </Group>
+
+      <Group>
+        {status?.isRepo ? (
+          <>
+            <BranchPicker root={projectPath} repoName={projectName} side="bottom" onChanged={() => void git.refresh()}>
+              <LineButton
+                icon={<GitBranch size={14} strokeWidth={1.6} />}
+                end={
+                  <>
+                    {status.ahead || status.behind ? (
+                      <span className="tnum shrink-0 text-label text-muted-foreground" title={`${status.ahead} to push, ${status.behind} to pull`}>
+                        {status.ahead ? `↑${status.ahead}` : ""} {status.behind ? `↓${status.behind}` : ""}
+                      </span>
+                    ) : null}
+                    {down}
+                  </>
+                }
+              >
+                {status.branch ?? "No branch"}
+              </LineButton>
+            </BranchPicker>
+            <LineButton icon={<FileDiff size={14} strokeWidth={1.6} />} onClick={() => onOpenTab("changes")} end={status.files.length ? <Counts additions={status.additions} deletions={status.deletions} /> : null}>
+              Changes <span className="text-muted-foreground">{status.files.length ? "Uncommitted" : "None"}</span>
+            </LineButton>
+          </>
+        ) : (
+          <Line icon={<GitBranch size={14} strokeWidth={1.6} />} className="text-muted-foreground">
+            {git.error ?? (status ? "Not a git repository" : "Reading the repository")}
+          </Line>
+        )}
+      </Group>
+
+      <SubagentsSection />
+      <BackgroundTasksSections chatId={activeChatId} root={projectPath} />
+      <Context />
+      {connectors ? (
+        <Group>
+          <LineButton icon={<Plug2 size={14} strokeWidth={1.6} />} onClick={() => setActiveTab("plugins")} end={<span className={cn("shrink-0 text-label", stale ? "text-caution" : "text-muted-foreground")}>{stale ? `${stale} to reconnect` : connected ? `${connected} connected` : "None"}</span>}>
+            Connected apps
+          </LineButton>
+        </Group>
+      ) : null}
     </div>
   );
-}
-
-/** Full-width row that's a button (menu triggers pass props through). */
-function RowButton({
-  icon,
-  label,
-  ...props
-}: { icon: ReactNode; label: ReactNode } & ComponentProps<"button">) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className="-mx-2 flex w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-full px-2 py-1 text-left transition-colors kontinue-hover data-[state=open]:bg-black/[0.05] dark:data-[state=open]:bg-white/[0.07]"
-    >
-      <span className="shrink-0 text-muted-foreground">{icon}</span>
-      <span className="min-w-0 flex-1 truncate text-body text-foreground/90">{label}</span>
-    </button>
-  );
-}
-
-function IconButton({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      onClick={onClick}
-      className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground"
-    >
-      {children}
-    </button>
-  );
-}
-
-function Divider() {
-  return <div className="my-1 h-px bg-black/[0.06] dark:bg-white/[0.06]" />;
 }

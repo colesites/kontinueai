@@ -28,14 +28,14 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <section className="mb-8">
+    <section className="mb-10">
       {title || action ? (
-        <div className="mb-2 flex min-h-6 items-center justify-between gap-3 px-1">
-          {title ? <h2 className="text-label font-medium text-muted-foreground">{title}</h2> : <span />}
+        <div className="mb-3 flex min-h-6 items-center justify-between gap-3">
+          {title ? <h2 className="text-lead font-semibold">{title}</h2> : <span />}
           {action}
         </div>
       ) : null}
-      <div className="liquid-glass-dropdown divide-y divide-black/[0.05] !rounded-[20px] dark:divide-white/[0.05]">
+      <div className="settings-card">
         {children}
       </div>
     </section>
@@ -57,9 +57,9 @@ export function Row({
   className?: string;
 }) {
   return (
-    <div className={cn("flex items-center justify-between gap-6 px-5 py-3.5", className)}>
+    <div className={cn("flex items-center justify-between gap-6 px-5 py-3", className)}>
       <div className="min-w-0 max-w-[620px]">
-        <p className="flex flex-wrap items-center gap-2 text-body font-medium text-foreground/90">
+        <p className="flex flex-wrap items-center gap-2 text-body font-medium text-foreground">
           {label}
           {badge}
         </p>
@@ -75,22 +75,22 @@ export function Row({
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="px-5 py-4">
-      <p className="text-body font-medium text-foreground/90">{title}</p>
+      <p className="text-body font-medium">{title}</p>
       {children ? <p className="mt-0.5 text-label text-muted-foreground">{children}</p> : null}
     </div>
   );
 }
 
-export function Tag({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "purple" | "amber" | "green" | "red" }) {
+export function Tag({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "strong" | "amber" | "green" | "red" }) {
   return (
     <span
       className={cn(
-        "rounded-full border px-1.5 py-px text-micro font-medium leading-4",
-        tone === "neutral" && "border-black/10 text-muted-foreground dark:border-white/10",
-        tone === "purple" && "border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300",
-        tone === "amber" && "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-        tone === "green" && "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-        tone === "red" && "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300",
+        "rounded-md border px-1.5 py-px text-micro font-medium leading-4",
+        tone === "neutral" && "border-edge-strong text-muted-foreground",
+        tone === "strong" && "border-edge-strong bg-selected text-foreground",
+        tone === "amber" && "border-caution/30 bg-caution/10 text-caution",
+        tone === "green" && "border-success/30 bg-success/10 text-success",
+        tone === "red" && "border-danger/30 bg-danger/10 text-danger",
       )}
     >
       {children}
@@ -104,11 +104,11 @@ export function Segmented<T extends string>({
   onChange,
 }: {
   value: T;
-  options: { value: T; label: string; icon?: ReactNode }[];
+  options: { value: T; label: ReactNode; icon?: ReactNode }[];
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="kontinue-3d flex items-center gap-0.5 rounded-full p-0.5">
+    <div className="flex w-fit items-center gap-0.5 rounded-lg border border-edge-strong p-0.5">
       {options.map((option) => (
         <button
           key={option.value}
@@ -116,10 +116,10 @@ export function Segmented<T extends string>({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-label transition-colors",
+            "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-label transition-colors",
             value === option.value
-              ? "kontinue-capsule font-semibold text-purple-900 dark:text-purple-100"
-              : "border border-transparent text-muted-foreground hover:text-foreground",
+              ? "bg-selected text-foreground"
+              : "text-muted-foreground hover:text-foreground",
           )}
         >
           {option.icon}
@@ -148,7 +148,7 @@ export function Select<T extends string>({
         <button
           type="button"
           style={{ minWidth }}
-          className="kontinue-3d flex h-8 cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-label text-foreground/90"
+          className="btn-quiet flex h-8 items-center justify-between gap-2 rounded-lg px-3 text-label text-foreground"
         >
           <span className="truncate">{selected?.label}</span>
           <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
@@ -163,7 +163,7 @@ export function Select<T extends string>({
                 <p className="text-caption leading-snug text-muted-foreground">{option.description}</p>
               ) : null}
             </div>
-            {option.value === value ? <Check size={13} className="shrink-0 text-purple-500" /> : null}
+            {option.value === value ? <Check size={13} className="shrink-0 text-foreground" /> : null}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -191,10 +191,10 @@ export function PillButton({
       disabled={disabled}
       title={title}
       className={cn(
-        "flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-label font-medium transition-colors disabled:cursor-default disabled:opacity-50",
-        tone === "primary" && "kontinue-3d-primary",
-        tone === "neutral" && "kontinue-3d text-foreground/85 hover:text-foreground",
-        tone === "danger" && "kontinue-3d text-rose-500 hover:text-rose-400",
+        "flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-label font-medium transition-colors disabled:cursor-default disabled:opacity-50",
+        tone === "primary" && "btn-primary",
+        tone === "neutral" && "btn-quiet text-muted-foreground hover:text-foreground",
+        tone === "danger" && "btn-quiet text-danger hover:text-danger",
       )}
     >
       {children}
@@ -209,7 +209,7 @@ export function LinkButton({ children, onClick, disabled }: { children: ReactNod
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex cursor-pointer items-center gap-1 text-label text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50"
+      className="flex items-center gap-1 text-label text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50"
     >
       {children}
     </button>
@@ -223,7 +223,7 @@ export function Keys({ keys, size = "md" }: { keys: string[]; size?: "sm" | "md"
         <kbd
           key={`${key}-${index}`}
           className={cn(
-            "kontinue-3d flex items-center justify-center rounded-md font-sans text-foreground/80",
+            "btn-quiet flex items-center justify-center rounded-md font-sans",
             size === "sm" ? "h-5 min-w-5 px-1.5 text-caption" : "h-6 min-w-6 px-2 text-caption",
           )}
         >
@@ -257,7 +257,7 @@ export function TextField({
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
       className={cn(
-        "kontinue-3d h-8 rounded-full bg-transparent px-3.5 text-label outline-none placeholder:text-muted-foreground/60",
+        "h-8 rounded-lg border border-edge-strong bg-pane px-3 text-label outline-none placeholder:text-faint focus:border-ring",
         className,
       )}
       {...rest}

@@ -45,11 +45,32 @@ export type AppSettings = {
   /** Settings → Providers: the user's own CLI agents (Claude Code, Codex,
    *  Cursor, ACP agents). Enabled ones add their models to the Kode picker. */
   kodeProviders: ProviderInstance[];
+  /** Agents already found on this computer once, so one you turned off or removed stays that way. */
+  kodeAgentsSeen: string[];
   /** Re-check CLI install / version / sign-in every N seconds (0 = off). */
   kodeCliHealthInterval: number;
   /** Active account per provider ("claude", "codex", "acp:<preset>") when
    *  there are several accounts of it (kode-accounts.ts). */
   kodeActiveAccounts: Record<string, string>;
+  /** Rail: screens hidden from it (its ⋯ menu), and whether it hides until you reach for it. */
+  railHidden: string[];
+  railAutoHide: boolean;
+  /** Status bar: keep this computer awake while the app is open. */
+  keepAwake: boolean;
+  /** Status bar and Usage: also ask cursor.com, with the sign-in Cursor saved on this Mac. */
+  cursorUsage: boolean;
+  /** Status bar: agents taken out of "Used" (instance ids, "kontinue" for Kontinue's plan). */
+  usageHidden: string[];
+  /** Getting started: put away. */
+  gettingStartedHidden: boolean;
+  /** Sidebar: no Bots section while you have none. */
+  botsHidden: boolean;
+  /** First-run questions answered or skipped. */
+  onboarded: boolean;
+  /** Sidebar: threads under their projects, or one list by last use. */
+  sidebarGroup: "project" | "recent";
+  /** Sidebar: the list of threads nothing has happened in for a while is open. */
+  settledOpen: boolean;
   /** Root font family for the whole UI. */
   interfaceFont: InterfaceFont;
   /** kode-workspace deleteChat: ask before deleting a chat. */
@@ -87,7 +108,18 @@ export type AppSettings = {
   remoteDeviceName: string;
   /** Prefix for branches Kode names (new worktrees, sub-agents). "" = none. */
   branchPrefix: string;
-  /** ChangesTab: diff display. */
+  /** kode-review: the model that reviews ("" = the one new threads use). */
+  reviewModelId: string;
+  /** useAutoReview: review a project's changes when a thread that made them finishes. */
+  autoReview: boolean;
+  /** Whether an agent opens as a chat or in its own terminal interface (kode-open-agent.ts). */
+  openAgentsAs: "chat" | "terminal";
+  /** Settings → Terminal and editor. The editor's own live in monaco/prefs.ts. */
+  terminalFontSize: number;
+  terminalCursor: "block" | "bar" | "underline";
+  terminalCopyOnSelect: boolean;
+  terminalScrollback: number;
+  /** Source control and diffs. */
   diffLayout: "stacked" | "split";
   diffHideWhitespace: boolean;
   diffDefaultCollapsed: boolean;
@@ -175,6 +207,8 @@ export type ProviderInstance = {
   label: string;
   /** Optional marker color shown in the picker. */
   accent: string | null;
+  /** This agent's own answer to `openAgentsAs`. */
+  openAs?: "chat" | "terminal";
   enabled: boolean;
   /** Claude Code, Codex and Cursor are always listed and cannot be removed. */
   builtIn: boolean;
@@ -232,8 +266,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
   kodeMemorySave: true,
   kodeAllowRules: [],
   kodeProviders: DEFAULT_PROVIDERS,
+  kodeAgentsSeen: [],
   kodeCliHealthInterval: 300,
   kodeActiveAccounts: {},
+  railHidden: [],
+  railAutoHide: false,
+  keepAwake: false,
+  cursorUsage: false,
+  usageHidden: [],
+  gettingStartedHidden: false,
+  botsHidden: false,
+  onboarded: false,
+  sidebarGroup: "project",
+  settledOpen: false,
   interfaceFont: "system",
   confirmDelete: true,
   snapshotsEnabled: true,
@@ -253,6 +298,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   remoteControl: false,
   remoteDeviceName: "",
   branchPrefix: "kode/",
+  reviewModelId: "",
+  autoReview: false,
+  openAgentsAs: "chat",
+  terminalFontSize: 12,
+  terminalCursor: "block",
+  terminalCopyOnSelect: false,
+  terminalScrollback: 5000,
   diffLayout: "stacked",
   diffHideWhitespace: false,
   diffDefaultCollapsed: false,

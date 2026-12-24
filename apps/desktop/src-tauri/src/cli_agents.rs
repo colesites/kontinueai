@@ -56,13 +56,13 @@ fn login_vars() -> &'static HashMap<String, String> {
         if cfg!(windows) {
             return vars;
         }
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        let shell = crate::system::user_shell();
         let script = LOGIN_VARS
             .iter()
             .map(|name| format!("printf '__KODE_VAR__{name}=%s\\n' \"${name}\""))
             .collect::<Vec<_>>()
             .join("; ");
-        let out = std::process::Command::new(&shell)
+        let out = crate::system::command(&shell)
             .args(["-lc", &script])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -93,8 +93,8 @@ pub(crate) fn login_path() -> &'static str {
         if cfg!(windows) {
             return current;
         }
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        let from_shell = std::process::Command::new(&shell)
+        let shell = crate::system::user_shell();
+        let from_shell = crate::system::command(&shell)
             .args(["-lc", "printf '__KODE_PATH__%s__KODE_PATH__' \"$PATH\""])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -320,14 +320,17 @@ pub struct CliStatus {
     logged_in: Option<bool>,
     /// "homebrew" | "npm" | "native" | "unknown"
     install_method: Option<String>,
+    /// Homebrew's slower "stable" Claude Code, which `brew upgrade` can't move
+    /// past even when a newer version is out.
+    stable_channel: bool,
     /// What Update runs, shown in the UI.
     update_command: Option<String>,
     /// Why the CLI could not be used, when it could not.
     error: Option<String>,
 }
 
-fn base_command(binary: &Path) -> Command {
-    let mut cmd = Command::new(binary);
+pub(crate) fn base_command(binary: &Path) -> Command {
+    let mut cmd = crate::system::async_command(binary);
     cmd.env("PATH", login_path());
     // Moved data folders (CLAUDE_CONFIG_DIR, CODEX_HOME, …) from the shell profile.
     // An instance's own config folder still wins (set after this).
@@ -375,7 +378,7 @@ fn cli_command(provider: CliProvider, binary: &Path, config: &CliConfig) -> Comm
 }
 
 fn install_method(path: &Path) -> &'static str {
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let real = crate::system::real_path(path).unwrap_or_else(|_| path.to_path_buf());
     let text = real.to_string_lossy();
     if text.contains("/Caskroom/") || text.contains("/Cellar/") || text.contains("/homebrew/") {
         "homebrew"
@@ -386,6 +389,15 @@ fn install_method(path: &Path) -> &'static str {
     } else {
         "unknown"
     }
+}
+
+/// Homebrew has two casks: `claude-code` follows the stable channel, about a
+/// week behind, and `claude-code@latest` gets every release.
+fn on_stable_cask(path: &Path) -> bool {
+    crate::system::real_path(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .contains("/Caskroom/claude-code/")
 }
 
 /// The official way to update the CLI, based on how it was installed.
@@ -413,7 +425,7 @@ fn update_command(provider: CliProvider, binary: &Path, config: &CliConfig) -> O
 
 fn update_command_for(provider: CliProvider, binary: &Path) -> (PathBuf, Vec<String>) {
     let (brew_name, npm_package) = provider.package();
-    let real = std::fs::canonicalize(binary).unwrap_or_else(|_| binary.to_path_buf());
+    let real = crate::system::real_path(binary).unwrap_or_else(|_| binary.to_path_buf());
     match install_method(binary) {
         "homebrew" => {
             let brew = find_binary("brew").unwrap_or_else(|| PathBuf::from("brew"));
@@ -502,6 +514,7 @@ async fn detect(instance: String, provider: CliProvider, config: &CliConfig) -> 
         path: None,
         logged_in: None,
         install_method: None,
+        stable_channel: false,
         update_command: None,
         error: None,
     };
@@ -569,6 +582,7 @@ async fn detect(instance: String, provider: CliProvider, config: &CliConfig) -> 
     status.installed = true;
     status.logged_in = login_status(provider, &path, config).await;
     status.install_method = Some(install_method(&path).to_string());
+    status.stable_channel = provider == CliProvider::Claude && on_stable_cask(&path);
     status.update_command = if registry::managed_id(&path).is_some() {
         Some("Download the latest from the ACP Registry".to_string())
     } else {
@@ -651,10 +665,13 @@ fn strip_ansi(text: &str) -> String {
 pub struct CliModel {
     id: String,
     name: String,
+    /// Reasoning levels the agent offers for it, when it says.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    efforts: Vec<String>,
 }
 
-/// Models the signed-in account can use, for CLIs that can list them
-/// (Cursor). Others return an empty list and the app uses its own catalog.
+/// Models the signed-in account can use, for CLIs that can list them (Cursor,
+/// Codex, ACP). Claude Code can't, so the app uses its own catalog.
 #[tauri::command]
 pub async fn kode_cli_models(
     provider: CliProvider,
@@ -664,11 +681,14 @@ pub async fn kode_cli_models(
     if provider == CliProvider::Acp {
         return acp::probe_models(&config).await;
     }
-    if provider != CliProvider::Cursor {
+    if provider == CliProvider::Claude {
         return Ok(Vec::new());
     }
     let binary = resolve_binary(provider, &config)
         .ok_or_else(|| format!("`{}` is not installed.", provider.binary()))?;
+    if provider == CliProvider::Codex {
+        return codex_models(&binary, &config).await;
+    }
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         cli_command(provider, &binary, &config)
@@ -680,6 +700,72 @@ pub async fn kode_cli_models(
     .map_err(|_| "Timed out listing models.".to_string())?
     .map_err(|error| error.to_string())?;
     Ok(parse_cursor_models(&strip_ansi(&String::from_utf8_lossy(&out.stdout))))
+}
+
+/// Ask a short-lived `codex app-server` what this ChatGPT account may run.
+/// It differs per plan, and running anything else fails.
+async fn codex_models(binary: &Path, config: &CliConfig) -> Result<Vec<CliModel>, String> {
+    let mut child = cli_command(CliProvider::Codex, binary, config)
+        .arg("app-server")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("Could not start Codex: {error}"))?;
+    let mut stdin = child.stdin.take().ok_or("Codex has no input.")?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("Codex has no output.")?).lines();
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        for request in [
+            json!({ "id": 1, "method": "initialize", "params": {
+                "clientInfo": { "name": "kontinue", "title": "Kontinue", "version": env!("CARGO_PKG_VERSION") } } }),
+            json!({ "method": "initialized" }),
+            json!({ "id": 2, "method": "model/list", "params": { "limit": 100 } }),
+        ] {
+            stdin.write_all(format!("{request}\n").as_bytes()).await.map_err(|error| error.to_string())?;
+        }
+        while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
+            let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
+            if value.get("id").and_then(Value::as_i64) != Some(2) {
+                continue;
+            }
+            return match value.get("error") {
+                Some(error) => Err(error.get("message").and_then(Value::as_str).unwrap_or("Codex couldn't list its models.").to_string()),
+                None => Ok(parse_codex_models(value.get("result").unwrap_or(&Value::Null))),
+            };
+        }
+        Err("Codex closed before listing its models.".to_string())
+    })
+    .await;
+    let _ = child.kill().await;
+    answer.map_err(|_| "Codex took too long to list its models.".to_string())?
+}
+
+fn parse_codex_models(result: &Value) -> Vec<CliModel> {
+    result
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|model| !model.get("hidden").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|model| {
+            let id = model.get("model").or_else(|| model.get("id"))?.as_str()?.to_string();
+            // "GPT-6.1-Sol" reads as "GPT-6.1 Sol" everywhere else in the app.
+            let name = model.get("displayName").and_then(Value::as_str).unwrap_or(&id);
+            let name = match name.strip_prefix("GPT-") {
+                Some(rest) => format!("GPT-{}", rest.replace('-', " ")),
+                None => name.to_string(),
+            };
+            let efforts = model
+                .get("supportedReasoningEfforts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|level| level.get("reasoningEffort")?.as_str().map(str::to_string))
+                .collect();
+            Some(CliModel { id, name, efforts })
+        })
+        .collect()
 }
 
 /// Lines like "sonnet-4.5 - Claude 4.5 Sonnet  (current)".
@@ -697,7 +783,7 @@ fn parse_cursor_models(text: &str) -> Vec<CliModel> {
                 .trim_end_matches("(current)")
                 .trim_end_matches("(default)")
                 .trim();
-            Some(CliModel { id: id.to_string(), name: name.to_string() })
+            Some(CliModel { id: id.to_string(), name: name.to_string(), efforts: Vec::new() })
         })
         .collect()
 }
@@ -877,6 +963,10 @@ pub enum CliEvent {
     Notice { message: String },
     /// Context the agent reported: tokens in its window now, and the window size.
     Usage { used: Option<u64>, window: Option<u64> },
+    /// Tokens an ACP agent says this message took.
+    Spent { tokens: u64 },
+    /// A message sent mid-turn (`kode_cli_steer`) that the agent just picked up.
+    Steered { id: String },
     /// Reasoning levels an ACP agent offers for the session's model (its
     /// "thought_level" config option), as Kode effort names ("low" … "max").
     Efforts { levels: Vec<String> },
@@ -1118,6 +1208,49 @@ pub struct CliRunState {
     runs: Mutex<HashMap<u32, u32>>, // run id -> child pid
     next_id: AtomicU32,
     stopped: Mutex<std::collections::HashSet<u32>>,
+    /// Open inputs of turns that take messages while they run (Claude Code).
+    steer: Mutex<HashMap<u32, SteerInput>>,
+}
+
+/// A running turn's input. Dropping it closes the agent's stdin, which is how
+/// Claude Code knows no more messages are coming.
+struct SteerInput {
+    lines: tokio::sync::mpsc::UnboundedSender<String>,
+    /// Messages sent but not picked up yet.
+    waiting: std::collections::HashSet<String>,
+}
+
+/// One user message as Claude Code's `--input-format stream-json` line.
+fn claude_input(text: &str, id: Option<&str>) -> String {
+    let mut line = json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } });
+    if let Some(id) = id {
+        line["uuid"] = json!(id);
+    }
+    format!("{line}\n")
+}
+
+/// Hand a message to a turn that is still running; it is read at the agent's
+/// next step, without stopping the work. False when this turn can't take one
+/// (another agent, or it just finished).
+#[tauri::command]
+pub fn kode_cli_steer(state: tauri::State<'_, CliRunState>, run_id: u32, id: String, text: String) -> bool {
+    let Ok(mut steer) = state.steer.lock() else { return false };
+    let Some(input) = steer.get_mut(&run_id) else { return false };
+    if input.lines.send(claude_input(&text, Some(&id))).is_err() {
+        return false;
+    }
+    input.waiting.insert(id);
+    true
+}
+
+/// The id of a mid-turn message the agent has just started on.
+fn picked_up(event: &Value) -> Option<&str> {
+    match event.get("type").and_then(Value::as_str)? {
+        "command_lifecycle" if event.get("state").and_then(Value::as_str) == Some("started") => event.get("command_uuid")?.as_str(),
+        // Versions without lifecycle events echo the message instead.
+        "user" if event.get("isReplay").and_then(Value::as_bool) == Some(true) => event.get("uuid")?.as_str(),
+        _ => None,
+    }
 }
 
 /// Whether this Claude Code takes `--permission-mode auto` (its classifier
@@ -1170,6 +1303,10 @@ fn claude_args(req: &CliRunRequest, mcp: &[ResolvedMcp], plugin_dirs: &[String],
         "stream-json".to_string(),
         "--verbose".to_string(),
         "--include-partial-messages".to_string(),
+        // Messages as JSON lines, so more can be sent while the turn runs.
+        "--input-format".to_string(),
+        "stream-json".to_string(),
+        "--replay-user-messages".to_string(),
         "--permission-mode".to_string(),
         permission.to_string(),
     ];
@@ -1333,13 +1470,13 @@ fn kill_tree(pid: u32) {
     {
         // The child leads its own process group, so this also stops any
         // commands it started.
-        let _ = std::process::Command::new("kill")
+        let _ = crate::system::command("kill")
             .args(["-TERM", &format!("-{pid}")])
             .status();
     }
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("taskkill")
+        let _ = crate::system::command("taskkill")
             .args(["/T", "/F", "/PID", &pid.to_string()])
             .status();
     }
@@ -1452,9 +1589,25 @@ pub async fn kode_cli_run(
 
     let stdin = child.stdin.take().filter(|_| request.provider != CliProvider::Cursor);
     if let Some(mut stdin) = stdin {
-        let prompt = request.prompt.clone();
+        let steerable = request.provider == CliProvider::Claude;
+        let prompt = if steerable { claude_input(&request.prompt, None) } else { request.prompt.clone() };
+        let (lines, mut more) = tokio::sync::mpsc::unbounded_channel::<String>();
+        if steerable {
+            if let Ok(mut steer) = state.steer.lock() {
+                steer.insert(run_id, SteerInput { lines, waiting: Default::default() });
+            }
+        } else {
+            drop(lines);
+        }
         tokio::spawn(async move {
             let _ = stdin.write_all(prompt.as_bytes()).await;
+            let _ = stdin.flush().await;
+            while let Some(line) = more.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = stdin.flush().await;
+            }
             let _ = stdin.shutdown().await;
         });
     }
@@ -1481,10 +1634,36 @@ pub async fn kode_cli_run(
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
+            if let Some(id) = picked_up(&event) {
+                let ours = state
+                    .steer
+                    .lock()
+                    .ok()
+                    .and_then(|mut steer| steer.get_mut(&run_id).map(|input| input.waiting.remove(id)))
+                    .unwrap_or(false);
+                if ours {
+                    // What follows answers the new message.
+                    parser.tool_since_text = false;
+                    let _ = on_event.send(CliEvent::Steered { id: id.to_string() });
+                }
+            }
             for out in parser.handle(&event) {
                 let _ = on_event.send(out);
             }
+            // The turn is over. Close the input so the agent exits, unless a
+            // message arrived at the last moment: it answers that one next.
+            if event.get("type").and_then(Value::as_str) == Some("result") {
+                if let Ok(mut steer) = state.steer.lock() {
+                    let done = parser.error.is_some() || steer.get(&run_id).is_none_or(|input| input.waiting.is_empty());
+                    if done {
+                        steer.remove(&run_id);
+                    }
+                }
+            }
         }
+    }
+    if let Ok(mut steer) = state.steer.lock() {
+        steer.remove(&run_id);
     }
 
     let status = child.wait().await.ok();
@@ -2054,6 +2233,17 @@ fn claude_todos(input: &Value) -> Option<Vec<CliTodo>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mid_turn_messages() {
+        let line: Value = serde_json::from_str(claude_input("hi\nthere", Some("u1")).trim()).unwrap();
+        assert_eq!(line["uuid"], "u1");
+        assert_eq!(line["message"]["content"][0]["text"], "hi\nthere");
+        let lifecycle = |state: &str| json!({ "type": "command_lifecycle", "command_uuid": "u1", "state": state });
+        assert_eq!(picked_up(&lifecycle("started")), Some("u1"));
+        assert_eq!(picked_up(&lifecycle("queued")), None);
+        assert_eq!(picked_up(&json!({ "type": "user", "isReplay": true, "uuid": "u1" })), Some("u1"));
+        assert_eq!(picked_up(&json!({ "type": "user", "uuid": "u1" })), None);
+    }
 
     #[test]
     fn codex_auto_gets_network_but_auto_edits_does_not() {
@@ -2226,6 +2416,26 @@ mod tests {
         assert_eq!(supervised[supervised.len() - 2], "--");
     }
     use super::*;
+
+    #[test]
+    fn reads_the_models_a_codex_account_has() {
+        let models = parse_codex_models(&json!({ "data": [
+            { "id": "gpt-6-luna", "model": "gpt-6-luna", "displayName": "GPT-6-Luna", "hidden": false,
+              "supportedReasoningEfforts": [{ "reasoningEffort": "low" }, { "reasoningEffort": "max" }] },
+            { "id": "internal", "model": "internal", "displayName": "Internal", "hidden": true },
+            { "id": "o9" },
+        ] }));
+        let seen: Vec<_> = models.iter().map(|m| (m.id.as_str(), m.name.as_str(), m.efforts.len())).collect();
+        assert_eq!(seen, [("gpt-6-luna", "GPT-6 Luna", 2), ("o9", "o9", 0)]);
+        assert!(parse_codex_models(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn only_the_plain_homebrew_cask_is_the_stable_channel() {
+        assert!(on_stable_cask(Path::new("/usr/local/Caskroom/claude-code/2.1.352/claude")));
+        assert!(!on_stable_cask(Path::new("/usr/local/Caskroom/claude-code@latest/2.1.358/claude")));
+        assert!(!on_stable_cask(Path::new("/Users/me/.local/bin/claude")));
+    }
     use serde_json::json;
 
     // Machine-dependent: run with `cargo test -- --ignored detects_installed`.

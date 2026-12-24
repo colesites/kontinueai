@@ -6,6 +6,7 @@ import { AlarmClock, AlertCircle, CheckCircle2, HelpCircle, X } from "lucide-rea
 import { useKodeAgentRuntime, type ChatRunStatus } from "@/lib/kode-agent-runtime";
 import { dismissToast, notifyRunEvent, setNotifyContext, useToasts, type RunEventKind } from "@/lib/kode-notify";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
+import { cn } from "@/lib/utils";
 
 const ICON: Record<RunEventKind, typeof CheckCircle2> = {
   finished: CheckCircle2,
@@ -40,15 +41,15 @@ export function RunNotifications() {
 
   if (!toasts.length) return null;
   return (
-    <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-80 flex-col gap-2">
+    <div className="pointer-events-none fixed right-3 bottom-10 z-[60] flex w-80 flex-col gap-2">
       {toasts.map((toast) => {
         const Icon = ICON[toast.kind];
         return (
-          <div key={toast.id} className="liquid-glass-dropdown pointer-events-auto flex items-start gap-3 !rounded-[18px] p-3 text-foreground">
-            <Icon size={15} className={toast.kind === "finished" ? "mt-0.5 text-emerald-500" : toast.kind === "awaiting" ? "mt-0.5 text-purple-500" : "mt-0.5 text-amber-500"} />
+          <div key={toast.id} className="surface-overlay pointer-events-auto flex items-start gap-2.5 p-3 animate-in fade-in slide-in-from-bottom-2">
+            <Icon size={14} strokeWidth={1.7} className={cn("mt-0.5 shrink-0", toast.kind === "finished" ? "text-success" : toast.kind === "failed" ? "text-danger" : "text-caution")} />
             <button
               type="button"
-              className="min-w-0 flex-1 cursor-pointer text-left"
+              className="min-w-0 flex-1 text-left"
               onClick={() => {
                 if (toast.chatId) {
                   setActiveTab("kode");
@@ -60,7 +61,7 @@ export function RunNotifications() {
               <p className="truncate text-body font-medium">{toast.title}</p>
               <p className="line-clamp-2 text-label text-muted-foreground">{toast.body}</p>
             </button>
-            <button type="button" aria-label="Dismiss" onClick={() => dismissToast(toast.id)} className="cursor-pointer text-muted-foreground hover:text-foreground">
+            <button type="button" aria-label="Dismiss" onClick={() => dismissToast(toast.id)} className="grid size-5 place-items-center rounded-md text-faint row-hover hover:text-foreground">
               <X size={13} />
             </button>
           </div>

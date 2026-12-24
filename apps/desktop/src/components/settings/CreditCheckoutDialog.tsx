@@ -72,24 +72,23 @@ export function CreditCheckoutDialog({
     <Dialog open={pack !== null} onOpenChange={(open) => (open ? null : onClose())}>
       <DialogContent
         size="lg"
-        title={paid ? "Payment received" : "Buy usage credits"}
+        title={paid ? "Payment received" : "Buy credits"}
         description={paid ? undefined : pack?.label}
         // Stripe's form shows its own fields; a stray outside click shouldn't throw away a half-filled card.
         onInteractOutside={(event) => event.preventDefault()}
       >
         {paid ? (
           <>
-            <DialogBody className="flex flex-col items-center gap-3 py-8 text-center">
-              <CircleCheck className="size-9 text-emerald-500" />
-              <p className="max-w-sm text-body text-muted-foreground">
-                Your credits will show up under Usage in a few seconds. They're used once you reach your plan's limits.
+            <DialogBody>
+              <p className="flex items-center gap-2 text-body text-muted-foreground">
+                <CircleCheck size={14} className="text-success" /> Your credits show on the Usage page in a few seconds.
               </p>
             </DialogBody>
             <DialogFooter>
               <button
                 type="button"
                 onClick={onClose}
-                className="kontinue-3d-primary flex h-8 cursor-pointer items-center rounded-full px-4 text-label font-medium"
+                className="btn-primary flex h-8 items-center rounded-lg px-3 text-label font-medium"
               >
                 Done
               </button>
@@ -98,10 +97,10 @@ export function CreditCheckoutDialog({
         ) : (
           <DialogBody className="px-3 pb-3">
             {error ? (
-              <p className="px-2 py-6 text-center text-label text-rose-400">{error}</p>
+              <p className="px-2 py-6 text-center text-label text-danger">{error}</p>
             ) : session ? (
               // Stripe draws a light form; give it a light, rounded surface so it sits well in dark mode too.
-              <div className="min-h-[420px] overflow-hidden rounded-[14px] bg-white">
+              <div className="min-h-[420px] overflow-hidden rounded-lg bg-white">
                 <EmbeddedCheckoutProvider
                   key={session.clientSecret}
                   stripe={session.stripe}
@@ -112,7 +111,7 @@ export function CreditCheckoutDialog({
               </div>
             ) : (
               <p className="flex min-h-[420px] items-center justify-center gap-2 text-label text-muted-foreground">
-                <Loader2 size={14} className="animate-spin" /> Opening secure checkout…
+                <Loader2 size={14} className="animate-spin" /> Opening checkout
               </p>
             )}
           </DialogBody>

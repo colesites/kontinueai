@@ -20,10 +20,10 @@ import "./editor.css";
 import * as typescript from "monaco-editor/languages/features/typescript/register";
 import * as json from "monaco-editor/languages/features/json/register";
 import * as css from "monaco-editor/languages/features/css/register";
-import "monaco-editor/languages/features/html/register";
+import * as html from "monaco-editor/languages/features/html/register";
 import { loader } from "@monaco-editor/react";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
-// Monaco's TypeScript worker plus auto-import completions.
+// Our own TypeScript worker: it reads the real project (./ts.worker.ts).
 import TsWorker from "./ts.worker?worker";
 import JsonWorker from "monaco-editor/languages/features/json/json.worker?worker";
 import CssWorker from "monaco-editor/languages/features/css/css.worker?worker";
@@ -35,14 +35,13 @@ declare global {
   }
 }
 
+export const newTypeScriptWorker = () => new TsWorker();
+
 // Workers are bundled with the app (Vite `?worker`), so the editor works
 // offline and inside the Tauri webview.
 self.MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {
     switch (label) {
-      case "typescript":
-      case "javascript":
-        return new TsWorker();
       case "json":
         return new JsonWorker();
       case "css":
@@ -53,6 +52,10 @@ self.MonacoEnvironment = {
       case "handlebars":
       case "razor":
         return new HtmlWorker();
+      // Monaco asks here first, even when a worker was passed to it.
+      case "typescript":
+      case "javascript":
+        return newTypeScriptWorker();
       default:
         return new EditorWorker();
     }
@@ -62,5 +65,5 @@ self.MonacoEnvironment = {
 // Use this bundled copy instead of @monaco-editor/react's default CDN load.
 loader.config({ monaco });
 
-export { monaco, typescript, json, css };
+export { monaco, typescript, json, css, html };
 export type Monaco = typeof monaco;

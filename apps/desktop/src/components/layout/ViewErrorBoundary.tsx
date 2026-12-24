@@ -3,7 +3,6 @@
 // chat or tab clears it, and "Try again" re-renders the view.
 
 import React, { useState } from "react";
-import { AlertTriangle, Check, Copy, RotateCcw } from "lucide-react";
 import { describeError } from "@/lib/describe-error";
 
 export function ErrorPanel({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
@@ -21,44 +20,24 @@ export function ErrorPanel({ error, onRetry }: { error: unknown; onRetry?: () =>
   };
 
   return (
-    <div role="alert" className="grid h-full min-h-0 w-full flex-1 place-items-center p-8 text-foreground">
-      <section className="w-full max-w-lg rounded-2xl border border-border bg-card/60 p-5">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
-          <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-semibold">{title}</h2>
-            <p className="mt-1 break-words text-xs text-muted-foreground">{detail}</p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              The rest of the app still works. Try again, or pick another chat. If it keeps happening, copy the
-              details and send them to support@kontinueai.com.
-            </p>
-          </div>
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2 pl-7">
+    <div role="alert" className="grid h-full min-h-0 w-full flex-1 place-items-center p-8">
+      <section className="w-full max-w-md">
+        <h2 className="text-lead font-semibold">{title}</h2>
+        <p className="mt-1.5 text-body break-words text-muted-foreground">{detail}</p>
+        <div className="mt-5 flex flex-wrap gap-2">
           {onRetry ? (
-            <button
-              type="button"
-              onClick={onRetry}
-              className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
-            >
-              <RotateCcw className="size-3.5" />
+            <button type="button" onClick={onRetry} className="btn-primary h-8 rounded-lg px-3 text-label font-medium">
               Try again
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={copy}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          <button type="button" onClick={copy} className="btn-quiet h-8 rounded-lg px-3 text-label font-medium">
             {copied ? "Copied" : "Copy details"}
           </button>
         </div>
-        <details className="mt-3 pl-7">
-          <summary className="cursor-pointer text-xs text-muted-foreground/70">Details</summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-background/60 p-3 text-[11px] text-red-300/90">
-            {full}
-          </pre>
+        <details className="mt-5">
+          <summary className="w-fit text-label text-muted-foreground hover:text-foreground">Details</summary>
+          <pre className="mt-2 max-h-48 overflow-auto rounded-xl border border-edge p-3 font-mono text-caption whitespace-pre-wrap text-muted-foreground">{full}</pre>
+          <p className="mt-2 text-label text-muted-foreground">If it keeps happening, send these to support@kontinueai.com.</p>
         </details>
       </section>
     </div>

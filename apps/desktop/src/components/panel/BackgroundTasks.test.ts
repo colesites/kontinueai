@@ -24,8 +24,8 @@ test("detected servers skip ports Kode already tracks and read nicely", () => {
   const base = { command: "x", name: null, exitCode: null, startedAt: 0, endedAt: null };
   const tracked: BackgroundTask[] = [{ ...base, id: "a", status: "running", port: 3000 }];
   const detected = [
-    { pid: 1, port: 3000, command: "node vite" },
-    { pid: 2, port: 3210, command: "node /Users/me/app/node_modules/.bin/vite --port 3210" },
+    { pid: 1, port: 3000, command: "node vite", root: "/a" },
+    { pid: 2, port: 3210, command: "node /Users/me/app/node_modules/.bin/vite --port 3210", root: "/a" },
   ];
   expect(untrackedServers(detected, tracked).map((s) => s.pid)).toEqual([2]);
   expect(shortCommand(detected[1].command)).toBe("vite --port 3210");

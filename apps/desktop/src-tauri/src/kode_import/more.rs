@@ -7,7 +7,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::process::Command;
 
 pub(super) const GEMINI_PROVIDER: &str = "gemini_cli";
 pub(super) const CURSOR_PROVIDER: &str = "cursor";
@@ -38,7 +37,7 @@ fn opencode_root(home: &Path) -> PathBuf {
 fn opencode_db(home: &Path) -> PathBuf {
     opencode_data(home).join("opencode.db")
 }
-fn cursor_user_dir(home: &Path) -> PathBuf {
+pub(crate) fn cursor_user_dir(home: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Cursor/User")
     } else if cfg!(windows) {
@@ -116,11 +115,11 @@ pub(super) fn detect_sources(home: &Path) -> Vec<SessionSource> {
 }
 
 fn sqlite_available() -> bool {
-    Command::new("sqlite3").arg("-version").output().map(|o| o.status.success()).unwrap_or(false)
+    crate::system::command("sqlite3").arg("-version").output().map(|o| o.status.success()).unwrap_or(false)
 }
 
 fn run_sqlite(target: &str, readonly: bool, sql: &str) -> Option<Vec<Value>> {
-    let mut command = Command::new("sqlite3");
+    let mut command = crate::system::command("sqlite3");
     if readonly {
         command.arg("-readonly");
     }
@@ -140,7 +139,7 @@ fn run_sqlite(target: &str, readonly: bool, sql: &str) -> Option<Vec<Value>> {
 /// read-only connection can't create one, so every query fails with
 /// SQLITE_CANTOPEN. Then nothing is pending in a WAL either, and opening the
 /// file as immutable reads the same data.
-fn sqlite_rows(db: &Path, sql: &str) -> Vec<Value> {
+pub(crate) fn sqlite_rows(db: &Path, sql: &str) -> Vec<Value> {
     if let Some(rows) = run_sqlite(&db.to_string_lossy(), true, sql) {
         return rows;
     }
@@ -1176,7 +1175,7 @@ pub(super) fn scan_more(home: &Path, filter: Option<&Path>, known_roots: &[PathB
 /// Some(result) when `provider` is one of the extra agents.
 pub(super) fn read_more(home: &Path, provider: &str, source: &str) -> Option<Result<CodingSession, String>> {
     let inside = |root: PathBuf| -> Result<PathBuf, String> {
-        let path = std::fs::canonicalize(source).map_err(|e| format!("Could not open the session: {e}"))?;
+        let path = crate::system::real_path(source).map_err(|e| format!("Could not open the session: {e}"))?;
         if !path.starts_with(canonical_or_original(&root)) {
             return Err("The session is outside the agent's history folder.".into());
         }
@@ -1195,7 +1194,7 @@ pub(super) fn read_more(home: &Path, provider: &str, source: &str) -> Option<Res
             inside(root.join("session")).and_then(|path| parse_opencode_session(&canonical_or_original(&root), &path))
         }
         AIDER_PROVIDER => {
-            let path = match std::fs::canonicalize(source) {
+            let path = match crate::system::real_path(source) {
                 Ok(path) => path,
                 Err(e) => return Some(Err(format!("Could not open the session: {e}"))),
             };

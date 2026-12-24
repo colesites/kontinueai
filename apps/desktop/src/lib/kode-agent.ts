@@ -150,12 +150,18 @@ export type RunKodeAgentParams = {
   /** The permission mode right now. Read before every step, so changing it in
    *  the picker applies to the turn that is already running. */
   getMode?: () => KodeAgentMode;
+  /** Messages sent while the turn runs. Read before every step and before the
+   *  turn ends, so they join the work instead of stopping it. */
+  takeSteered?: () => (string | KodeContentPart[])[];
   /** Absolute on-disk path of the active project, or null if none is open. */
   projectRoot: string | null;
   /** The chat this run belongs to (background tasks are listed per chat). */
   chatId?: string | null;
   /** Extra system guidance (e.g. an imported coding-session continuation brief). */
   extraSystemContext?: string;
+  /** One reply in the format `extraSystemContext` asks for: it may read the
+   *  project, but keeps no checklist and asks nothing (kode-run-once.ts). */
+  answerOnly?: boolean;
   /** Skill names that were loaded/invoked in prior turns — injected upfront so a
    *  model switch keeps the task's active skill context. */
   activeSkills?: string[];
@@ -299,8 +305,10 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
     userContent,
     mode: startMode,
     getMode,
+    takeSteered,
     projectRoot,
     extraSystemContext,
+    answerOnly = false,
     activeSkills = [],
     mcpTools = [],
     extraTools = [],
@@ -337,7 +345,9 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
   const toolsEnabled = Boolean(projectRoot) && mode !== "design";
   const toolsFor = (m: KodeAgentMode) =>
     toolsEnabled
-      ? [...toolsForMode(m, mcpTools), ...(m === "plan" ? [] : extraTools.map((tool) => tool.definition))]
+      ? answerOnly
+        ? toolsForMode("plan", []).filter((tool) => tool.function.name !== "update_todos" && tool.function.name !== "ask_options")
+        : [...toolsForMode(m, mcpTools), ...(m === "plan" ? [] : extraTools.map((tool) => tool.definition))]
       : undefined;
   let tools = toolsFor(mode);
   // Force the model to call a tool on the first turn when the request clearly
@@ -379,7 +389,7 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
   const activeBlock = activeSkillBodies.length
     ? `\n\nACTIVE SKILLS — you are using these skills for this task. Follow them over generic advice.\n${activeSkillBodies.map((skill) => renderSkill(skill)).join("\n\n---\n\n")}`
     : "";
-  const systemFor = (m: KodeAgentMode) => `${buildKodeSkillsContext(repoProfile, skills)}${activeBlock}${extraSystemContext ? `\n\n${extraSystemContext}` : ""}${m === "plan" ? `\n\n${KODE_PLAN_MODE_PROMPT}` : ""}\n\n${KODE_CLARIFY_PROMPT}\n\nFinish the task you were asked to do. Do not stop after searching, and do not repeat the same search. For any task with more than one step, your first tool call is update_todos (or ask_options, when you have to ask first as described above): a short checklist, exactly one item in_progress. Update that checklist the moment each item finishes (mark it completed and the next one in_progress), so the user sees live progress. Do not end the turn while any item is still pending or in progress. Cancel an item only when you are deliberately dropping it. End the turn with a short report in the message: what you did, and what you did not do. If nothing is left, say so. Decisions that belong to the user go through ask_options (single, multi, text, confirm, or a short questionnaire), not as a questionnaire written into the message.${KODE_ARTIFACT_HINT}`;
+  const systemFor = (m: KodeAgentMode) => answerOnly ? extraSystemContext ?? "" : `${buildKodeSkillsContext(repoProfile, skills)}${activeBlock}${extraSystemContext ? `\n\n${extraSystemContext}` : ""}${m === "plan" ? `\n\n${KODE_PLAN_MODE_PROMPT}` : ""}\n\n${KODE_CLARIFY_PROMPT}\n\nFinish the task you were asked to do. Do not stop after searching, and do not repeat the same search. For any task with more than one step, your first tool call is update_todos (or ask_options, when you have to ask first as described above): a short checklist, exactly one item in_progress. Update that checklist the moment each item finishes (mark it completed and the next one in_progress), so the user sees live progress. Do not end the turn while any item is still pending or in progress. Cancel an item only when you are deliberately dropping it. End the turn with a short report in the message: what you did, and what you did not do. If nothing is left, say so. Decisions that belong to the user go through ask_options (single, multi, text, confirm, or a short questionnaire), not as a questionnaire written into the message.${KODE_ARTIFACT_HINT}`;
   let systemContext = systemFor(mode);
 
   let finalContent = "";
@@ -391,7 +401,7 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
   const loadedSkills: string[] = [];
   // 0 working, 1 refresh the checklist, 2 write the closing report.
   let closePhase = 0;
-  const wantsChecklist = toolsEnabled && (forceFirstTool || mode === "plan");
+  const wantsChecklist = toolsEnabled && !answerOnly && (forceFirstTool || mode === "plan");
   // `usage` = the latest call (context-size signal for the meter).
   // `tokensConsumed` = running sum across all calls (turn cost for billing).
   let usage: LanguageModelUsage | undefined;
@@ -403,11 +413,22 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
   // Whether any visible text has streamed in this turn yet.
   let streamedEarlier = false;
 
+  const addSteered = () => {
+    const sent = takeSteered?.() ?? [];
+    for (const content of sent) messages.push({ role: "user", content });
+    // The reply to it starts in a new bubble, not a new paragraph.
+    if (sent.length) streamedEarlier = false;
+    return sent.length > 0;
+  };
+
   for (let iteration = 0; iteration < maxIterations; iteration += 1) {
     if (signal?.aborted) {
       stopped = true;
       break;
     }
+
+    // Sent while the last step ran ("Send now"): part of the work from here.
+    if (iteration > 0 && addSteered()) closePhase = 0;
 
     // Long turns: keep the request inside the chat's context budget.
     if (contextBudget || tokenSaver) trimToolResults(messages, contextBudget ?? 0, { saver: tokenSaver });
@@ -508,7 +529,7 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
     continuations = 0;
 
     const unfinished = latestTodos.some((todo) => todo.status !== "completed" && todo.status !== "cancelled");
-    const hadTask = didWork || latestTodos.length > 0;
+    const hadTask = !answerOnly && (didWork || latestTodos.length > 0);
     if (!finishing && response.toolCalls.length === 0 && closePhase === 0 && unfinished) {
       messages.push({ role: "assistant", content: finalContent ? finalContent : null });
       messages.push({
@@ -536,6 +557,16 @@ export async function runKodeAgent(params: RunKodeAgentParams): Promise<RunKodeA
         content: "Write a short closing report only. Say what you did, and what you did not do. If nothing is left, say so. Do not list tool names.",
       });
       continue;
+    }
+
+    if (response.toolCalls.length === 0 && !atStepLimit) {
+      // One last look: a message sent while this reply was being written.
+      const at = messages.length;
+      if (addSteered()) {
+        if (finalContent) messages.splice(at, 0, { role: "assistant", content: finalContent });
+        closePhase = 0;
+        continue;
+      }
     }
 
     if (finishing || response.toolCalls.length === 0) {

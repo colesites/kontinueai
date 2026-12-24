@@ -1,11 +1,6 @@
 import { useAuth, useSignIn } from "@clerk/clerk-react";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
-import {
-	ArrowLeft,
-	ExternalLink,
-	KeyRound,
-	LoaderCircle,
-} from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -16,7 +11,10 @@ import {
 	releaseAuthTicket,
 	startBrowserSignIn,
 } from "@/lib/desktop-auth";
+import { cn } from "@/lib/utils";
+import { ModelSelectorLogo } from "@/components/chat/ModelPickerPopover";
 import { AlphaBadge } from "@/components/ui/alpha-badge";
+import { fieldClassName } from "@/components/ui/dialog";
 
 type AuthMode = "sign-in" | "sign-up";
 type AuthStep = "welcome" | "browser";
@@ -174,201 +172,90 @@ export function AuthScreen() {
 		void signInWithTicket(ticket);
 	};
 
-	if (step === "browser") {
-		const finishing = busy === "ticket";
+	const finishing = busy === "ticket";
+	const pasteCode = showPaste ? (
+		<form className="mt-6 flex gap-2" onSubmit={submitPastedTicket}>
+			<input
+				value={pastedTicket}
+				onChange={(event) => setPastedTicket(event.target.value)}
+				aria-label="Sign-in code"
+				placeholder="Sign-in code"
+				className={fieldClassName("h-9 min-w-0 flex-1 font-mono text-label")}
+				// biome-ignore lint/a11y/noAutofocus: opened by a click to paste here
+				autoFocus
+				required
+			/>
+			<button type="submit" disabled={busy !== null} className="btn-quiet h-9 rounded-lg px-3 text-body font-medium disabled:opacity-50">
+				Sign in
+			</button>
+		</form>
+	) : (
+		<button type="button" className="mt-6 text-label text-muted-foreground hover:text-foreground" onClick={() => setShowPaste(true)}>
+			{step === "browser" ? "Didn't come back? Paste a code" : "I have a sign-in code"}
+		</button>
+	);
+
+	if (step === "browser")
 		return (
-			<AuthShell>
-				<button
-					type="button"
-					className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-white/50 transition hover:text-white"
-					onClick={cancelBrowser}
-				>
-					<ArrowLeft size={14} /> Back
-				</button>
-				<h1 className="text-xl font-semibold tracking-tight text-white">
-					{finishing ? "Signing you in…" : "Continue in your browser"}
-				</h1>
-				<p className="mt-1.5 text-xs leading-relaxed text-white/55">
-					{finishing
-						? "Almost there. Completing your session…"
-						: "We opened Kontinue AI in your default browser. Complete sign-in there and you'll return here automatically."}
-				</p>
-
-				<div className="mt-6 flex items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-white/75">
-					<LoaderCircle className="animate-spin text-purple-400 shrink-0" size={15} />
-					{finishing ? "Finishing sign-in…" : "Waiting for browser authorization…"}
-				</div>
-
-				{error && (
-					<div className="mt-4">
-						<ErrorBanner message={error} />
-					</div>
-				)}
-
-				{!finishing && (
-					<div className="mt-5 space-y-3">
-						<button
-							type="button"
-							disabled={busy === "browser"}
-							onClick={() => void handleOpenBrowser(lastMode)}
-							className="relative flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#7c3aed] dark:bg-gradient-to-b from-[#7c3aed] to-[#6d28d9] px-5 text-sm font-semibold text-white shadow-[0_10px_25px_-5px_rgba(109,40,217,0.5),inset_0_1px_1px_rgba(255,255,255,0.4)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
-						>
-							<ExternalLink size={15} /> Reopen browser
-						</button>
-
-						{showPaste ? (
-							<form className="mt-4 space-y-2.5 text-left" onSubmit={submitPastedTicket}>
-								<label className="block">
-									<span className="mb-1.5 block text-xs font-medium text-white/70">
-										Sign-in code from browser
-									</span>
-									<input
-										value={pastedTicket}
-										onChange={(event) => setPastedTicket(event.target.value)}
-										placeholder="Paste code from browser here"
-										className="h-10 w-full rounded-xl border border-white/10 bg-[#141416] px-3.5 font-mono text-xs text-white outline-none transition placeholder:font-sans placeholder:text-white/30 focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20"
-										autoFocus
-										required
-									/>
-								</label>
-								<button
-									type="submit"
-									disabled={busy !== null}
-									className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#7c3aed] dark:bg-gradient-to-b from-[#7c3aed] to-[#6d28d9] text-xs font-semibold text-white shadow-[0_6px_20px_-4px_rgba(109,40,217,0.4),inset_0_1px_1px_rgba(255,255,255,0.35)] transition hover:brightness-110 active:scale-[0.98]"
-								>
-									Sign in with code
-								</button>
-							</form>
-						) : (
-							<button
-								type="button"
-								className="w-full text-center text-xs text-white/40 underline-offset-4 transition hover:text-white/80 hover:underline"
-								onClick={() => setShowPaste(true)}
-							>
-								Browser didn't open the app? Paste a code instead
+			<AuthShell error={error}>
+				<h1 className="text-[22px] leading-7 font-semibold tracking-tight">{finishing ? "Signing you in" : "Continue in your browser"}</h1>
+				{finishing ? (
+					<Loader2 className="mt-4 size-4 animate-spin text-muted-foreground" />
+				) : (
+					<>
+						<p className="mt-1.5 text-body text-muted-foreground">Finish signing in there and Kontinue opens by itself.</p>
+						<div className="mt-6 flex items-center gap-2">
+							<button type="button" disabled={busy === "browser"} onClick={() => void handleOpenBrowser(lastMode)} className="btn-primary h-9 flex-1 rounded-lg text-body font-medium disabled:opacity-50">
+								Open the browser again
 							</button>
-						)}
-					</div>
+							<button type="button" onClick={cancelBrowser} className="flex h-9 items-center gap-1.5 rounded-lg px-3 text-body text-muted-foreground row-hover hover:text-foreground">
+								<ArrowLeft size={14} /> Back
+							</button>
+						</div>
+						{pasteCode}
+					</>
 				)}
 			</AuthShell>
 		);
-	}
 
 	return (
-		<AuthShell>
-			<h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-white">
-				Welcome to Kontinue AI
-				<AlphaBadge className="text-purple-200" />
+		<AuthShell error={error}>
+			<h1 className="flex items-center gap-2.5 text-[22px] leading-7 font-semibold tracking-tight">
+				Kontinue
+				<AlphaBadge />
 			</h1>
-			<p className="mt-1.5 text-xs leading-relaxed text-white/55">
-				Sign in to access your projects, context, and multi-model workspaces.
-			</p>
-
-			{error && (
-				<div className="mt-4">
-					<ErrorBanner message={error} />
-				</div>
-			)}
-
-			<div className="mt-7 space-y-3">
-				{/* Primary Glow Button (matching 2nd reference image) */}
-				<button
-					type="button"
-					disabled={busy !== null}
-					className="group relative flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#7c3aed] dark:bg-gradient-to-b from-[#7c3aed] to-[#6d28d9] text-sm font-semibold text-white shadow-[0_10px_25px_-5px_rgba(109,40,217,0.5),inset_0_1px_1px_rgba(255,255,255,0.4)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
-					onClick={() => void handleOpenBrowser("sign-in")}
-				>
-					{busy === "browser" && lastMode === "sign-in" ? (
-						<LoaderCircle className="animate-spin text-white" size={16} />
-					) : (
-						<ExternalLink size={15} className="text-white/80 transition group-hover:text-white" />
-					)}
-					Log in
-				</button>
-
-				{/* Secondary Pill Button */}
-				<button
-					type="button"
-					disabled={busy !== null}
-					className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] text-sm font-medium text-white/90 shadow-sm transition hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-60"
-					onClick={() => void handleOpenBrowser("sign-up")}
-				>
-					{busy === "browser" && lastMode === "sign-up" ? (
-						<LoaderCircle className="animate-spin" size={16} />
-					) : null}
-					Sign up
-				</button>
-			</div>
-
-			<div className="mt-6 border-t border-white/5 pt-4 text-center">
-				{showPaste ? (
-					<form className="space-y-2.5 text-left" onSubmit={submitPastedTicket}>
-						<label className="block">
-							<span className="mb-1.5 block text-xs font-medium text-white/70">
-								Have a sign-in code from your browser?
-							</span>
-							<input
-								value={pastedTicket}
-								onChange={(event) => setPastedTicket(event.target.value)}
-								placeholder="Paste code from browser here"
-								className="h-10 w-full rounded-xl border border-white/10 bg-[#141416] px-3.5 font-mono text-xs text-white outline-none transition placeholder:font-sans placeholder:text-white/30 focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20"
-								required
-							/>
-						</label>
-						<button
-							type="submit"
-							disabled={busy === "ticket"}
-							className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#7c3aed] dark:bg-gradient-to-b from-[#7c3aed] to-[#6d28d9] text-xs font-semibold text-white shadow-[0_6px_20px_-4px_rgba(109,40,217,0.4),inset_0_1px_1px_rgba(255,255,255,0.35)] transition hover:brightness-110 active:scale-[0.98]"
-						>
-							{busy === "ticket" && <LoaderCircle className="animate-spin" size={14} />}
-							Sign in with code
-						</button>
-					</form>
-				) : (
+			<p className="mt-1.5 text-body text-muted-foreground">Your agents, your projects and every model in one place.</p>
+			<div className="mt-6 space-y-2">
+				{(["sign-in", "sign-up"] as const).map((mode) => (
 					<button
+						key={mode}
 						type="button"
-						className="inline-flex items-center gap-1.5 text-xs text-white/40 underline-offset-4 transition hover:text-white/80 hover:underline"
-						onClick={() => setShowPaste(true)}
+						disabled={busy !== null}
+						onClick={() => void handleOpenBrowser(mode)}
+						className={cn("flex h-9 w-full items-center justify-center gap-2 rounded-lg text-body font-medium disabled:opacity-60", mode === "sign-in" ? "btn-primary" : "btn-quiet")}
 					>
-						<KeyRound size={12} />
-						Have a sign-in code?
+						{busy === "browser" && lastMode === mode ? <Loader2 className="animate-spin" size={14} /> : null}
+						{mode === "sign-in" ? "Sign in" : "Create an account"}
 					</button>
-				)}
+				))}
 			</div>
+			{pasteCode}
 		</AuthShell>
 	);
 }
 
-function AuthShell({ children }: { children: ReactNode }) {
+function AuthShell({ error, children }: { error: string | null; children: ReactNode }) {
 	return (
-		<div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d0d0e]/85 backdrop-blur-md p-6 text-[#f5f5f5]">
-			{/* Ambient background glow */}
-			<div className="pointer-events-none absolute h-[320px] w-[320px] rounded-full bg-purple-600/15 blur-[100px]" />
-
-			<section className="relative w-full max-w-[370px] rounded-2xl border border-white/10 bg-[#18181b]/95 p-7 shadow-2xl backdrop-blur-xl">
-				{/* Squircle App Icon matching exact macOS rounded container design */}
-				<div className="flex flex-col items-center text-center">
-					<img
-						src="/kontinueai-app-icon.png"
-						alt="Kontinue AI"
-						className="size-16 object-contain rounded-2xl shadow-lg drop-shadow-[0_4px_16px_rgba(0,0,0,0.5)]"
-					/>
-				</div>
-
-				{/* Content */}
-				<div className="mt-6 text-center">{children}</div>
+		<div data-tauri-drag-region className="fixed inset-0 z-50 grid place-items-center bg-background p-6 text-foreground">
+			<section className="w-full max-w-[320px]">
+				<ModelSelectorLogo provider="kontinue" className="mb-5 size-9" />
+				{children}
+				{error ? (
+					<p role="alert" className="mt-5 text-label text-danger">
+						{error}
+					</p>
+				) : null}
 			</section>
 		</div>
-	);
-}
-
-function ErrorBanner({ message }: { message: string }) {
-	return (
-		<p
-			role="alert"
-			className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300"
-		>
-			{message}
-		</p>
 	);
 }

@@ -73,7 +73,7 @@ export async function addMemory(text: string, scope: string, source: "you" | "ko
     ...(scope === "global" ? {} : { scope }),
     savedBy: source === "kode" ? "kode" : "user",
   });
-  if (result.skippedForQuota) throw new Error("Memory is full. Forget some memories in Settings → Personalization.");
+  if (result.skippedForQuota) throw new Error("Memory is full. Forget some memories in Settings, Personalization.");
   return true;
 }
 

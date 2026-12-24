@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   addAnnotation,
+  annotationPictures,
   annotationTitle,
   formatAnnotations,
   setAnnotationScope,
@@ -36,4 +37,16 @@ test("a note stays with the thread it was made in", () => {
   expect(takeAnnotations()).toHaveLength(0);
   expect(takeAnnotations("kode:a").map((note) => note.note)).toEqual(["for a"]);
   expect(takeAnnotations("kode:a")).toHaveLength(0);
+});
+
+test("a grabbed element brings its looks and its picture", () => {
+  setAnnotationScope("kode:c");
+  const base = { kind: "element" as const, url: "http://localhost:3000/", selector: "input", label: "input", html: "<input>" };
+  addAnnotation({ ...base, note: "", styles: "size: 200x40" });
+  addAnnotation({ ...base, note: "Why is this wide?", question: true, picture: "data:image/png;base64,AA==" });
+  const taken = takeAnnotations("kode:c");
+  const text = formatAnnotations(taken);
+  expect(text).toContain("Looks now: size: 200x40");
+  expect(text).toContain("Picture: page-note-2.png\nQuestion (answer it, don't change code): Why is this wide?");
+  expect(annotationPictures(taken).map((file) => file.filename)).toEqual(["page-note-2.png"]);
 });

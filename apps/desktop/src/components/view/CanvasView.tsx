@@ -1,36 +1,21 @@
-import { useState, useMemo, useCallback, useRef, useEffect } from "react";
-import {
-  Sparkles,
-  Play,
-  Heart,
-  Share2,
-  Expand,
-  X,
-  Download,
-  Loader2,
-  Cpu,
-  Clock,
-  Ratio,
-} from "lucide-react";
-import { useSidebar } from "@/components/ui/sidebar";
-import FloatingSidebarButtonGroup from "@/components/layout/sidebar/FloatingSidebarButtonGroup";
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
-import { api, type CanvasCreation } from "@/lib/convex-api";
-import {
-  IMAGE_MODELS,
-  VIDEO_MODELS,
-  K_IMAGE_MODEL_ID,
-  K_VIDEO_MODEL_ID,
-} from "@repo/ai/lib/canvas-models";
+// Canvas: make images and videos, and see what others published.
+
+import { Download, Heart, Link, Loader2, Play } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { IMAGE_MODELS, K_IMAGE_MODEL_ID, K_VIDEO_MODEL_ID, VIDEO_MODELS } from "@repo/ai/lib/canvas-models";
 import { ChatInput, type StagedAttachment } from "@/components/chat/ChatInput";
+import type { AnyModelOption } from "@/components/chat/ModelPickerPopover";
+import { Page } from "@/components/layout/ViewHeader";
+import { PillButton, Segmented } from "@/components/settings/settings-ui";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { api, type CanvasCreation } from "@/lib/convex-api";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 24;
+const WEB_APP = import.meta.env.VITE_WEB_APP_URL || "https://chat.kontinueai.com";
 
 export default function CanvasView() {
-  const { state } = useSidebar();
-  const isCollapsed = state === "collapsed";
-
   // Tab: "community" | "mine"
   const [tab, setTab] = useState<"community" | "mine">("community");
 
@@ -40,7 +25,7 @@ export default function CanvasView() {
   const [imageModel, setImageModel] = useState(K_IMAGE_MODEL_ID);
   const [videoModel, setVideoModel] = useState(K_VIDEO_MODEL_ID);
   const [duration, setDuration] = useState(5);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Lightbox & Generation states
   const [expandedCreation, setExpandedCreation] = useState<CanvasCreation | null>(null);
@@ -99,18 +84,16 @@ export default function CanvasView() {
   const publishMutation = useMutation(api.canvas.publishCreation);
   const createCreationMutation = useMutation(api.canvas.createCreation);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 3000);
+  const showToast = useCallback((text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice((current) => (current === text ? null : current)), 4000);
   }, []);
 
   const handleToggleLike = async (creationId: string) => {
     try {
       await toggleLikeMutation({ creationId });
     } catch {
-      showToast("Failed to update like");
+      showToast("Couldn't save your like. Try again.");
     }
   };
 
@@ -118,9 +101,9 @@ export default function CanvasView() {
     setPublishingIds((prev) => new Set(prev).add(creationId));
     try {
       const res = await publishMutation({ creationId });
-      showToast(res.isPublished ? "Published to community!" : "Unpublished");
+      showToast(res.isPublished ? "Published to the community" : "Only you can see it now");
     } catch {
-      showToast("Failed to update publish status");
+      showToast("Couldn't change who sees this. Try again.");
     } finally {
       setPublishingIds((prev) => {
         const next = new Set(prev);
@@ -135,7 +118,6 @@ export default function CanvasView() {
     if (!cleanPrompt || isGenerating) return;
 
     setIsGenerating(true);
-    showToast(mode === "image" ? "Generating image..." : `Generating ${duration}s video...`);
 
     // Check for attached reference image
     const refImage = attachments?.find(
@@ -143,9 +125,7 @@ export default function CanvasView() {
     )?.url;
 
     try {
-      const webAppUrl =
-        import.meta.env.VITE_WEB_APP_URL || "https://chat.kontinueai.com";
-      const endpoint = `${webAppUrl}/api/canvas/${
+      const endpoint = `${WEB_APP}/api/canvas/${
         mode === "image" ? "generate-image" : "generate-video"
       }`;
 
@@ -178,156 +158,93 @@ export default function CanvasView() {
           referenceImageUrl: refImage || undefined,
         });
 
-        showToast(`${mode === "image" ? "Image" : "Video"} created successfully!`);
+
         setTab("mine");
       } else {
-        showToast("Generation queued. It will appear in My Creations shortly.");
+        showToast("Still working on it. It appears under Mine when it is ready.");
         setTab("mine");
       }
-    } catch (err: any) {
-      showToast(err.message || "Failed to generate creation");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "That didn't work. Try again.");
     } finally {
       setIsGenerating(false);
     }
   };
 
+  const share = (creation: CanvasCreation) => {
+    void navigator.clipboard.writeText(`${WEB_APP}/canvas?id=${creation._id}`).then(
+      () => showToast("Link copied"),
+      () => showToast("Couldn't copy the link."),
+    );
+  };
+
   return (
-    <div className="relative flex h-full w-full flex-col bg-transparent dark:bg-background text-foreground overflow-hidden select-none">
-      {/* Floating collapsed sidebar button */}
-      {isCollapsed && <FloatingSidebarButtonGroup />}
-
-      {/* Toast Alert */}
-      {toastMessage && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-full bg-black/85 dark:bg-white/95 text-white dark:text-zinc-950 px-4 py-2 text-xs font-semibold shadow-2xl backdrop-blur-md transition-all animate-in fade-in slide-in-from-top-2 border border-white/10 dark:border-zinc-200">
-          {toastMessage}
-        </div>
-      )}
-
-      {/* 1. Top Bar: [ Community | My Creations ] Navigation Switcher (Window-centered) */}
-      <div className="pointer-events-none fixed top-2.5 inset-x-0 z-30 flex items-center justify-center px-4">
-        <div className="pointer-events-auto flex items-center rounded-full bg-white/60 dark:bg-zinc-900/60 p-1 border border-white/70 dark:border-white/10 shadow-[0_2px_12px_rgba(0,0,0,0.04),inset_0_1px_1px_rgba(255,255,255,0.9)] backdrop-blur-xl">
-          <button
-            type="button"
-            onClick={() => setTab("community")}
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer",
-              tab === "community"
-                ? "bg-white dark:bg-purple-600/30 text-purple-900 dark:text-purple-100 border border-purple-300/40 dark:border-purple-500/30 shadow-[0_2px_8px_rgba(168,85,247,0.12),inset_0_1px_1px_rgba(255,255,255,0.95)]"
-                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white border border-transparent"
-            )}
-          >
-            <span>Community</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("mine")}
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer",
-              tab === "mine"
-                ? "bg-white dark:bg-purple-600/30 text-purple-900 dark:text-purple-100 border border-purple-300/40 dark:border-purple-500/30 shadow-[0_2px_8px_rgba(168,85,247,0.12),inset_0_1px_1px_rgba(255,255,255,0.95)]"
-                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white border border-transparent"
-            )}
-          >
-            <span>My Creations</span>
-          </button>
-        </div>
-      </div>
-      <div className="h-14 w-full shrink-0" />
-
-      {/* 2. Main Gallery Scrollable Area */}
-      <div className="relative flex-1 overflow-y-auto px-4 md:px-8 pt-4 pb-48">
+    <Page
+      title="Canvas"
+      controls={
+        <Segmented
+          value={tab}
+          options={[
+            { value: "community", label: "Community" },
+            { value: "mine", label: "Mine" },
+          ]}
+          onChange={setTab}
+        />
+      }
+      actions={notice ? <p role="status" className="truncate text-label text-muted-foreground">{notice}</p> : null}
+      className="relative flex flex-col overflow-hidden"
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-48">
         {!displayCreations || paginationStatus === "LoadingFirstPage" ? (
-          /* Proper Skeleton Grid: realistic aspect ratios, shimmer gradients, and avatar placeholders */
-          <CanvasSkeletonGrid />
-        ) : displayCreations.length === 0 ? (
-          /* Empty State: Sparkle Icon + Kontinue message */
-          <div className="flex min-h-[380px] flex-col items-center justify-center px-6 text-center">
-            <div className="relative mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-500/10 dark:bg-purple-500/20 ring-1 ring-purple-500/20 shadow-[0_4px_24px_rgba(168,85,247,0.2)]">
-              <div className="pointer-events-none absolute inset-0 -z-10 rounded-2xl bg-purple-500/25 blur-xl" />
-              <Sparkles className="h-6 w-6 text-purple-600 dark:text-purple-400" />
-            </div>
-            <h3 className="text-base font-semibold tracking-tight text-foreground">
-              {tab === "mine" ? "Your canvas is a blank page" : "Nothing here yet"}
-            </h3>
-            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-muted-foreground">
-              {tab === "mine"
-                ? "Describe an image or video below and your creations will appear here."
-                : "Be the first to publish — community creations will show up here soon."}
-            </p>
+          <div className="flex h-full items-center justify-center">
+            <Loader2 size={16} className="animate-spin text-faint" />
+          </div>
+        ) : displayCreations.length === 0 && !isGenerating ? (
+          <div className="flex h-full items-center justify-center text-body text-muted-foreground">
+            {tab === "mine" ? "What you make appears here." : "Nobody has published anything yet."}
           </div>
         ) : (
-          /* Creations Masonry Grid */
-          <div className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 gap-4">
+          <div className="columns-2 gap-3 lg:columns-3 2xl:columns-5 xl:columns-4">
+            {isGenerating && tab === "mine" ? (
+              <div className="mb-3 flex aspect-[3/2] break-inside-avoid items-center justify-center gap-2 rounded-xl border border-edge text-label text-muted-foreground">
+                <Loader2 size={13} className="animate-spin" />
+                Making your {mode}
+              </div>
+            ) : null}
             {displayCreations.map((creation) => (
-              <CreationCardItem
+              <CreationCard
                 key={creation._id}
                 creation={creation}
-                tab={tab}
-                isLiked={myLikes.has(creation._id)}
-                isPublishing={publishingIds.has(creation._id)}
-                onToggleLike={() => handleToggleLike(creation._id)}
-                onPublish={() => handlePublish(creation._id)}
-                onExpand={() => setExpandedCreation(creation)}
-                onShare={() => {
-                  const url = `${window.location.origin}/canvas?id=${creation._id}`;
-                  navigator.clipboard.writeText(url);
-                  showToast("Creation link copied to clipboard!");
-                }}
+                mine={tab === "mine"}
+                liked={myLikes.has(creation._id)}
+                publishing={publishingIds.has(creation._id)}
+                onLike={() => void handleToggleLike(creation._id)}
+                onPublish={() => void handlePublish(creation._id)}
+                onOpen={() => setExpandedCreation(creation)}
+                onShare={() => share(creation)}
               />
             ))}
           </div>
         )}
-
-        {/* Load More Pagination */}
-        {paginationStatus === "CanLoadMore" && (
+        {paginationStatus === "CanLoadMore" || paginationStatus === "LoadingMore" ? (
           <div className="flex justify-center py-6">
-            <button
-              type="button"
-              onClick={() => {
-                if (tab === "community") loadMorePublished(PAGE_SIZE);
-                else loadMoreMy(PAGE_SIZE);
-              }}
-              className="rounded-full bg-white/70 dark:bg-zinc-900/60 border border-white/80 dark:border-white/10 px-6 py-2 text-xs font-semibold text-foreground/80 hover:text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-[1.02] cursor-pointer"
-            >
-              Load more
-            </button>
+            <PillButton disabled={paginationStatus === "LoadingMore"} onClick={() => (tab === "community" ? loadMorePublished : loadMoreMy)(PAGE_SIZE)}>
+              {paginationStatus === "LoadingMore" ? "Loading" : "Load more"}
+            </PillButton>
           </div>
-        )}
-        {paginationStatus === "LoadingMore" && (
-          <div className="flex justify-center py-6">
-            <Loader2 className="h-5 w-5 animate-spin text-purple-600 dark:text-purple-400" />
-          </div>
-        )}
+        ) : null}
       </div>
 
-      {/* 3. Creation Lightbox Modal */}
-      {expandedCreation && (
-        <CreationLightboxModal
-          creation={expandedCreation}
-          isLiked={myLikes.has(expandedCreation._id)}
-          onClose={() => setExpandedCreation(null)}
-          onToggleLike={() => handleToggleLike(expandedCreation._id)}
-          onShare={() => {
-            const url = `${window.location.origin}/canvas?id=${expandedCreation._id}`;
-            navigator.clipboard.writeText(url);
-            showToast("Creation link copied to clipboard!");
-          }}
-        />
-      )}
-
-      {/* 4. Bottom Floating Liquid Glass Creation Composer (Reusing desktop ChatInput) */}
-      <div className="pointer-events-none absolute bottom-4 inset-x-0 z-40 flex justify-center px-4">
-        <div className="pointer-events-auto w-full max-w-3xl">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-5 pb-4">
+        <div className="pointer-events-auto mx-auto w-full max-w-3xl">
           <ChatInput
-            placeholder="What do you want to create?"
+            placeholder={mode === "image" ? "Describe an image" : "Describe a video"}
             loading={isGenerating}
-            models={canvasModels as any}
+            models={canvasModels as AnyModelOption[]}
             modelId={activeModel}
-            onModelChange={(id) => {
-              if (mode === "image") setImageModel(id);
-              else setVideoModel(id);
-            }}
+            onModelChange={(id) => (mode === "image" ? setImageModel : setVideoModel)(id)}
             hideAgentMode
+            compact
             canvasControls={{
               mode,
               onModeChange: setMode,
@@ -337,436 +254,146 @@ export default function CanvasView() {
               onDurationChange: setDuration,
               credits: credits?.available,
             }}
-            onSend={(text, _m, atts) => void handleGenerate(text, atts)}
+            onSend={(text, _model, attachments) => {
+              setTab("mine");
+              void handleGenerate(text, attachments);
+            }}
           />
         </div>
       </div>
-    </div>
+
+      {expandedCreation ? (
+        <CreationDialog
+          creation={expandedCreation}
+          liked={myLikes.has(expandedCreation._id)}
+          onClose={() => setExpandedCreation(null)}
+          onLike={() => void handleToggleLike(expandedCreation._id)}
+          onShare={() => share(expandedCreation)}
+        />
+      ) : null}
+    </Page>
   );
 }
 
-// ── Realistic Masonry Skeleton Grid Component ──────────────
-function CanvasSkeletonGrid() {
-  const skeletonAspects = [
-    "aspect-[3/4]",
-    "aspect-[16/9]",
-    "aspect-[1/1]",
-    "aspect-[3/2]",
-    "aspect-[9/16]",
-    "aspect-[4/3]",
-    "aspect-[3/4]",
-    "aspect-[16/9]",
-  ];
+const overlayButton = "grid size-7 place-items-center rounded-lg bg-black/65 text-white transition-colors hover:bg-black";
 
-  return (
-    <div className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 gap-4">
-      {skeletonAspects.map((aspect, idx) => (
-        <div
-          key={idx}
-          className={cn(
-            "group relative mb-4 break-inside-avoid overflow-hidden rounded-2xl border border-white/60 dark:border-white/5 bg-white/40 dark:bg-zinc-900/40 backdrop-blur-md shadow-[0_2px_12px_rgba(0,0,0,0.02)] animate-pulse",
-            aspect
-          )}
-        >
-          {/* Subtle Shimmer Gradient Overlay */}
-          <div className="absolute inset-0 dark:bg-gradient-to-tr from-purple-500/5 via-transparent to-white/5" />
-
-          {/* Bottom Skeleton Placeholders */}
-          <div className="absolute inset-x-0 bottom-0 p-3 flex items-end justify-between">
-            <div className="flex items-center gap-2">
-              <div className="size-6 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="h-3 w-16 rounded-full bg-black/10 dark:bg-white/10" />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <div className="size-6 rounded-full bg-black/10 dark:bg-white/10" />
-              <div className="size-6 rounded-full bg-black/10 dark:bg-white/10" />
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ── CreationCardItem Component ─────────────────────────────
-function CreationCardItem({
+function CreationCard({
   creation,
-  tab,
-  isLiked,
-  isPublishing,
-  onToggleLike,
+  mine,
+  liked,
+  publishing,
+  onLike,
   onPublish,
-  onExpand,
+  onOpen,
   onShare,
 }: {
   creation: CanvasCreation;
-  tab: "community" | "mine";
-  isLiked: boolean;
-  isPublishing: boolean;
-  onToggleLike: () => void;
+  mine: boolean;
+  liked: boolean;
+  publishing: boolean;
+  onLike: () => void;
   onPublish: () => void;
-  onExpand: () => void;
+  onOpen: () => void;
   onShare: () => void;
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-
-  const videoSrc = useMemo(() => {
-    if (!creation.mediaUrl) return "";
-    return creation.mediaUrl.includes("#")
-      ? creation.mediaUrl
-      : `${creation.mediaUrl}#t=0.001`;
-  }, [creation.mediaUrl]);
-
-  useEffect(() => {
-    if (creation.mediaType === "video" && videoRef.current) {
-      const vid = videoRef.current;
-      if (vid.readyState >= 2 && vid.paused) {
-        const p = vid.play();
-        if (p !== undefined) {
-          p.then(() => {
-            vid.pause();
-            vid.currentTime = 0.001;
-          }).catch(() => undefined);
-        }
-      }
-    }
-  }, [creation.mediaType, videoSrc]);
-
-  const handleMouseEnter = () => {
-    if (creation.mediaType === "video" && videoRef.current) {
-      videoRef.current.play().catch(() => undefined);
-    }
-  };
-
-  const handleMouseLeave = () => {
-    if (creation.mediaType === "video" && videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.currentTime = 0;
-    }
-  };
-
+  const video = useRef<HTMLVideoElement>(null);
   return (
     <div
-      onClick={onExpand}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      className="group relative mb-4 break-inside-avoid overflow-hidden rounded-2xl border border-white/70 dark:border-white/10 bg-white/70 dark:bg-zinc-900/60 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-md transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_12px_36px_rgba(168,85,247,0.14)] cursor-pointer"
+      onMouseEnter={() => void video.current?.play().catch(() => undefined)}
+      onMouseLeave={() => {
+        if (!video.current) return;
+        video.current.pause();
+        video.current.currentTime = 0;
+      }}
+      className="group relative mb-3 break-inside-avoid overflow-hidden rounded-xl border border-edge bg-raised"
     >
-      {/* Media: Image or Video */}
-      <div className="relative w-full">
+      <button type="button" aria-label={creation.prompt} onClick={onOpen} className="block w-full">
         {creation.mediaType === "image" ? (
-          <img
-            src={creation.mediaUrl}
-            alt={creation.prompt}
-            className="h-auto w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-          />
+          <img src={creation.mediaUrl} alt={creation.prompt} loading="lazy" className="h-auto w-full" />
         ) : (
-          <div className="relative">
-            <video
-              ref={videoRef}
-              src={videoSrc}
-              muted
-              loop
-              playsInline
-              preload="auto"
-              className="h-auto w-full object-cover block"
-              onLoadedMetadata={(e) => {
-                const vid = e.currentTarget;
-                try {
-                  vid.currentTime = 0.001;
-                } catch {
-                  // ignore
-                }
-              }}
-              onLoadedData={(e) => {
-                const vid = e.currentTarget;
-                if (vid.paused) {
-                  const playPromise = vid.play();
-                  if (playPromise !== undefined) {
-                    playPromise
-                      .then(() => {
-                        vid.pause();
-                        vid.currentTime = 0.001;
-                      })
-                      .catch(() => undefined);
-                  }
-                }
-              }}
-            />
-            {/* Play indicator */}
-            <div className="absolute inset-0 flex items-center justify-center transition-opacity group-hover:opacity-0">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-white ring-1 ring-white/20 backdrop-blur-sm shadow-lg">
-                <Play className="h-4 w-4 fill-current ml-0.5" />
-              </div>
-            </div>
-          </div>
+          // The fragment makes WebKit draw the first frame before it plays.
+          <video ref={video} src={creation.mediaUrl.includes("#") ? creation.mediaUrl : `${creation.mediaUrl}#t=0.001`} muted loop playsInline preload="metadata" className="block h-auto w-full" />
         )}
-
-        {/* Global Dark Gradient Overlay on Hover */}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-
-        {/* Top-left Publish badge (Only in 'mine' tab) */}
-        {tab === "mine" && (
-          <div className="absolute top-3 left-3 z-20 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button
-              type="button"
-              disabled={isPublishing}
-              onClick={(e) => {
-                e.stopPropagation();
-                onPublish();
-              }}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-micro font-bold uppercase tracking-wider shadow-lg border backdrop-blur-md transition-all cursor-pointer",
-                creation.isPublished
-                  ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                  : "bg-black/50 text-white/90 border-white/20 hover:bg-black/70"
-              )}
-            >
-              {isPublishing ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>Processing...</span>
-                </>
-              ) : creation.isPublished ? (
-                "Published"
-              ) : (
-                "Publish"
-              )}
-            </button>
-          </div>
+      </button>
+      {creation.mediaType === "video" ? (
+        <span className="pointer-events-none absolute top-2 left-2 grid size-6 place-items-center rounded-md bg-black/65 text-white transition-opacity group-hover:opacity-0">
+          <Play size={11} className="fill-current" />
+        </span>
+      ) : null}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 p-2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 *:pointer-events-auto">
+        {mine ? (
+          <button type="button" disabled={publishing} onClick={onPublish} className="h-7 rounded-lg bg-black/65 px-2.5 text-label text-white transition-colors hover:bg-black">
+            {publishing ? "Saving" : creation.isPublished ? "Unpublish" : "Publish"}
+          </button>
+        ) : (
+          <span className="flex h-7 min-w-0 items-center rounded-lg bg-black/65 px-2.5 text-label text-white">
+            <span className="truncate">{creation.ownerName || "Someone"}</span>
+          </span>
         )}
-
-        {/* Bottom Overlay Info & Action buttons */}
-        <div className="absolute inset-x-0 bottom-0 p-3 flex items-end justify-between pointer-events-none">
-          {/* Bottom Left: Owner Name */}
-          <div className="opacity-0 transition-opacity duration-300 group-hover:opacity-100">
-            <span className="rounded-full bg-black/40 px-2.5 py-1 text-caption font-medium text-white/95 ring-1 ring-white/15 backdrop-blur-md">
-              {creation.ownerName || "Anonymous"}
-            </span>
-          </div>
-
-          {/* Bottom Right: Action buttons */}
-          <div className="relative z-20 flex items-center gap-1.5 opacity-0 transition-opacity duration-300 group-hover:opacity-100 pointer-events-auto">
-            <button
-              type="button"
-              title="Share creation"
-              onClick={(e) => {
-                e.stopPropagation();
-                onShare();
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-black/40 text-white ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-black/60 shadow-md cursor-pointer"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Expand preview"
-              onClick={(e) => {
-                e.stopPropagation();
-                onExpand();
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-black/40 text-white ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-black/60 shadow-md cursor-pointer"
-            >
-              <Expand className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Like creation"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleLike();
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-black/40 text-white ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-black/60 shadow-md cursor-pointer"
-            >
-              <Heart
-                className={cn(
-                  "h-3.5 w-3.5",
-                  isLiked ? "fill-rose-500 text-rose-500" : "text-white"
-                )}
-              />
-            </button>
-            {creation.likeCount > 0 && (
-              <span className="text-caption font-semibold text-white drop-shadow-md">
-                {creation.likeCount}
-              </span>
-            )}
-          </div>
-        </div>
+        <span className="min-w-1 flex-1" />
+        <button type="button" title="Copy link" aria-label="Copy link" onClick={onShare} className={overlayButton}>
+          <Link size={13} />
+        </button>
+        <button type="button" title={liked ? "Unlike" : "Like"} aria-label={liked ? "Unlike" : "Like"} aria-pressed={liked} onClick={onLike} className={cn(overlayButton, creation.likeCount > 0 && "flex w-auto items-center gap-1 px-2 text-label")}>
+          <Heart size={13} className={liked ? "fill-danger text-danger" : undefined} />
+          {creation.likeCount > 0 ? <span className="tnum">{creation.likeCount}</span> : null}
+        </button>
       </div>
     </div>
   );
 }
 
-// ── CreationLightboxModal Component ────────────────────────
-function CreationLightboxModal({
-  creation,
-  isLiked,
-  onClose,
-  onToggleLike,
-  onShare,
-}: {
-  creation: CanvasCreation;
-  isLiked: boolean;
-  onClose: () => void;
-  onToggleLike: () => void;
-  onShare: () => void;
-}) {
-  const [mediaLoaded, setMediaLoaded] = useState(false);
+function CreationDialog({ creation, liked, onClose, onLike, onShare }: { creation: CanvasCreation; liked: boolean; onClose: () => void; onLike: () => void; onShare: () => void }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [creation._id]);
 
-  const handleDownload = async () => {
+  const download = async () => {
     try {
-      const response = await fetch(creation.mediaUrl);
-      const blob = await response.blob();
-      const ext = creation.mediaType === "video" ? "mp4" : "png";
+      const blob = await (await fetch(creation.mediaUrl)).blob();
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `canvas_${creation._id}.${ext}`;
-      a.click();
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `canvas-${creation._id}.${creation.mediaType === "video" ? "mp4" : "png"}`;
+      anchor.click();
       URL.revokeObjectURL(url);
     } catch {
-      window.open(creation.mediaUrl, "_blank");
+      setFailed(true);
     }
   };
 
+  const details = [creation.modelId.split("/").pop(), creation.aspectRatio, creation.duration ? `${creation.duration}s` : null].filter(Boolean).join(", ");
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="relative z-10 mx-auto flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden liquid-glass-dropdown lg:flex-row"
-      >
-        {/* Close Button */}
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute right-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-md transition-colors hover:bg-black/75 cursor-pointer"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        {/* Media Preview on Left */}
-        <div className="relative flex max-h-[60vh] flex-1 items-center justify-center overflow-hidden bg-black lg:max-h-none">
-          {!mediaLoaded && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black">
-              <Loader2 className="h-8 w-8 animate-spin text-purple-400" />
-            </div>
-          )}
-
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent size="xl" title={creation.ownerName || "Your creation"} description={new Date(creation.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}>
+        <div className="flex max-h-[62vh] items-center justify-center overflow-hidden bg-black">
           {creation.mediaType === "image" ? (
-            <img
-              src={creation.mediaUrl}
-              alt={creation.prompt}
-              className={cn(
-                "max-h-[85vh] w-auto object-contain transition-opacity duration-300",
-                mediaLoaded ? "opacity-100" : "opacity-0"
-              )}
-              onLoad={() => setMediaLoaded(true)}
-            />
+            <img src={creation.mediaUrl} alt={creation.prompt} className="max-h-[62vh] w-auto object-contain" />
           ) : (
-            <video
-              src={creation.mediaUrl}
-              controls
-              autoPlay
-              loop
-              playsInline
-              className={cn(
-                "max-h-[85vh] w-auto transition-opacity duration-300",
-                mediaLoaded ? "opacity-100" : "opacity-0"
-              )}
-              onCanPlay={() => setMediaLoaded(true)}
-            />
+            // biome-ignore lint/a11y/useMediaCaption: generated clips have no speech track to caption
+            <video src={creation.mediaUrl} controls autoPlay loop playsInline className="max-h-[62vh] w-auto" />
           )}
         </div>
-
-        {/* Details Sidebar on Right */}
-        <div className="flex w-full flex-col gap-4 overflow-y-auto p-6 lg:w-80 bg-background/95 backdrop-blur-xl">
-          {/* Creator Profile */}
-          <div className="flex items-center gap-3">
-            {creation.ownerImageUrl ? (
-              <img
-                src={creation.ownerImageUrl}
-                alt=""
-                className="h-9 w-9 rounded-full object-cover"
-              />
-            ) : (
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-purple-600/20 text-purple-700 dark:text-purple-300 font-bold text-xs">
-                {(creation.ownerName || "A")[0].toUpperCase()}
-              </div>
-            )}
-            <div>
-              <p className="text-xs font-semibold text-foreground">
-                {creation.ownerName || "Anonymous"}
-              </p>
-              <p className="text-caption text-muted-foreground">
-                {new Date(creation.createdAt).toLocaleDateString()}
-              </p>
-            </div>
+        <div className="flex items-start gap-4 px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <p className="max-h-20 overflow-y-auto text-body leading-relaxed select-text">{creation.prompt}</p>
+            <p className="mt-1 text-label text-muted-foreground">{failed ? "Couldn't save the file. Try again." : details}</p>
           </div>
-
-          {/* Prompt */}
-          <div>
-            <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">
-              Prompt
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-foreground/90 font-medium select-text">
-              {creation.prompt}
-            </p>
-          </div>
-
-          {/* Metadata Badges */}
-          <div className="flex flex-wrap gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/10 px-2.5 py-1 text-caption font-medium text-purple-700 dark:text-purple-300">
-              <Cpu className="h-3 w-3" />
-              <span>{creation.modelId.split("/").pop()}</span>
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-black/5 dark:bg-white/5 px-2.5 py-1 text-caption font-medium text-muted-foreground">
-              <Ratio className="h-3 w-3" />
-              <span>{creation.aspectRatio}</span>
-            </span>
-            {creation.duration && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-black/5 dark:bg-white/5 px-2.5 py-1 text-caption font-medium text-muted-foreground">
-                <Clock className="h-3 w-3" />
-                <span>{creation.duration}s</span>
-              </span>
-            )}
-          </div>
-
-          {/* Action Buttons */}
-          <div className="mt-auto flex items-center gap-2 pt-4 border-t border-border">
-            <button
-              type="button"
-              onClick={onToggleLike}
-              className={cn(
-                "flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition-all cursor-pointer",
-                isLiked
-                  ? "border-rose-500/40 bg-rose-500/10 text-rose-500"
-                  : "border-border bg-black/5 dark:bg-white/5 text-foreground hover:bg-black/10 dark:hover:bg-white/10"
-              )}
-            >
-              <Heart className={cn("h-3.5 w-3.5", isLiked && "fill-rose-500")} />
-              <span>{creation.likeCount}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onShare}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-border bg-black/5 dark:bg-white/5 px-3 py-2 text-xs font-semibold text-foreground hover:bg-black/10 dark:hover:bg-white/10 transition-all cursor-pointer"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              <span>Share</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-border bg-black/5 dark:bg-white/5 px-3 py-2 text-xs font-semibold text-foreground hover:bg-black/10 dark:hover:bg-white/10 transition-all cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Save</span>
-            </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <PillButton onClick={onLike}>
+              <Heart size={13} className={liked ? "fill-danger text-danger" : undefined} />
+              {creation.likeCount}
+            </PillButton>
+            <PillButton onClick={onShare}>
+              <Link size={13} />
+              Copy link
+            </PillButton>
+            <PillButton onClick={() => void download()}>
+              <Download size={13} />
+              Save
+            </PillButton>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -8,6 +8,9 @@ import { useSyncExternalStore } from "react";
 import type { KodeEffort } from "@repo/ai/lib/kode";
 import type { KodeAgentMode } from "@/lib/kode-tools";
 
+/** The chat being written before it exists. */
+export const DRAFT_KEY = "draft";
+
 export type ChatPrefs = {
   modelId?: string;
   mode?: KodeAgentMode;

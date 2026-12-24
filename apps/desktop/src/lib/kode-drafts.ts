@@ -62,6 +62,22 @@ export function setDraft<T>(key: string, text: string, attachments: T[]) {
   persist();
 }
 
+const replacedListeners = new Set<(key: string) => void>();
+
+/** Puts text in one thread's composer from outside it: a rewound message, a
+ *  review, a design. An open composer shows it at once; another reads it later. */
+export function replaceDraft(key: string, text: string) {
+  setDraft(key, text, getDraft(key).attachments);
+  for (const listener of replacedListeners) listener(key);
+}
+
+export function onDraftReplaced(listener: (key: string) => void) {
+  replacedListeners.add(listener);
+  return () => {
+    replacedListeners.delete(listener);
+  };
+}
+
 /** Picked command / skill / connector chips, per thread (this session only). */
 export function getDraftChips<T>(key: string): T[] {
   return (chipsByKey.get(key) as T[] | undefined) ?? [];

@@ -6,6 +6,7 @@ import {
   sortCodingSessions,
   diffSessionMessages,
   hashMessageContent,
+  sessionTitle,
   type CodingProjectState,
   type CodingSession,
 } from "./kode-import";
@@ -203,5 +204,14 @@ describe("sortCodingSessions", () => {
     expect(limitLabel({ limitHitAt: now - 1000, limitNote: "resets 1:40am (Africa/Lagos)" }, now)).toBe("Hit limit just now · resets 1:40am (Africa/Lagos)");
     expect(limitLabel({ limitHitAt: now - 1000, limitResetsAt: now - 1 }, now)).toBe("Hit limit just now · reset now");
     expect(limitLabel({}, now)).toBeNull();
+  });
+});
+
+describe("session titles", () => {
+  test("Markdown goes, names in code stay whole", () => {
+    expect(sessionTitle("Add an index to `invoices.customer_id`")).toBe("Add an index to invoices.customer_id");
+    expect(sessionTitle("## **Fix** the _retry_ loop")).toBe("Fix the retry loop");
+    expect(sessionTitle("Fix issue #142")).toBe("Fix issue #142");
+    expect(sessionTitle(" `` ")).toBe("Untitled session");
   });
 });

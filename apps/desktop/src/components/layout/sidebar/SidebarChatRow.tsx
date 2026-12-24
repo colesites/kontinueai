@@ -10,9 +10,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useKodeWorkspace, type KodeChat } from "@/lib/kode-workspace";
+import { withoutWorktrees, worktreeLabel } from "@/lib/kode-worktree-home";
+import { showBeside, threadTab, updatePanes } from "@/lib/kode-panes";
 import { cn } from "@/lib/utils";
-import { Check, Folder, FolderInput, MoreHorizontal, Pencil, Pin, PinOff, Share2, Trash2 } from "lucide-react";
-import { ChatStatusIndicator } from "./ChatStatusIndicator";
+import { Archive, Check, Folder, FolderInput, GitBranch, MoreHorizontal, Pencil, Pin, PinOff, Share2, SplitSquareHorizontal, Trash2 } from "lucide-react";
+import { ThreadMark } from "@/components/kode/AgentMark";
+import { ChatPrLine } from "@/components/kode/PrStatusBar";
+import { useActivity, useAttention } from "@/lib/kode-attention";
 import { KODE_CHAT_DRAG_TYPE } from "@/components/chat/ChatInput";
 import { ShareModal } from "@/components/chat/ShareModal";
 
@@ -34,6 +38,31 @@ export const formatWhen = (timestamp: number) => {
   return `${Math.floor(diff / year)}y`;
 };
 
+/** The second line of a thread's card: its agent, and what it is doing. */
+function CardLine({ chatId, worktree, attention }: { chatId: string; worktree: string | null; attention: ReturnType<ReturnType<typeof useAttention>> }) {
+  const activity = useActivity(chatId);
+  return (
+    <span className="flex h-[18px] min-w-0 items-center gap-1.5 text-label text-muted-foreground">
+      <ThreadMark chatId={chatId} attention={attention} className="-ml-px" />
+      {attention === "working" ? (
+        <span className="truncate">{activity}</span>
+      ) : attention === "needs" ? (
+        <span className="truncate text-caution">Needs you</span>
+      ) : (
+        <>
+          <ChatPrLine chatId={chatId} />
+          {worktree ? (
+            <span title={worktree} className="flex min-w-0 items-center gap-1">
+              <GitBranch size={11} strokeWidth={1.75} className="shrink-0" />
+              <span className="truncate">{worktree}</span>
+            </span>
+          ) : null}
+        </>
+      )}
+    </span>
+  );
+}
+
 const SidebarChatRow = ({ chat }: { chat: KodeChat }) => {
   const {
     activeTab,
@@ -43,15 +72,19 @@ const SidebarChatRow = ({ chat }: { chat: KodeChat }) => {
     togglePinChat,
     deleteChat,
     renameChat,
+    setChatArchived,
     folders,
     assignChatsToFolder,
   } = useKodeWorkspace();
   const inKode = activeTab === "kode";
   const isActive = activeChatId === chat.id;
+  const place = folders.find((folder) => folder.id === chat.projectId);
   const isPinned = chat.pinnedAt !== null;
+  const attention = useAttention()(chat.id);
   const [isRenaming, setIsRenaming] = useState(false);
   const [title, setTitle] = useState(chat.title);
   const [sharing, setSharing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const handleSaveRename = async () => {
     setIsRenaming(false);
@@ -71,16 +104,18 @@ const SidebarChatRow = ({ chat }: { chat: KodeChat }) => {
         e.dataTransfer.setData("text/plain", chat.title);
         e.dataTransfer.effectAllowed = "copy";
       }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
       className={cn(
-        "group/chat flex h-[30px] items-center gap-1.5 rounded-full border pr-1.5 pl-2.5 text-body transition-colors",
-        isActive
-          ? "kontinue-capsule font-medium text-purple-950 dark:text-purple-100"
-          : "border-transparent text-zinc-600 kontinue-hover hover:text-zinc-950 dark:text-muted-foreground dark:hover:text-foreground",
+        "group/chat relative rounded-lg text-body transition-colors",
+        inKode ? "min-h-[50px]" : "flex h-8 items-center",
+        isActive ? "bg-selected text-foreground" : cn("row-hover hover:text-foreground", inKode ? "" : "text-muted-foreground"),
       )}
     >
       {isRenaming ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <ChatStatusIndicator chatId={chat.id} />
+        <div className={cn("min-w-0 flex-1 px-2", inKode && "py-1.5")}>
           <input
             type="text"
             value={title}
@@ -94,7 +129,7 @@ const SidebarChatRow = ({ chat }: { chat: KodeChat }) => {
                 setIsRenaming(false);
               }
             }}
-            className="h-6 w-full min-w-0 rounded-md border border-[var(--brand)] bg-background px-1.5 text-body text-foreground outline-none"
+            className="h-6 w-full min-w-0 rounded-md border border-ring bg-pane px-1.5 text-body text-foreground outline-none"
             // biome-ignore lint/a11y/noAutofocus: rename was just chosen from the menu
             autoFocus
           />
@@ -107,39 +142,38 @@ const SidebarChatRow = ({ chat }: { chat: KodeChat }) => {
             if (activeTab !== "home" && !inKode) setActiveTab("home");
             selectChat(chat.id);
           }}
-          className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
+          className={cn("w-full min-w-0 flex-1 px-2.5 text-left", inKode ? "flex flex-col gap-1 py-1.5" : "flex h-full items-center")}
         >
-          <ChatStatusIndicator chatId={chat.id} />
-          <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+          <span className="flex w-full min-w-0 items-center gap-2">
+            {/* Bold until you have read what it finished. */}
+            <span className={cn("min-w-0 flex-1 truncate", attention === "done" && "font-semibold")}>{chat.title}</span>
+            <span className="flex shrink-0 items-center gap-1.5 text-faint group-hover/chat:invisible group-has-[[data-state=open]]/chat:invisible">
+              {isPinned ? <Pin size={11} aria-label="Pinned" fill="currentColor" /> : null}
+              <span className="tnum text-caption">{formatWhen(chat.updatedAt)}</span>
+            </span>
+          </span>
+          {inKode ? <CardLine chatId={chat.id} worktree={place ? worktreeLabel(place.path) : null} attention={attention} /> : null}
         </button>
       )}
 
-      {/* Pinned shows on the right, so a running, waiting or PR icon on the
-          left never hides it. */}
-      {isPinned ? (
-        <Pin
-          size={11}
-          aria-label="Pinned"
-          className="shrink-0 text-foreground/45 group-hover/chat:hidden group-has-[[data-state=open]]/chat:hidden"
-          fill="currentColor"
-        />
-      ) : null}
-      <span className="shrink-0 pr-1 text-caption tabular-nums text-foreground/35 group-hover/chat:hidden group-has-[[data-state=open]]/chat:hidden">
-        {formatWhen(chat.updatedAt)}
-      </span>
-
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             aria-label={`Actions for ${chat.title}`}
-            className="hidden size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors kontinue-hover hover:text-foreground group-hover/chat:flex data-[state=open]:flex data-[state=open]:text-foreground"
+            className="absolute top-1.5 right-1.5 hidden size-5 items-center justify-center rounded-md text-muted-foreground transition-colors row-hover hover:text-foreground group-hover/chat:flex focus-visible:flex data-[state=open]:flex data-[state=open]:text-foreground"
           >
             <MoreHorizontal size={14} />
           </button>
         </DropdownMenuTrigger>
 
         <DropdownMenuContent align="end" sideOffset={4} className="w-48">
+          {inKode ? (
+            <DropdownMenuItem disabled={isActive} onSelect={() => updatePanes((now) => showBeside(now, threadTab(chat.id), { kind: "thread", chatId: chat.id, kept: true }))}>
+              <SplitSquareHorizontal />
+              <span>Open to the side</span>
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem onSelect={() => void togglePinChat(chat.id, !isPinned)}>
             {isPinned ? <PinOff /> : <Pin />}
             <span>{isPinned ? "Unpin" : "Pin"}</span>
@@ -166,7 +200,7 @@ const SidebarChatRow = ({ chat }: { chat: KodeChat }) => {
                 <span>Move to project</span>
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-72 w-52 overflow-y-auto">
-                {folders.map((folder) => (
+                {withoutWorktrees(folders).map((folder) => (
                   <DropdownMenuItem
                     key={folder.id}
                     disabled={folder.id === chat.projectId}
@@ -180,6 +214,11 @@ const SidebarChatRow = ({ chat }: { chat: KodeChat }) => {
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           ) : null}
+
+          <DropdownMenuItem onSelect={() => void setChatArchived(chat.id, inKode ? "kode" : "home", true)}>
+            <Archive />
+            <span>Archive</span>
+          </DropdownMenuItem>
 
           <DropdownMenuSeparator />
 

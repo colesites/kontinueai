@@ -4,8 +4,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { QRCodeSVG } from "qrcode.react";
-import { Check, Copy, Laptop, Monitor, Smartphone, Trash2 } from "lucide-react";
-import { deviceSeenLabel, isDeviceOnline, KODE_REMOTE_MODES } from "@repo/core/kode-remote";
+import { Check, Copy, Laptop, Monitor } from "lucide-react";
+import { deviceSeenLabel, isDeviceOnline} from "@repo/core/kode-remote";
 import { Switch } from "@/components/ui/switch";
 import { updateSettings, useAppSettings } from "@/lib/app-settings";
 import { remoteApi } from "@/lib/convex-api";
@@ -48,21 +48,15 @@ export function RemoteControlSection() {
   };
 
   const input =
-    "kontinue-3d h-8 w-56 rounded-full bg-transparent px-3.5 text-body outline-none placeholder:text-muted-foreground/60";
+    "h-8 w-56 rounded-lg border border-edge-strong bg-pane px-3 text-label outline-none placeholder:text-faint focus:border-ring";
 
   return (
-    <div className="space-y-2">
-      <p className="px-1 pb-4 text-label leading-relaxed text-muted-foreground">
-        Start and steer Kode threads on this computer from the Kontinue app on your phone or from the web, wherever you
-        are. Kode keeps running here, so your files, keys, agents and tools never leave this computer. Your phone only
-        sends messages and approvals.
-      </p>
-
+    <>
       <Card>
         <Row
           label="Remote control"
           badge={settings.remoteControl ? <Tag tone={online ? "green" : "amber"}>{online ? "Online" : "Connecting"}</Tag> : null}
-          description="Let your phone and the web app run Kode on this computer while it's on and Kode is open."
+          description="Start and steer threads here from your phone or the web while Kontinue is open. Your files and keys stay on this computer, and commands still ask you first."
         >
           <Switch checked={settings.remoteControl} onCheckedChange={(checked) => updateSettings({ remoteControl: checked })} />
         </Row>
@@ -88,13 +82,9 @@ export function RemoteControlSection() {
               <QRCodeSVG value={link} size={132} level="M" marginSize={0} />
             </div>
             <div className="min-w-0 space-y-2.5">
-              <p className="flex items-center gap-2 text-body font-medium text-foreground/90">
-                <Smartphone size={14} className="text-purple-500" />
-                Scan with your phone's camera
-              </p>
+              <p className="text-body font-medium">Scan with your phone's camera</p>
               <p className="text-label leading-relaxed text-muted-foreground">
-                It opens {name} in Kontinue on the web. In the Kontinue app, open Kode from the sidebar and pick {name}.
-                Sign in with the same account you use here.
+                It opens {name} on the web. In the Kontinue app, open Kode and pick {name}. Use the account you use here.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <PillButton onClick={copy}>
@@ -107,25 +97,6 @@ export function RemoteControlSection() {
           </div>
         </Card>
       ) : null}
-
-      <Card title="How it works">
-        <Row
-          label="Works from anywhere"
-          description="This computer and your phone both connect out to Kontinue. No port forwarding, VPN or same Wi-Fi needed."
-        />
-        <Row
-          label="Keep this computer on"
-          description="Kode has to be open and the computer online. While a thread runs with remote control on, Kode keeps the computer awake."
-        />
-        <Row
-          label="Safe from your phone"
-          description={`Remote messages run in ${KODE_REMOTE_MODES.map((mode) => mode.label).join(", ")} mode. Commands and edits still ask first, and the request shows on your phone.`}
-        />
-        <Row
-          label="Notifications"
-          description="Your phone gets a notification when Kode needs your OK, asks a question, or finishes a thread you started from it."
-        />
-      </Card>
 
       {others.length > 0 ? (
         <Card title="Your other computers">
@@ -141,14 +112,13 @@ export function RemoteControlSection() {
               badge={<Tag tone={device.enabled && isDeviceOnline(device.lastSeenAt, now) ? "green" : "neutral"}>{device.enabled ? deviceSeenLabel(device.lastSeenAt, now) : "Off"}</Tag>}
               description={device.appVersion ? `Kode ${device.appVersion}` : undefined}
             >
-              <PillButton tone="danger" onClick={() => void forget({ deviceId: device.deviceId })} title="Remove from remote control">
-                <Trash2 size={13} />
+              <PillButton onClick={() => void forget({ deviceId: device.deviceId })} title="Remove from remote control">
                 Remove
               </PillButton>
             </Row>
           ))}
         </Card>
       ) : null}
-    </div>
+    </>
   );
 }

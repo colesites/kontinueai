@@ -73,7 +73,19 @@
 
   --color-background: var(--background);
 
+  /* Surfaces, darkest to lightest: chrome (window, sidebar), pane (chat,
+     files, terminal), raised (composer, menus). */
+  --color-chrome: var(--chrome);
+  --color-pane: var(--pane);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-edge: var(--edge);
+  --color-edge-strong: var(--edge-strong);
+  --color-faint: var(--faint);
+
   --color-brand: var(--brand);
+  --color-live: var(--live);
 
   --color-danger: var(--status-danger);
 
@@ -89,13 +101,13 @@
 
   --radius-lg: var(--radius);
 
-  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-xl: 14px;
 
-  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-2xl: 18px;
 
-  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-3xl: 20px;
 
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-4xl: 24px;
 
   /* Type scale. Whole pixels only: micro for badges and counters, caption
      for metadata, label for controls and secondary text, body for rows and
@@ -108,102 +120,124 @@
   --text-lead: 0.875rem;
 }
 
+/* Black and white with hairlines. Colour only ever means state: blue is
+   running, amber needs you, green is done, red failed. */
 :root {
-  --background: #faf9fe;
-  --foreground: #181524;
-  --card: rgba(255, 255, 255, 0.72);
-  --card-foreground: #181524;
-  --popover: rgba(255, 255, 255, 0.88);
-  --popover-foreground: #181524;
-  --primary: #7c3aed;
-  --primary-foreground: #ffffff;
-  --secondary: rgba(244, 240, 250, 0.75);
-  --secondary-foreground: #181524;
-  --muted: rgba(244, 240, 250, 0.75);
-  --muted-foreground: #655e75;
-  --accent: rgba(238, 230, 252, 0.75);
-  --accent-foreground: #581c87;
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: rgba(220, 214, 234, 0.6);
-  --input: rgba(210, 204, 226, 0.7);
-  --ring: #9333ea;
-  --radius: 0.875rem;
-  /* Overlay surfaces (menus, dialogs, cards) share one radius. */
-  --radius-overlay: 20px;
-  /* Motion: fast for hover and press, base for surfaces, slow for layout. */
-  --motion-fast: 120ms;
-  --motion-base: 200ms;
-  --motion-slow: 320ms;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  /* Semantic status colours (priority flags, due states, badges). */
-  --status-danger: #dc2626;
-  --status-warning: #d97706;
-  --status-caution: #b45309;
-  --status-success: #059669;
-  --sidebar: rgba(255, 255, 255, 0.62);
-  --sidebar-foreground: #241f35;
-  --sidebar-primary: #7c3aed;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgba(238, 230, 252, 0.8);
-  --sidebar-accent-foreground: #181524;
-  --sidebar-border: rgba(255, 255, 255, 0.75);
-  --sidebar-ring: #9333ea;
+  --chrome: #fafafa;
+  --pane: #ffffff;
+  --raised: #ffffff;
+  --hover: rgba(0, 0, 0, 0.045);
+  --selected: rgba(0, 0, 0, 0.075);
+  --edge: rgba(0, 0, 0, 0.09);
+  --edge-strong: rgba(0, 0, 0, 0.15);
+  --faint: #737373;
+  --live: #0b6bd3;
 
-  /* Kode surface system in light mode */
-  --brand: #9333ea;
-  --brand-soft: rgba(147, 51, 234, 0.12);
-  --surface-0: #faf9fe;
-  --surface-canvas: #f6f4fa;
-  --surface-1: rgba(255, 255, 255, 0.75);
-  --surface-2: rgba(244, 240, 250, 0.75);
-  --surface-3: rgba(235, 230, 246, 0.85);
-  --edge: rgba(220, 214, 234, 0.6);
-  --edge-strong: rgba(190, 180, 215, 0.75);
+  --background: var(--pane);
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #5c5c5c;
+  --accent: #f0f0f0;
+  --accent-foreground: #171717;
+  --destructive: #c92a22;
+  --border: var(--edge);
+  --input: rgba(0, 0, 0, 0.14);
+  --ring: #4a90e2;
+  /* Controls 8px, rows 10px, cards 14px, big surfaces 18px. */
+  --radius: 0.625rem;
+  --radius-overlay: 14px;
+  /* Motion: fast for hover and press, base for surfaces, slow for layout. */
+  --motion-fast: 90ms;
+  --motion-base: 160ms;
+  --motion-slow: 220ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Semantic status colours (run state, priority flags, due states). */
+  --status-danger: #c92a22;
+  --status-warning: #b4540a;
+  --status-caution: #96610a;
+  --status-success: #0a7f55;
+  --sidebar: var(--chrome);
+  --sidebar-foreground: #262626;
+  --sidebar-primary: #171717;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--selected);
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: var(--edge);
+  --sidebar-ring: #4a90e2;
+
+  /* Emphasis is ink, not a hue. */
+  --brand: #171717;
+  --brand-soft: rgba(0, 0, 0, 0.07);
+  --surface-0: var(--pane);
+  --surface-canvas: var(--pane);
+  --surface-1: #ffffff;
+  --surface-2: #f7f7f7;
+  --surface-3: #f0f0f0;
+
+  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -14px rgba(0, 0, 0, 0.16);
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.06), 0 18px 44px -14px rgba(0, 0, 0, 0.24);
 }
 
 .dark {
-  --background: #0a0a0a;
-  --foreground: #f4f4f7;
-  --card: #0a0a0a;
-  --card-foreground: #f4f4f7;
-  --popover: #0a0a0a;
-  --popover-foreground: #f4f4f7;
-  --primary: #9333ea;
-  --primary-foreground: #ffffff;
-  --secondary: #151515;
-  --secondary-foreground: #f4f4f7;
-  --muted: #151515;
-  --muted-foreground: #8a8a98;
-  --accent: #1d1d1d;
-  --accent-foreground: #f4f4f7;
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: rgba(255, 255, 255, 0.08);
-  --input: rgba(255, 255, 255, 0.1);
-  --ring: #a855f7;
-  --status-danger: #f87171;
-  --status-warning: #fb923c;
-  --status-caution: #fbbf24;
-  --status-success: #34d399;
-  /* Sidebar is darker than the main canvas (which is #0a0a0a). */
-  --sidebar: #050506;
-  --sidebar-foreground: #d1d1db;
-  --sidebar-primary: #9333ea;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #141414;
-  --sidebar-accent-foreground: #f4f4f7;
-  --sidebar-border: rgba(255, 255, 255, 0.06);
-  --sidebar-ring: #a855f7;
+  --chrome: #000000;
+  --pane: #000000;
+  --raised: #0e0e0e;
+  --hover: rgba(255, 255, 255, 0.06);
+  --selected: rgba(255, 255, 255, 0.105);
+  --edge: rgba(255, 255, 255, 0.095);
+  --edge-strong: rgba(255, 255, 255, 0.14);
+  --faint: #7d7d7d;
+  --live: #62aeff;
 
-  /* Every main surface shares the #0a0a0a canvas; depth comes from 3D edges. */
-  --brand: #a855f7;
-  --brand-soft: rgba(168, 85, 247, 0.15);
-  --surface-0: #0a0a0a;
-  --surface-canvas: #0a0a0a;
-  --surface-1: #0a0a0a;
-  --surface-2: #101010;
-  --surface-3: #171717;
-  --edge: rgba(255, 255, 255, 0.07);
-  --edge-strong: rgba(255, 255, 255, 0.12);
+  --background: var(--pane);
+  --foreground: #f2f2f2;
+  --card: #0b0b0b;
+  --card-foreground: #f2f2f2;
+  --popover: #111111;
+  --popover-foreground: #f2f2f2;
+  --primary: #f2f2f2;
+  --primary-foreground: #0a0a0a;
+  --secondary: #171717;
+  --secondary-foreground: #f2f2f2;
+  --muted: #151515;
+  --muted-foreground: #9c9c9c;
+  --accent: #1c1c1c;
+  --accent-foreground: #f2f2f2;
+  --destructive: #ff6b63;
+  --border: var(--edge);
+  --input: rgba(255, 255, 255, 0.13);
+  --ring: #62aeff;
+  --status-danger: #ff6b63;
+  --status-warning: #f7994a;
+  --status-caution: #f2b84b;
+  --status-success: #2fc78c;
+  --sidebar: var(--chrome);
+  --sidebar-foreground: #d4d4d4;
+  --sidebar-primary: #f2f2f2;
+  --sidebar-primary-foreground: #0a0a0a;
+  --sidebar-accent: var(--selected);
+  --sidebar-accent-foreground: #f2f2f2;
+  --sidebar-border: var(--edge);
+  --sidebar-ring: #62aeff;
+
+  --brand: #f2f2f2;
+  --brand-soft: rgba(255, 255, 255, 0.1);
+  --surface-0: var(--pane);
+  --surface-canvas: var(--pane);
+  --surface-1: #0b0b0b;
+  --surface-2: #121212;
+  --surface-3: #1a1a1a;
+
+  --shadow-raised: none;
+  --shadow-overlay: 0 24px 56px -16px rgba(0, 0, 0, 0.9);
 }
 
 @layer base {
@@ -211,11 +245,11 @@
     @apply border-border outline-ring/50;
   }
   *:focus-visible {
-    outline: 2px solid var(--brand);
-    outline-offset: 2px;
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-chrome text-foreground;
   }
   html {
     @apply font-sans;
@@ -223,41 +257,13 @@
 }
 
 @layer utilities {
-  /* Flat surfaces — no gradient sheen, no white top-glow. Just a translucent
-     fill, a hairline border, and a soft drop shadow for depth. */
-  .glass {
-    background: color-mix(in oklch, var(--surface-1) 90%, transparent);
-    backdrop-filter: blur(20px) saturate(115%);
-    -webkit-backdrop-filter: blur(20px) saturate(115%);
-    border: 1px solid var(--edge);
-    box-shadow: 0 16px 40px -22px oklch(0 0 0 / 0.7);
-  }
-  .glass-strong {
-    background: var(--surface-1);
-    backdrop-filter: blur(24px) saturate(115%);
-    -webkit-backdrop-filter: blur(24px) saturate(115%);
-    border: 1px solid var(--edge-strong);
-    box-shadow: 0 22px 56px -24px oklch(0 0 0 / 0.78);
-  }
-
   .surface-inset {
-    background: oklch(1 0 0 / 0.04);
-    border: 1px solid oklch(1 0 0 / 0.06);
-  }
-  .surface-raised {
-    background: var(--surface-2);
+    background: var(--hover);
     border: 1px solid var(--edge);
-    box-shadow: 0 10px 24px -18px oklch(0 0 0 / 0.7);
   }
-  .surface-pressed {
-    background: oklch(0 0 0 / 0.2);
-    border: 1px solid oklch(1 0 0 / 0.05);
-  }
-  .ring-brand {
-    box-shadow:
-      inset 0 1px 0 oklch(1 0 0 / 0.08),
-      0 0 0 1px oklch(0.63 0.239 349 / 0.48),
-      0 0 26px -8px oklch(0.63 0.239 349 / 0.48);
+  /* Numbers that change in place (timers, counts, percentages). */
+  .tnum {
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -293,32 +299,32 @@
   background-color: rgba(0, 0, 0, 0.22);
 }
 *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(147, 51, 234, 0.45);
+  background-color: rgba(0, 0, 0, 0.34);
 }
 .dark [data-scrolling]::-webkit-scrollbar-thumb,
 .dark[data-scrolling]::-webkit-scrollbar-thumb {
   background-color: rgba(255, 255, 255, 0.2);
 }
 .dark *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(192, 132, 252, 0.55);
+  background-color: rgba(255, 255, 255, 0.32);
 }
 
 /* ── Code (Claude-style: one quiet box, slim header, theme-aware) ───────── */
 :root {
-  --code-bg: #f6f6f7;
-  --code-header: #efeff1;
+  --code-bg: #f7f7f8;
+  --code-header: #f7f7f8;
   --code-border: rgba(0, 0, 0, 0.08);
   --code-fg: #1f1f23;
   --inline-code-bg: rgba(0, 0, 0, 0.055);
-  --inline-code-fg: #3b2a5a;
+  --inline-code-fg: #1a1a1d;
 }
 .dark {
-  --code-bg: #18181b;
-  --code-header: #1f1f23;
+  --code-bg: #121213;
+  --code-header: #121213;
   --code-border: rgba(255, 255, 255, 0.08);
   --code-fg: #e8e8ec;
   --inline-code-bg: rgba(255, 255, 255, 0.08);
-  --inline-code-fg: #ddd0f7;
+  --inline-code-fg: #ececef;
 }
 
 /* Plain <pre> anywhere: monospace, no box (components style their own). */
@@ -326,11 +332,54 @@ pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
+/* Markdown tables (Streamdown): one box, its buttons show on hover. */
+[data-streamdown="table-wrapper"] {
+  position: relative;
+  margin: 0.75rem 0 !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+[data-streamdown="table-wrapper"] > div:last-child {
+  border: 1px solid var(--edge) !important;
+  border-radius: 12px !important;
+  background: transparent !important;
+}
+[data-streamdown="table-wrapper"] > div:first-child:not(:last-child) {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  z-index: 1;
+  padding: 1px;
+  border-radius: 8px;
+  background: var(--raised);
+  opacity: 0;
+  transition: opacity 100ms;
+}
+[data-streamdown="table-wrapper"]:is(:hover, :focus-within) > div:first-child {
+  opacity: 1;
+}
+[data-streamdown="table-header"] {
+  background: transparent !important;
+}
+[data-streamdown="table-header-cell"],
+[data-streamdown="table-cell"] {
+  padding: 0.4rem 0.75rem !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.5;
+  vertical-align: top;
+}
+[data-streamdown="table-header-cell"] {
+  font-weight: 500 !important;
+  color: var(--muted-foreground);
+}
+
 /* Markdown code blocks (Streamdown). */
 [data-streamdown="code-block"] {
   margin: 0.75rem 0 !important;
   border: 1px solid var(--code-border) !important;
-  border-radius: 0.75rem !important;
+  border-radius: 8px !important;
   background: var(--code-bg) !important;
   overflow: hidden;
   padding: 0 !important;
@@ -341,7 +390,6 @@ pre {
   height: 2rem !important;
   padding: 0 0.75rem !important;
   background: var(--code-header) !important;
-  border-bottom: 1px solid var(--code-border);
   font-size: 0.72rem !important;
   color: var(--muted-foreground) !important;
   text-transform: lowercase;
@@ -393,6 +441,11 @@ pre {
   border: 0 !important;
   padding: 0 !important;
 }
+/* Without line numbers Streamdown leaves its lines inline, all on one row. */
+[data-streamdown="code-block"] code > span {
+  display: block;
+  min-height: 1.6em;
+}
 
 /* Inline code: a light chip, no border. */
 code:not(pre code) {
@@ -405,248 +458,147 @@ code:not(pre code) {
   font-size: 0.86em !important;
 }
 
-/* ── Surfaces ──────────────────────────────────────────────────────────
-   Unlayered on purpose so these win over utility backgrounds (bg-sidebar…).
-   One definition per surface: light is a flat translucent white over the
-   lavender backdrop, dark is the #0a0a0a canvas with a top-lit sheen. */
+/* ── Surfaces and controls ─────────────────────────────────────────────
+   Unlayered on purpose so these win over utility backgrounds. Flat fills and
+   hairlines only: no gradients, no glow, no glass. */
 
-/* App backdrop */
-.liquid-backdrop {
-  background-color: #f6f3fd;
-  background-image: none;
-}
-.dark .liquid-backdrop {
-  background-color: var(--background);
-}
-/* Light mode: let the backdrop through the shell surfaces */
-:root:not(.dark) [data-slot="sidebar-inner"],
-:root:not(.dark) [data-slot="sidebar-wrapper"] {
-  background-color: transparent;
+.app-backdrop,
+.surface-side {
+  background-color: var(--chrome);
 }
 
-/* Sidebar */
-.liquid-glass-sidebar {
-  background: rgba(255, 255, 255, 0.36);
-  backdrop-filter: blur(40px) saturate(200%);
-  -webkit-backdrop-filter: blur(40px) saturate(200%);
-  border-right: 1px solid rgba(255, 255, 255, 0.7);
-  box-shadow:
-    4px 0 28px 0 rgba(140, 120, 180, 0.04),
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.95);
+.surface-composer {
+  border-radius: 20px;
+  background-color: var(--raised);
+  border: 1px solid var(--edge-strong);
+  box-shadow: var(--shadow-raised);
+  transition: border-color var(--motion-base) var(--ease-out);
 }
-.dark .liquid-glass-sidebar {
-  background: var(--sidebar);
-  border-right: 1px solid var(--sidebar-border);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+.surface-composer:focus-within {
+  border-color: color-mix(in srgb, var(--foreground) 34%, transparent);
 }
 
-/* Composer */
-.liquid-glass-composer {
-  background: rgba(255, 255, 255, 0.5);
-  backdrop-filter: blur(36px) saturate(210%);
-  -webkit-backdrop-filter: blur(36px) saturate(210%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  box-shadow:
-    0 18px 46px -10px rgba(120, 100, 180, 0.12),
-    0 1px 2px 0 rgba(0, 0, 0, 0.02),
-    inset 0 1.5px 1px 0 rgba(255, 255, 255, 1),
-    inset 0 -1px 1px 0 rgba(210, 200, 235, 0.25);
-  transition:
-    border-color var(--motion-base) var(--ease-out),
-    box-shadow var(--motion-base) var(--ease-out);
-}
-.liquid-glass-composer:focus-within {
-  border-color: rgba(168, 85, 247, 0.45);
-  box-shadow:
-    0 22px 56px -10px rgba(147, 51, 234, 0.18),
-    0 0 0 1px rgba(168, 85, 247, 0.25),
-    inset 0 1.5px 1px 0 rgba(255, 255, 255, 1);
-}
-.dark .liquid-glass-composer {
-  background: transparent;
+.surface-card {
+  background-color: var(--card);
   border: 1px solid var(--edge);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-.dark .liquid-glass-composer:focus-within {
-  border-color: rgba(168, 85, 247, 0.4);
-  box-shadow: 0 0 20px rgba(168, 85, 247, 0.12);
-}
-
-/* Card */
-.liquid-glass-card {
-  background: rgba(255, 255, 255, 0.42);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  box-shadow:
-    0 6px 20px -4px rgba(130, 110, 180, 0.07),
-    0 1px 2px 0 rgba(0, 0, 0, 0.02),
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.95),
-    inset 0 -1px 1px 0 rgba(220, 210, 240, 0.25);
-  transition:
-    background-color var(--motion-base) var(--ease-out),
-    border-color var(--motion-base) var(--ease-out),
-    box-shadow var(--motion-base) var(--ease-out),
-    transform var(--motion-fast) var(--ease-out);
-}
-.liquid-glass-card:hover {
-  background: rgba(255, 255, 255, 0.62);
-  border-color: rgba(168, 85, 247, 0.4);
-  box-shadow:
-    0 14px 34px -6px rgba(147, 51, 234, 0.14),
-    0 2px 6px 0 rgba(0, 0, 0, 0.02),
-    inset 0 1px 1px 0 #ffffff;
-}
-.dark .liquid-glass-card {
-  background-color: var(--surface-1);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.015) 100%);
-  border: 1px solid var(--edge);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.5),
-    0 10px 24px -12px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-.dark .liquid-glass-card:hover {
-  background-color: var(--surface-1);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 100%);
-  border-color: rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.5),
-    0 12px 28px -12px rgba(0, 0, 0, 0.7),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-/* Pill (always fully round) */
-.liquid-glass-pill {
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.45);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  box-shadow:
-    0 2px 8px 0 rgba(140, 120, 180, 0.05),
-    inset 0 1px 0.5px 0 rgba(255, 255, 255, 0.95);
   transition:
     background-color var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    transform var(--motion-fast) var(--ease-out);
+    border-color var(--motion-fast) var(--ease-out);
 }
-.liquid-glass-pill:hover {
-  background: rgba(255, 255, 255, 0.62);
-  border-color: rgba(168, 85, 247, 0.35);
-  box-shadow:
-    0 4px 14px 0 rgba(147, 51, 234, 0.1),
-    inset 0 1px 1px 0 #ffffff;
-}
-.dark .liquid-glass-pill,
-.dark .liquid-glass-pill:hover {
-  background-color: transparent;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.03) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.45),
-    0 4px 12px rgba(0, 0, 0, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-.dark .liquid-glass-pill:hover {
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border-color: rgba(255, 255, 255, 0.16);
+button.surface-card:hover,
+a.surface-card:hover {
+  background-color: color-mix(in srgb, var(--card) 94%, var(--foreground));
+  border-color: var(--edge-strong);
 }
 
-/* Overlay surface: menus, dropdowns, popovers, dialogs and settings cards.
-   Opaque so text under the overlay never bleeds through. The 20px radius
-   keeps pill rows concentric with the 6px menu padding. */
-.liquid-glass-dropdown {
+/* Menus, popovers and dialogs. Opaque, so text underneath never shows. */
+.surface-overlay {
   border-radius: var(--radius-overlay);
-  background-color: #ffffff;
-  background-image: none;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.04),
-    0 18px 44px -14px rgba(0, 0, 0, 0.18),
-    inset 0 1px 0 #ffffff;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background-color: var(--popover);
+  border: 1px solid var(--edge-strong);
+  box-shadow: var(--shadow-overlay);
 }
-.dark .liquid-glass-dropdown {
-  background-color: #0c0c0d;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.025) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.5),
-    0 22px 48px -16px rgba(0, 0, 0, 0.85),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+
+/* A group of settings: hairlines between rows stop short of the edges. */
+.settings-card {
+  border-radius: 14px;
+  background-color: var(--card);
+  border: 1px solid var(--edge);
+}
+.settings-card > * + * {
+  position: relative;
+}
+.settings-card > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 20px;
+  left: 20px;
+  height: 1px;
+  background-color: var(--edge);
 }
 
 /* Scrim behind every dialog. No backdrop blur: a full-window blur is
    recomputed on every frame of the open animation and every repaint under it,
-   which made dialogs slow to appear on Intel Macs. A slightly deeper tint
-   gives the same separation. */
-.kontinue-scrim {
-  background-color: rgba(24, 21, 36, 0.4);
+   which made dialogs slow to appear on Intel Macs. */
+.app-scrim {
+  background-color: rgba(20, 20, 24, 0.32);
 }
-.dark .kontinue-scrim {
-  background-color: rgba(0, 0, 0, 0.6);
-}
-
-
-/* Purple capsule: identical material to the sidebar "New" / "Home" buttons */
-.kontinue-capsule {
-  border-radius: 9999px;
-  background-color: transparent;
-  background-image: linear-gradient(to right, rgba(168, 85, 247, 0.12), rgba(147, 51, 234, 0.08));
-  border: 1px solid rgba(216, 180, 254, 0.6);
-  box-shadow:
-    0 2px 8px rgba(168, 85, 247, 0.08),
-    inset 0 1px 1px rgba(255, 255, 255, 0.9);
-}
-.dark .kontinue-capsule {
-  background-color: rgba(147, 51, 234, 0.2);
-  background-image: linear-gradient(to right, rgba(168, 85, 247, 0.12), rgba(147, 51, 234, 0.08));
-  border: 1px solid rgba(168, 85, 247, 0.25);
-  box-shadow:
-    0 2px 8px rgba(168, 85, 247, 0.08),
-    inset 0 1px 1px rgba(255, 255, 255, 0.9);
-}
-.kontinue-capsule:hover {
-  background-image: linear-gradient(to right, rgba(168, 85, 247, 0.2), rgba(147, 51, 234, 0.15));
+.dark .app-scrim {
+  background-color: rgba(0, 0, 0, 0.56);
 }
 
-/* Neutral 3D control — same depth/inset language as the purple capsules,
-   without turning secondary buttons purple. */
-.kontinue-3d {
-  background-color: transparent;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.03) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.45),
-    0 4px 12px rgba(0, 0, 0, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+/* Secondary control: a quiet fill. */
+.btn-quiet {
+  background-color: var(--hover);
+  border: 1px solid transparent;
   transition:
-    background-image 0.15s ease,
-    border-color 0.15s ease,
-    box-shadow 0.15s ease,
-    transform 0.1s ease;
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
-.kontinue-3d:hover {
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border-color: rgba(255, 255, 255, 0.16);
+.btn-quiet:hover:not(:disabled) {
+  background-color: var(--selected);
 }
-.kontinue-3d:active {
-  transform: translateY(1px);
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+.btn-quiet:is(input, textarea) {
+  border-color: var(--input);
+  background-color: transparent;
+}
+.btn-quiet:is(input, textarea):focus {
+  border-color: var(--ring);
+}
+
+/* The one main action on a screen: solid ink. */
+.btn-primary {
+  background-color: var(--primary);
+  border: 1px solid transparent;
+  color: var(--primary-foreground);
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
+}
+.btn-primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--primary) 86%, var(--pane));
+}
+.btn-quiet:active:not(:disabled),
+.btn-primary:active:not(:disabled) {
+  opacity: 0.82;
+}
+
+/* The current item: tab, chat, setting, segment. */
+.is-selected {
+  background-color: var(--selected);
+  border: 1px solid transparent;
+  color: var(--foreground);
+}
+
+/* Hover for rows and icon buttons. Also lit while the control's menu is open. */
+.row-hover:hover:not(:disabled, [aria-disabled="true"]),
+.row-hover[aria-haspopup][data-state="open"] {
+  background-color: var(--hover);
+}
+
+.is-active,
+.surface-overlay [data-highlighted] {
+  color: var(--foreground) !important;
+  background-color: var(--selected) !important;
+  border-color: transparent !important;
+}
+.surface-overlay [role="menuitem"],
+.surface-overlay [role="menuitemcheckbox"],
+.surface-overlay [role="menuitemradio"],
+.surface-overlay [role="option"],
+.surface-overlay [data-highlighted] {
+  border-radius: 8px !important;
+}
+
+/* Jump-to-latest floats over scrolling text, so it is opaque. */
+.jump-pill {
+  background-color: var(--raised);
+  border: 1px solid var(--edge-strong);
+  box-shadow: var(--shadow-raised);
+}
+.jump-pill:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--raised) 92%, var(--foreground));
 }
 
 /* Message actions stay hidden until the pointer is on that message.
@@ -660,47 +612,23 @@ code:not(pre code) {
   opacity: 1;
 }
 
-/* Jump-to-latest: frost so scrolling text under the pill stays blurred. */
-.kontinue-3d.kontinue-jump {
-  background-color: rgba(12, 12, 13, 0.42);
-  background-image: none;
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  backdrop-filter: blur(18px) saturate(160%);
-}
-:root:not(.dark) .kontinue-3d.kontinue-jump {
-  background-color: rgba(255, 255, 255, 0.55);
-  background-image: none;
-}
-:root:not(.dark) .kontinue-3d {
-  background-image: linear-gradient(180deg, #ffffff 0%, #f1f1f3 100%);
-  border-color: rgba(0, 0, 0, 0.1);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.06),
-    0 4px 12px rgba(0, 0, 0, 0.05),
-    inset 0 1px 0 #ffffff;
-}
-:root:not(.dark) .kontinue-3d:hover {
-  background-image: linear-gradient(180deg, #ffffff 0%, #e9e9ec 100%);
+/* Your messages. */
+.user-bubble,
+.is-user > .message-content {
+  border-radius: 16px;
+  color: var(--foreground);
+  background-color: var(--surface-3);
+  border: 0;
 }
 
-/* Purple 3D control — only for already-primary actions (send, import, new). */
-.kontinue-3d-primary {
-  background-image: linear-gradient(180deg, #a855f7 0%, #7e22ce 100%);
-  border: 1px solid rgba(216, 180, 254, 0.5);
-  color: #ffffff;
-  box-shadow:
-    0 2px 0 rgba(0, 0, 0, 0.3),
-    0 6px 18px rgba(147, 51, 234, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+/* A running agent: a ring that turns around its logo. */
+@keyframes live-ring {
+  to {
+    transform: rotate(1turn);
+  }
 }
-.kontinue-3d-primary:hover {
-  background-image: linear-gradient(180deg, #b56cf8 0%, #8b2fe0 100%);
-}
-.kontinue-3d-primary:active {
-  transform: translateY(1px);
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+.live-ring {
+  animation: live-ring 1.1s linear infinite;
 }
 
 /* Theme swap: no staggered transitions */
@@ -711,64 +639,6 @@ code:not(pre code) {
   animation-duration: 0s !important;
 }
 
-/* Fully rounded language: every menu row and active state is a pill. */
-.liquid-glass-dropdown [role="menuitem"],
-.liquid-glass-dropdown [role="menuitemcheckbox"],
-.liquid-glass-dropdown [role="menuitemradio"],
-.liquid-glass-dropdown [role="option"],
-.liquid-glass-dropdown [data-highlighted],
-.kontinue-menu-active {
-  border-radius: 9999px !important;
-}
-
-/* Active menu row: the .kontinue-3d button material, drawn with inset
-   shadows instead of a border so rows never shift by a pixel. Used for the
-   hovered/keyboard-focused row and for the selected option in any menu. */
-.kontinue-menu-active,
-.liquid-glass-dropdown [data-highlighted] {
-  color: var(--foreground) !important;
-  background-color: transparent !important;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.035) 100%) !important;
-  border-color: transparent !important;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
-    inset 0 1px 0 rgba(255, 255, 255, 0.13),
-    0 1px 0 rgba(0, 0, 0, 0.45),
-    0 3px 8px rgba(0, 0, 0, 0.22);
-}
-:root:not(.dark) .kontinue-menu-active,
-:root:not(.dark) .liquid-glass-dropdown [data-highlighted] {
-  background-image: linear-gradient(180deg, #ffffff 0%, #ececef 100%) !important;
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.08),
-    inset 0 1px 0 #ffffff,
-    0 1px 0 rgba(0, 0, 0, 0.05),
-    0 3px 8px rgba(0, 0, 0, 0.06);
-}
-
-/* Hover for rows and icon buttons: the menu-row material above, a touch
-   softer. Inset shadows instead of a border, so nothing shifts. Also lit
-   while the control's own menu is open. */
-.kontinue-hover:hover:not(:disabled, [aria-disabled="true"]),
-.kontinue-hover[aria-haspopup][data-state="open"] {
-  background-color: transparent;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.025) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 1px 0 rgba(0, 0, 0, 0.35),
-    0 2px 6px rgba(0, 0, 0, 0.16);
-}
-:root:not(.dark) .kontinue-hover:hover:not(:disabled, [aria-disabled="true"]),
-:root:not(.dark) .kontinue-hover[aria-haspopup][data-state="open"] {
-  background-color: rgba(255, 255, 255, 0.7);
-  background-image: none;
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 #ffffff,
-    0 1px 2px rgba(60, 40, 110, 0.06);
-}
-
 /* Horizontal scrollers (filter chips) without a visible scrollbar. */
 .no-scrollbar {
   scrollbar-width: none;
@@ -777,34 +647,15 @@ code:not(pre code) {
   display: none;
 }
 
-/* User message bubble (Home + Kode): the same purple capsule material as
-   the Share button and the active sidebar chat (.kontinue-capsule). */
-.kontinue-user-bubble,
-.is-user > .message-content {
-  border-radius: 20px;
-  color: var(--foreground);
-  background-color: rgba(147, 51, 234, 0.2);
-  background-image: linear-gradient(to right, rgba(168, 85, 247, 0.12), rgba(147, 51, 234, 0.08));
-  border: 1px solid rgba(168, 85, 247, 0.25);
-  box-shadow:
-    0 2px 8px rgba(168, 85, 247, 0.08),
-    inset 0 1px 1px rgba(255, 255, 255, 0.9);
-}
-:root:not(.dark) .kontinue-user-bubble,
-:root:not(.dark) .is-user > .message-content {
-  color: #3b0764;
-  background-color: transparent;
-  border-color: rgba(216, 180, 254, 0.6);
-}
-
-/* Markdown inside a user bubble stays at message size: no giant headings. */
-.is-user > .message-content :is(h1, h2, h3, h4, h5, h6) {
+/* Markdown inside a user bubble or a dialog stays at the size of the text
+   around it: no giant headings. */
+:is(.is-user > .message-content, .markdown-small) :is(h1, h2, h3, h4, h5, h6) {
   margin: 0.6em 0 0.25em;
   font-size: 1em;
   font-weight: 600;
   line-height: 1.5;
 }
-.is-user > .message-content :is(h1, h2, h3, h4, h5, h6):first-child {
+:is(.is-user > .message-content, .markdown-small) :is(h1, h2, h3, h4, h5, h6):first-child {
   margin-top: 0;
 }
 
@@ -828,10 +679,10 @@ html.font-figtree .font-sans {
    The native highlight is hidden so WebKit doesn't fill the empty space around
    blocks; a CSS highlight draws the selection instead. Fields keep theirs. */
 :root {
-  --text-selection: rgba(147, 51, 234, 0.28);
+  --text-selection: rgba(74, 144, 226, 0.28);
 }
 .dark {
-  --text-selection: rgba(168, 85, 247, 0.38);
+  --text-selection: rgba(98, 174, 255, 0.32);
 }
 html.custom-selection ::selection {
   background-color: transparent;
@@ -846,7 +697,14 @@ html.custom-selection :is(input, textarea, [contenteditable="true"])::selection 
 /* Tailwind v4 gives buttons the arrow cursor; clickable things get a pointer.
    :where() keeps this weaker than any cursor-* class. */
 @layer base {
-  :where(button:not(:disabled), [role="button"]:not([aria-disabled="true"]), summary) {
+  :where(
+    button:not(:disabled),
+    [role="button"]:not([aria-disabled="true"]),
+    [role^="menuitem"]:not([data-disabled]),
+    [role="option"]:not([data-disabled]),
+    label:has(input:is([type="checkbox"], [type="radio"], [type="file"])),
+    summary
+  ) {
     cursor: pointer;
   }
 }
@@ -871,44 +729,4 @@ html.custom-selection :is(input, textarea, [contenteditable="true"])::selection 
 }
 .dark .kode-shiki span {
   color: var(--shiki-dark);
-}
-
-/* Light mode is flat: no gradients on buttons, pills or menus.
-   Dark mode keeps its top-lit sheen. */
-:root:not(.dark) .kontinue-3d {
-  background-color: #ffffff;
-  background-image: none;
-}
-:root:not(.dark) .kontinue-3d:hover {
-  background-color: #f1f1f3;
-  background-image: none;
-}
-:root:not(.dark) .kontinue-3d.kontinue-jump {
-  background-color: rgba(255, 255, 255, 0.55);
-}
-:root:not(.dark) .kontinue-3d-primary {
-  background-color: #9333ea;
-  background-image: none;
-}
-:root:not(.dark) .kontinue-3d-primary:hover {
-  background-color: #a855f7;
-  background-image: none;
-}
-:root:not(.dark) .kontinue-capsule {
-  background-color: rgba(168, 85, 247, 0.1);
-  background-image: none;
-}
-:root:not(.dark) .kontinue-capsule:hover {
-  background-color: rgba(168, 85, 247, 0.17);
-  background-image: none;
-}
-:root:not(.dark) .kontinue-menu-active,
-:root:not(.dark) .liquid-glass-dropdown [data-highlighted] {
-  background-color: #f1f1f3 !important;
-  background-image: none !important;
-}
-:root:not(.dark) .kontinue-user-bubble,
-:root:not(.dark) .is-user > .message-content {
-  background-color: rgba(168, 85, 247, 0.09);
-  background-image: none;
 }

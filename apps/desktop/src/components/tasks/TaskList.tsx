@@ -71,8 +71,8 @@ function TaskRow({
         }
       }}
       className={cn(
-        "group/row flex cursor-default items-start gap-3 rounded-[14px] px-3 py-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand)]",
-        selected ? "bg-black/[0.05] dark:bg-white/[0.07]" : "kontinue-hover",
+        "group/row flex cursor-default items-start gap-3 rounded-lg px-3 py-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand)]",
+        selected ? "bg-hover" : "row-hover",
       )}
     >
       <TaskCheck task={task} onToggle={onToggle} className="mt-px" />
@@ -91,7 +91,7 @@ function TaskRow({
           event.stopPropagation();
           onDelete();
         }}
-        className="-my-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,color] group-hover/row:opacity-100 hover:text-[var(--status-danger)]"
+        className="-my-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,color] group-hover/row:opacity-100 hover:text-[var(--status-danger)]"
       >
         <Trash2 size={13} />
       </button>
@@ -115,13 +115,13 @@ export function TaskList({ groups, selectedId, onSelect, onToggle, onDelete }: P
               type="button"
               aria-expanded={!isFolded}
               onClick={() => setFolded((current) => ({ ...current, [bucket]: !isFolded }))}
-              className="mb-1 flex h-7 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 text-label font-medium text-muted-foreground transition-colors hover:text-foreground"
+              className="mb-1 flex h-6 items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-label font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               <ChevronRight size={13} className={cn("transition-transform", !isFolded && "rotate-90")} />
               <span style={bucket === "overdue" ? { color: "var(--status-danger)" } : undefined}>
                 {BUCKET_LABEL[bucket]}
               </span>
-              <span className="tabular-nums text-muted-foreground/70">{items.length}</span>
+              <span className="tabular-nums text-faint">{items.length}</span>
             </button>
             {isFolded ? null : (
               <div role="list" className="flex flex-col gap-px">

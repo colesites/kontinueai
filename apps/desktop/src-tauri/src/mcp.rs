@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 use tauri::State;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::Mutex;
 
 pub struct McpConnection {
@@ -22,8 +22,10 @@ pub struct McpConnection {
 
 impl McpConnection {
     async fn start(command: &str, args: &[String], env: &HashMap<String, String>) -> Result<Self, String> {
-        let mut cmd = Command::new(command);
-        cmd.args(args);
+        // Found the way a terminal finds it: `npx` is `npx.cmd` on Windows, and an
+        // app opened from the Dock doesn't see the folders the shell adds.
+        let mut cmd = crate::system::async_command(crate::cli_agents::program_path(command));
+        cmd.args(args).env("PATH", crate::cli_agents::login_path());
         for (key, value) in env {
             cmd.env(key, value);
         }

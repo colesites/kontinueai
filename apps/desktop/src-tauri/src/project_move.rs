@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Larger patches don't fit one Convex document; commit and push instead.
 const MAX_PATCH: usize = 800_000;
@@ -34,7 +34,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn git_env(root: &Path, args: &[&str], env: &[(&str, &Path)]) -> Result<String, String> {
-    let mut command = Command::new("git");
+    let mut command = crate::system::command("git");
     command.args(args).current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
     for (key, value) in env {
         command.env(key, value);
@@ -147,7 +147,7 @@ pub fn restore(target: &Path, bundle: &ProjectBundle) -> Result<RestoreResult, S
     }
 
     if !bundle.patch.trim().is_empty() {
-        let mut child = Command::new("git")
+        let mut child = crate::system::command("git")
             .args(["apply", "--binary", "--3way", "--whitespace=nowarn", "-"])
             .current_dir(target)
             .stdin(Stdio::piped())
@@ -192,7 +192,7 @@ pub fn kode_path_exists(path: String) -> bool {
 #[tauri::command(async)]
 pub fn kode_device_name() -> String {
     let try_cmd = |cmd: &str, args: &[&str]| {
-        Command::new(cmd)
+        crate::system::command(cmd)
             .args(args)
             .output()
             .ok()
@@ -208,6 +208,7 @@ pub fn kode_device_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn sh(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")

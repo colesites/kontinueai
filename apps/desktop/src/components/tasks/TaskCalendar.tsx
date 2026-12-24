@@ -74,7 +74,7 @@ export function TaskCalendar({
             type="button"
             aria-label="Previous month"
             onClick={() => setCursor(new Date(year, month - 1, 1))}
-            className="kontinue-3d flex size-8 items-center justify-center rounded-full text-foreground/80 hover:text-foreground"
+            className="btn-quiet flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground"
           >
             <ChevronLeft size={14} />
           </button>
@@ -82,7 +82,7 @@ export function TaskCalendar({
             type="button"
             aria-label="Next month"
             onClick={() => setCursor(new Date(year, month + 1, 1))}
-            className="kontinue-3d flex size-8 items-center justify-center rounded-full text-foreground/80 hover:text-foreground"
+            className="btn-quiet flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground"
           >
             <ChevronRight size={14} />
           </button>
@@ -91,19 +91,19 @@ export function TaskCalendar({
 
       <div className="grid grid-cols-7 gap-px pb-1.5">
         {WEEKDAYS.map((day) => (
-          <span key={day} className="px-2 text-caption font-medium text-muted-foreground/80">
+          <span key={day} className="px-2 text-caption font-medium text-faint">
             {day}
           </span>
         ))}
       </div>
 
-      <div className="grid flex-1 auto-rows-fr grid-cols-7 overflow-hidden rounded-[20px] border border-[var(--edge)]">
+      <div className="grid flex-1 auto-rows-fr grid-cols-7 overflow-hidden rounded-xl border border-[var(--edge)]">
         {cells.map((day, index) => {
           const column = index % 7;
           const lastRow = index >= cells.length - 7;
           const edges = cn(column !== 6 && "border-r", !lastRow && "border-b", "border-[var(--edge)]");
           if (day === null) {
-            return <div key={`blank-${index}`} className={cn("min-h-[104px] bg-black/[0.015] dark:bg-white/[0.012]", edges)} />;
+            return <div key={`blank-${index}`} className={cn("min-h-[104px] bg-hover", edges)} />;
           }
           const date = new Date(year, month, day);
           const key = `${year}-${month}-${day}`;
@@ -143,7 +143,7 @@ export function TaskCalendar({
               <div className="flex h-6 items-center justify-between pl-0.5">
                 <span
                   className={cn(
-                    "flex size-6 items-center justify-center rounded-full text-label tabular-nums",
+                    "flex size-6 items-center justify-center rounded-md text-label tabular-nums",
                     isToday ? "bg-[var(--brand)] font-semibold text-white" : "text-muted-foreground",
                   )}
                 >
@@ -158,7 +158,7 @@ export function TaskCalendar({
                     at.setHours(9, 0, 0, 0);
                     onCreateOn(at.getTime());
                   }}
-                  className="flex size-5 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity group-hover/day:opacity-100 kontinue-hover hover:text-foreground focus-visible:opacity-100"
+                  className="flex size-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/day:opacity-100 row-hover hover:text-foreground focus-visible:opacity-100"
                 >
                   <Plus size={12} />
                 </button>
@@ -182,7 +182,7 @@ export function TaskCalendar({
                       "flex h-[22px] w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-caption transition-colors",
                       task._id === selectedId
                         ? "bg-[var(--brand-soft)] text-foreground"
-                        : "bg-black/[0.04] kontinue-hover dark:bg-white/[0.06]",
+                        : "bg-hover row-hover",
                       done && "text-muted-foreground line-through",
                     )}
                   >

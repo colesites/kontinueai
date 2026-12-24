@@ -117,7 +117,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, { onCreate: (task: Ne
     return (
       <div
         ref={rootRef}
-        className="liquid-glass-composer rounded-[22px]"
+        className="surface-composer rounded-xl"
         onKeyDown={(event) => {
           // Menus and popovers are portals: their Escape bubbles here through
           // React but belongs to them, so only react to keys from inside.
@@ -147,7 +147,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, { onCreate: (task: Ne
             }}
             placeholder="Add a task"
             aria-label="New task title"
-            className="min-w-0 flex-1 bg-transparent text-lead outline-none placeholder:text-muted-foreground/70"
+            className="min-w-0 flex-1 bg-transparent text-lead outline-none placeholder:text-faint"
           />
           {!showOptions ? <Keys keys={["N"]} size="sm" /> : null}
           <button
@@ -155,14 +155,14 @@ export const TaskComposer = forwardRef<TaskComposerHandle, { onCreate: (task: Ne
             aria-label="Add task"
             disabled={!title.trim() || saving}
             onClick={() => void submit()}
-            className="kontinue-3d-primary flex size-8 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-35"
+            className="btn-primary flex size-7 shrink-0 items-center justify-center rounded-lg transition-opacity disabled:opacity-35"
           >
             <ArrowUp size={15} />
           </button>
         </div>
 
         {showOptions ? (
-          <div className="border-t border-black/[0.05] px-3 pt-2.5 pb-3 dark:border-white/[0.05]">
+          <div className="border-t border-edge px-3 pt-2.5 pb-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <DueDateField value={due} onChange={setDue} />
               <PriorityField value={priority} onChange={setPriority} />
@@ -177,10 +177,10 @@ export const TaskComposer = forwardRef<TaskComposerHandle, { onCreate: (task: Ne
                   setProblem(null);
                 }}
                 className={cn(
-                  "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-label transition-colors",
+                  "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-label transition-colors",
                   agent
-                    ? "kontinue-capsule font-medium text-purple-900 dark:text-purple-100"
-                    : "kontinue-3d text-muted-foreground hover:text-foreground",
+                    ? "is-selected font-medium text-foreground"
+                    : "btn-quiet text-muted-foreground hover:text-foreground",
                 )}
               >
                 <Bot size={13} />

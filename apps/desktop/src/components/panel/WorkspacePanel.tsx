@@ -1,23 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  FileDiff,
-  GitPullRequest,
-  FolderTree,
-  Globe,
-  SquareTerminal,
-  X,
-} from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { FolderTree, GitBranch, GitPullRequest, Globe, PanelRight, ScanSearch } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EnvironmentTab } from "./EnvironmentTab";
-import { ChangesTab } from "./ChangesTab";
+import { SourceControlTab } from "./SourceControlTab";
+import { ReviewTab } from "./ReviewTab";
 import { PullRequestsTab } from "./PullRequestsTab";
-import { TerminalTab } from "./TerminalTab";
-import { FilesTab } from "./FilesTab";
+import { FileTree, type OpenFile } from "./FileTree";
 import { BrowserSidebar } from "./BrowserSidebar";
-import { useGitStatus } from "./use-git-status";
-import { setPanelResizing } from "./panel-api";
+import type { useGitStatus } from "./use-git-status";
+import { usePaneWidth } from "@/hooks/use-pane-width";
+import { openPanel } from "@/lib/kode-panel";
+import { useReview } from "@/lib/kode-review";
+import { keyText } from "@/lib/kode-keybindings";
 
-export type PanelTab = "environment" | "changes" | "prs" | "terminal" | "files" | "browser";
+export type PanelTab = "environment" | "files" | "changes" | "review" | "prs" | "browser";
 
 /** Rounded square with two bullet rows (like Claude Code's environment icon). */
 function EnvironmentIcon({ size = 14, strokeWidth = 1.6 }: { size?: number; strokeWidth?: number }) {
@@ -36,68 +32,63 @@ type TabIcon = (props: { size?: number; strokeWidth?: number }) => React.ReactNo
 
 const TABS: { id: PanelTab; label: string; icon: TabIcon }[] = [
   { id: "environment", label: "Environment", icon: EnvironmentIcon },
-  { id: "changes", label: "Changes", icon: FileDiff },
-  { id: "prs", label: "Pull requests", icon: GitPullRequest },
-  { id: "terminal", label: "Terminal", icon: SquareTerminal },
   { id: "files", label: "Files", icon: FolderTree },
+  { id: "changes", label: "Source control", icon: GitBranch },
+  { id: "review", label: "Review", icon: ScanSearch },
+  { id: "prs", label: "Pull requests", icon: GitPullRequest },
   { id: "browser", label: "Browser", icon: Globe },
 ];
 
-const WIDTH_KEY = "kontinue.panel.width";
 const TAB_KEY = "kontinue.panel.tab";
-const MIN_WIDTH = 320;
-const MAX_WIDTH = 900;
-const DEFAULT_WIDTH = 420;
 
-function readStored<T>(key: string, fallback: T, parse: (raw: string) => T | null): T {
+function savedTab(): PanelTab {
   try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? fallback : (parse(raw) ?? fallback);
+    const raw = localStorage.getItem(TAB_KEY);
+    return TABS.find((entry) => entry.id === raw)?.id ?? "environment";
   } catch {
-    return fallback;
+    return "environment";
   }
 }
 
 export type WorkspacePanelProps = {
   open: boolean;
+  /** On screen, not behind another page. */
+  visible: boolean;
   onClose: () => void;
   projectName: string | null;
   projectPath: string | null;
-  /** Lets other UI (e.g. Overview) jump to a tab. */
-  requestedTab?: PanelTab | null;
-  onOpenFilesTab?: (path?: string | null) => void;
+  git: ReturnType<typeof useGitStatus>;
+  /** The last thing other UI asked to see here (lib/kode-panel.ts). */
+  request?: { tab: PanelTab; path?: string; nonce: number };
+  /** The file in front, marked in the tree. */
+  currentFile: string | null;
+  onOpenFile: OpenFile;
+  onAttachFile: (path: string, isDir: boolean) => void;
   onOpenBrowserTab?: (url: string | null) => void;
 };
 
-// The right-hand workspace panel. Same material as the left sidebar, docked to
-// the window edge. Stays mounted while closed so terminals keep running.
+// The right-hand workspace panel: its tabs line up with the main tab strip.
+// Stays mounted while closed, so it opens where you left it.
 export function WorkspacePanel({
   open,
+  visible,
   onClose,
   projectName,
   projectPath,
-  requestedTab,
-  onOpenFilesTab,
+  git,
+  request,
+  currentFile,
+  onOpenFile,
+  onAttachFile,
   onOpenBrowserTab,
 }: WorkspacePanelProps) {
-  const [width, setWidth] = useState(() =>
-    readStored(WIDTH_KEY, DEFAULT_WIDTH, (raw) => {
-      const n = Number(raw);
-      return Number.isFinite(n) ? Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, n)) : null;
-    }),
-  );
-  const [tab, setTab] = useState<PanelTab>(() =>
-    readStored<PanelTab>(TAB_KEY, "environment", (raw) =>
-      TABS.some((t) => t.id === raw) ? (raw as PanelTab) : null,
-    ),
-  );
-  const [terminalRoots, setTerminalRoots] = useState<string[]>([]);
-  if (projectPath && !terminalRoots.includes(projectPath)) setTerminalRoots([...terminalRoots, projectPath]);
-  const frame = useRef<number | null>(null);
+  const { width, outer, inner, grip } = usePaneWidth({ key: "kontinue.panel.width", initial: 420, min: 320, max: 900, handle: "left" });
+  const [tab, setTab] = useState<PanelTab>(savedTab);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every request counts, even for the same tab
   useEffect(() => {
-    if (requestedTab) setTab(requestedTab);
-  }, [requestedTab]);
+    if (request) setTab(request.tab);
+  }, [request?.nonce]);
 
   useEffect(() => {
     try {
@@ -107,163 +98,63 @@ export function WorkspacePanel({
     }
   }, [tab]);
 
-  const git = useGitStatus(
-    projectPath,
-    open && (tab === "environment" || tab === "changes"),
-  );
-
-  const asideRef = useRef<HTMLElement>(null);
-  const innerRef = useRef<HTMLDivElement>(null);
-
-  // Resize like the left sidebar: write styles directly (once per frame), no
-  // React state until release. The pointer is captured so the drag keeps up
-  // when it crosses the browser view, and terminals / the browser wait for
-  // the release instead of resizing every frame (see setPanelResizing).
-  const startResize = (event: React.PointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const handle = event.currentTarget;
-    const aside = asideRef.current;
-    const inner = innerRef.current;
-    const pointerId = event.pointerId;
-    const startX = event.clientX;
-    const startWidth = width;
-    let next = startWidth;
-    handle.setPointerCapture(pointerId);
-    if (aside) aside.style.transition = "none";
-    document.body.style.cursor = "ew-resize";
-    document.body.style.userSelect = "none";
-    setPanelResizing(true);
-    const onMove = (ev: PointerEvent) => {
-      next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + startX - ev.clientX));
-      if (frame.current !== null) return;
-      frame.current = requestAnimationFrame(() => {
-        frame.current = null;
-        if (aside) aside.style.width = `${next}px`;
-        if (inner) inner.style.width = `${next}px`;
-      });
-    };
-    const onUp = () => {
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-      frame.current = null;
-      if (aside) {
-        aside.style.width = `${next}px`;
-        aside.style.transition = "";
-      }
-      if (inner) inner.style.width = `${next}px`;
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", onUp);
-      handle.removeEventListener("pointercancel", onUp);
-      setWidth(next);
-      setPanelResizing(false);
-      try {
-        localStorage.setItem(WIDTH_KEY, String(next));
-      } catch {
-        // ignore
-      }
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", onUp);
-    handle.addEventListener("pointercancel", onUp);
+  const live = open && visible;
+  const review = useReview(projectPath ?? "");
+  const badge: Partial<Record<PanelTab, number>> = {
+    changes: git.status?.files.length,
+    review: review?.findings.filter((finding) => finding.state === "open").length,
   };
-
-  const resizeBy = (delta: number) => {
-    const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width + delta));
-    setWidth(next);
-    try {
-      localStorage.setItem(WIDTH_KEY, String(next));
-    } catch {
-      // The width still applies for this session.
-    }
-  };
-
-  const onResizeKey = (event: React.KeyboardEvent) => {
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      resizeBy(16);
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      resizeBy(-16);
-    }
-  };
-
-  const changeCount = git.status?.files.length ?? 0;
 
   return (
     <aside
-      ref={asideRef}
-      aria-hidden={!open}
-      className="relative h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-in-out"
+      ref={outer}
+      aria-label="Workspace panel"
+      inert={!open}
+      className={cn("relative h-full shrink-0 overflow-hidden transition-[width] duration-(--motion-slow) ease-(--ease-out)", open && "border-l border-edge")}
       style={{ width: open ? width : 0 }}
     >
-      <div
-        ref={innerRef}
-        className="liquid-glass-sidebar !border-r-0 flex h-full border-l border-white/60 dark:border-white/[0.06]"
-        style={{ width }}
-      >
-        {/* In the layout, not over the page. A child webview paints above HTML
-            and would swallow clicks on an overlaid handle. */}
-        <hr
-          tabIndex={0}
-          aria-orientation="vertical"
-          aria-label="Resize panel"
-          aria-valuemin={MIN_WIDTH}
-          aria-valuemax={MAX_WIDTH}
-          aria-valuenow={width}
-          onPointerDown={startResize}
-          onKeyDown={onResizeKey}
-          className="relative z-20 m-0 h-full w-2 shrink-0 cursor-ew-resize border-0 border-l border-transparent bg-transparent outline-none hover:border-purple-500/50 focus-visible:border-purple-500/50"
-        />
+      <div ref={inner} className="flex h-full" style={{ width }}>
+        {/* In the layout, not over the page: a page is a native view above the
+            app and would swallow a drag on a handle laid over it. */}
+        <hr {...grip} aria-label="Resize panel" className="m-0 h-full w-1 shrink-0 cursor-col-resize border-0 bg-transparent outline-none focus-visible:bg-ring/40" />
         <div className="flex min-w-0 flex-1 flex-col">
-        {/* Header: tab icons + close */}
-        <div
-          data-tauri-drag-region
-          className="flex h-11 shrink-0 items-center gap-0.5 px-2"
-        >
-          {TABS.map(({ id, label, icon: Icon }) => (
+          <div data-tauri-drag-region className="-ml-1 flex h-10 shrink-0 items-center gap-0.5 border-b border-edge pr-1.5 pl-2">
+            {TABS.map(({ id, label, icon: Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  title={active ? undefined : label}
+                  aria-label={label}
+                  aria-pressed={active}
+                  onClick={() => setTab(id)}
+                  className={cn(
+                    "flex h-7 min-w-7 shrink-0 items-center justify-center gap-1.5 rounded-lg text-label transition-colors",
+                    active ? "bg-selected px-2 text-foreground" : "text-muted-foreground row-hover hover:text-foreground",
+                  )}
+                >
+                  <Icon size={14} strokeWidth={1.6} />
+                  {active ? label : null}
+                  {badge[id] ? <span className={cn("tnum text-caption text-faint", !active && "-ml-0.5 pr-1.5")}>{badge[id]}</span> : null}
+                </button>
+              );
+            })}
+            <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
             <button
-              key={id}
               type="button"
-              title={label}
-              aria-label={label}
-              aria-pressed={tab === id}
-              onClick={() => setTab(id)}
-              className={cn(
-                "relative flex size-7 cursor-pointer items-center justify-center rounded-full transition-colors",
-                tab === id
-                  ? "kontinue-menu-active"
-                  : "text-muted-foreground kontinue-hover hover:text-foreground",
-              )}
+              title={keyText("Hide panel (⌘J)")}
+              aria-label="Hide panel"
+              onClick={onClose}
+              className="grid size-6 shrink-0 place-items-center rounded-md text-faint transition-colors row-hover hover:text-foreground"
             >
-              <Icon size={14} strokeWidth={1.6} />
-              {id === "changes" && changeCount > 0 ? (
-                <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-purple-500" />
-              ) : null}
+              <PanelRight size={15} strokeWidth={1.6} />
             </button>
-          ))}
-          <span className="ml-2 truncate text-label font-medium text-foreground/70">
-            {TABS.find((t) => t.id === tab)?.label}
-          </span>
-          <button
-            type="button"
-            title="Close panel"
-            aria-label="Close panel"
-            onClick={onClose}
-            className="ml-auto flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors kontinue-hover hover:text-foreground"
-          >
-            <X size={14} />
-          </button>
-        </div>
+          </div>
 
-        <div className="relative min-h-0 flex-1 border-t border-black/[0.05] dark:border-white/[0.05]">
+          <div className="relative min-h-0 flex-1">
           {!projectPath && tab !== "browser" ? (
-            <EmptyState>
-              Open a project folder in Kode to see its overview, changes,
-              terminal and files.
-            </EmptyState>
+            <EmptyState>Open a project folder to see its files and changes here.</EmptyState>
           ) : null}
 
           {projectPath ? (
@@ -273,33 +164,25 @@ export function WorkspacePanel({
                   projectName={projectName}
                   projectPath={projectPath}
                   git={git}
-                  onOpenTab={setTab}
+                  onOpenTab={openPanel}
                 />
               </TabPane>
               <TabPane active={tab === "changes"}>
-                <ChangesTab projectPath={projectPath} git={git} />
+                <SourceControlTab projectPath={projectPath} git={git} />
+              </TabPane>
+              <TabPane active={tab === "review"}>
+                <ReviewTab projectPath={projectPath} status={git.status} />
               </TabPane>
               <TabPane active={tab === "prs"}>
-                <PullRequestsTab projectPath={projectPath} active={open && tab === "prs"} />
+                <PullRequestsTab projectPath={projectPath} active={live && tab === "prs"} />
               </TabPane>
               <TabPane active={tab === "files"}>
-                <FilesTab
-                  projectPath={projectPath}
-                  active={open && tab === "files"}
-                  onOpenInTab={onOpenFilesTab}
-                />
+                <FileTree projectPath={projectPath} active={live && tab === "files"} status={git.status} current={currentFile} onOpen={onOpenFile} onAttach={onAttachFile} />
               </TabPane>
             </>
           ) : null}
-          {/* Each project's terminals stay mounted, so shells and long-running
-              processes keep going across tabs, chats and projects. */}
-          {terminalRoots.map((root) => (
-            <TabPane key={root} active={tab === "terminal" && root === projectPath}>
-              <TerminalTab projectPath={root} visible={open && tab === "terminal" && root === projectPath} />
-            </TabPane>
-          ))}
           <TabPane active={tab === "browser"}>
-            <BrowserSidebar active={open && tab === "browser"} onOpenInTab={onOpenBrowserTab} />
+            <BrowserSidebar active={live && tab === "browser"} onOpenInTab={onOpenBrowserTab} />
           </TabPane>
         </div>
         </div>
