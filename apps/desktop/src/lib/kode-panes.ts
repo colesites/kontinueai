@@ -369,4 +369,11 @@ export const openTab = (kind: "browser" | "terminal", info: TabInfo, pane?: stri
   return id;
 };
 export const patchTab = <K extends TabInfo["kind"]>(id: string, patch: Partial<Extract<TabInfo, { kind: K }>>) =>
-  updatePanes((current) => (current.tabs[id] ? { ...current, tabs: { ...current.tabs, [id]: { ...current.tabs[id], ...patch } as TabInfo } } : current));
+  updatePanes((current) => {
+    const tab = current.tabs[id] as Record<string, unknown> | undefined;
+    if (!tab) return current;
+    // An unchanged patch keeps the same state, so listeners don't re-render
+    // (a new object here looped with BrowserTab's onUrlChange: React #185).
+    if (Object.entries(patch).every(([key, value]) => tab[key] === value)) return current;
+    return { ...current, tabs: { ...current.tabs, [id]: { ...tab, ...patch } as TabInfo } };
+  });

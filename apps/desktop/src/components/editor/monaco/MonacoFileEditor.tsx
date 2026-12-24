@@ -23,6 +23,7 @@ import { onFileFocus } from "@/lib/editor-focus";
 import { fileTab } from "@/lib/kode-panes";
 import { clearEditorContext, publishEditorContext } from "@/lib/editor-context";
 import { isMac } from "@/lib/kode-keybindings";
+import { clipboardText, isNativePasteKey } from "@/lib/native-paste";
 import { monaco } from "./monaco";
 import { attachAutoCloseTag } from "./auto-tags";
 import { acquireDocument, onRevealRequest, releaseDocument, saveAllDocuments, requestReveal, takeReveal, type DocumentState, type ProjectDocument } from "./documents";
@@ -242,6 +243,21 @@ export default function MonacoFileEditor(props: FileEditorProps) {
           contextMenuGroupId: "1_modification",
           contextMenuOrder: 9,
           run: () => organizeImports(editor),
+        });
+      }
+      // Monaco leaves ⌘V to the browser in a web build, and in this window
+      // WebKit's paste can land in a browser tab instead. Read it natively.
+      if (isNativePasteKey({ key: "v", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false })) {
+        editor.addAction({
+          id: "kontinue.paste",
+          label: "Paste",
+          keybindings: [KeyMod.CtrlCmd | KeyCode.KeyV],
+          // Only the text itself: the find box and other widgets paste natively.
+          keybindingContext: "editorTextFocus && !editorReadonly",
+          run: async (ed) => {
+            const text = await clipboardText();
+            if (text) ed.trigger("keyboard", "paste", { text, pasteOnNewLine: false, multicursorText: null, mode: null });
+          },
         });
       }
       disposables.push(attachAutoCloseTag(editor));

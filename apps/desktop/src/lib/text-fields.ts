@@ -5,7 +5,11 @@
 // capitals and spelling marks stay off: messages are full of names, paths and
 // commands. (macOS's own corrections are also off, in macos_webview.rs.)
 
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
 type Field = HTMLInputElement | HTMLTextAreaElement;
+
+const EDIT_ACTIONS: Record<string, string> = { v: "paste", c: "copy", x: "cut" };
 
 const NOT_TEXT = new Set(["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"]);
 
@@ -33,6 +37,7 @@ export function installTextFields() {
     },
     { capture: true },
   );
+  if (mac && isTauri()) returnKeyboardFromBrowserTabs();
   document.addEventListener("focusin", (event) => {
     const field = textField(event.target);
     if (!field) return;
@@ -41,4 +46,36 @@ export function installTextFields() {
     }
     if (!field.hasAttribute("spellcheck")) field.setAttribute("spellcheck", "false");
   });
+}
+
+/**
+ * A browser tab is its own webview and, once clicked, keeps macOS's keyboard
+ * focus even after the app focuses one of its own fields from code. ⌘V, ⌘C
+ * and ⌘X then went to the page. While this page is not the one with the
+ * keyboard, a field gaining focus takes it back, and those shortcuts are
+ * carried out here.
+ */
+function returnKeyboardFromBrowserTabs() {
+  let elsewhere = !document.hasFocus();
+  window.addEventListener("blur", () => {
+    elsewhere = true;
+  });
+  window.addEventListener("focus", () => {
+    elsewhere = false;
+  });
+  document.addEventListener("focusin", () => {
+    if (elsewhere) void invoke("app_take_keyboard").catch(() => {});
+  });
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!elsewhere || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const action = EDIT_ACTIONS[event.key.toLowerCase()];
+      if (!action) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void invoke("app_take_keyboard", { action }).catch(() => {});
+    },
+    { capture: true },
+  );
 }

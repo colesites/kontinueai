@@ -2455,6 +2455,8 @@ pub fn run() {
             ,cli_agents::kode_cli_secret_status
             ,browser_view::browser_place
             ,browser_view::browser_hide
+            ,browser_view::app_take_keyboard
+            ,browser_view::clipboard_read_text
             ,browser_view::browser_close
             ,browser_view::browser_reload
             ,browser_view::browser_go

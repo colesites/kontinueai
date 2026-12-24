@@ -140,9 +140,13 @@ export function BrowserTab({
   indexRef.current = index;
   visibleRef.current = active && current !== null;
 
+  // Parents pass an inline callback; keying the effect on it would re-run it
+  // on every parent render, so only a real URL change reports.
+  const onUrlChangeRef = useRef(onUrlChange);
+  onUrlChangeRef.current = onUrlChange;
   useEffect(() => {
-    onUrlChange?.(current);
-  }, [current, onUrlChange]);
+    onUrlChangeRef.current?.(current);
+  }, [current]);
 
   // Grab, Annotate and Draw live in the page itself. Each result comes with
   // the key handed out here, so a page can't slip a note into the composer.

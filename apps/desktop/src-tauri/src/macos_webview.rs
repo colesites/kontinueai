@@ -120,3 +120,65 @@ pub unsafe fn install(view: *mut AnyObject) {
         ffi::class_replaceMethod(class, sel!(cursorUpdate:), std::mem::transmute::<_, Imp>(cursor), c"v@:@".as_ptr());
     });
 }
+
+/// 3. Keyboard focus: a browser tab is a second webview, and once it has been
+///    clicked it stays the window's first responder, even hidden, while the
+///    app's own fields get focus from code. The menu's Paste, Copy and Cut then
+///    went to the page instead of the field the cursor was in.
+///
+/// Make `view` the first responder if another webview (or nothing) has it, or,
+/// with `only_from`, only if that webview has it. Returns whether it moved.
+///
+/// # Safety
+/// `view` and `only_from` must point at live NSViews, on the main thread.
+pub unsafe fn take_keyboard(view: *mut AnyObject, only_from: Option<*mut AnyObject>) -> bool {
+    let Some(view) = view.as_ref() else { return false };
+    let window: *mut AnyObject = msg_send![view, window];
+    if window.is_null() {
+        return false;
+    }
+    let first: *mut AnyObject = msg_send![window, firstResponder];
+    if std::ptr::eq(first, view) {
+        return false;
+    }
+    let elsewhere = match only_from {
+        Some(from) => std::ptr::eq(first, from),
+        // A native control keeps its focus; only a webview's is taken back.
+        None => first.is_null() || std::ptr::eq(first, window) || wk_class().is_some_and(|wk| msg_send![first, isKindOfClass: wk]),
+    };
+    if !elsewhere {
+        return false;
+    }
+    let done: Bool = msg_send![window, makeFirstResponder: view];
+    done.as_bool()
+}
+
+/// Send an Edit menu action (`paste:`, `copy:`, `cut:`) to the first responder.
+///
+/// # Safety
+/// Main thread only.
+pub unsafe fn send_edit_action(action: Sel) {
+    let Some(app) = AnyClass::get(c"NSApplication") else { return };
+    let app: *mut AnyObject = msg_send![app, sharedApplication];
+    if app.is_null() {
+        return;
+    }
+    let nothing = std::ptr::null_mut::<AnyObject>();
+    let _: Bool = msg_send![app, sendAction: action, to: nothing, from: nothing];
+}
+
+/// Plain text on the clipboard, read natively: WebKit's own clipboard read asks
+/// the user with a "Paste" bubble first.
+pub fn clipboard_text() -> Option<String> {
+    use objc2_foundation::NSString;
+    let class = AnyClass::get(c"NSPasteboard")?;
+    unsafe {
+        let board: *mut AnyObject = msg_send![class, generalPasteboard];
+        if board.is_null() {
+            return None;
+        }
+        let kind = NSString::from_str("public.utf8-plain-text");
+        let text: *mut NSString = msg_send![board, stringForType: &*kind];
+        text.as_ref().map(|text| text.to_string())
+    }
+}
