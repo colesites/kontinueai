@@ -7,10 +7,12 @@ declare module "monaco-editor/languages/definitions/*" {
 
 // The TypeScript service's provider adapters, reused for .tsx files.
 declare module "monaco-editor/languages/features/typescript/tsMode" {
-  import type { languages, Uri } from "monaco-editor/editor";
+  import type { editor, languages, Uri } from "monaco-editor/editor";
   type Worker = (...uris: Uri[]) => Promise<unknown>;
   export class LibFiles {
     constructor(worker: Worker);
+    fetchLibFilesIfNecessary(uris: Array<Uri | null>): Promise<void>;
+    getOrCreateModel(fileName: string): editor.ITextModel | null;
   }
   export class SuggestAdapter implements languages.CompletionItemProvider {
     constructor(worker: Worker);
@@ -70,11 +72,39 @@ declare module "monaco-editor/internal/common/initialize" {
   export function initialize(create: (ctx: unknown, createData: unknown) => unknown): void;
 }
 
-declare module "monaco-editor/languages/features/typescript/tsWorker" {
-  import type { LanguageService } from "typescript";
-  export class TypeScriptWorker {
-    constructor(ctx: unknown, createData: unknown);
-    getLanguageService(): LanguageService;
-    getScriptFileNames(): string[];
-  }
+declare module "monaco-editor/internal/common/workers" {
+  export function createWebWorker(options: {
+    moduleId: string;
+    label: string;
+    createWorker: () => Worker;
+    keepIdleModels?: boolean;
+    createData?: unknown;
+  }): unknown;
+}
+
+declare module "monaco-editor/languages/features/typescript/lib/lib" {
+  export const libFileMap: Record<string, string>;
+}
+
+declare module "monaco-editor/languages/features/typescript/lib/typescriptServices" {
+  export const typescript: unknown;
+}
+
+declare module "monaco-editor/base/common/uri" {
+  export { Uri as URI } from "monaco-editor";
+}
+
+// Its package.json doesn't point at its own types.
+declare module "emmet" {
+  type Config = {
+    type?: "markup" | "stylesheet";
+    syntax?: string;
+    options?: Record<string, unknown> & { "output.field"?: (index: number, placeholder: string) => string };
+  };
+  export default function expand(abbreviation: string, config?: Config): string;
+  export function extract(
+    line: string,
+    position?: number,
+    options?: { type?: "markup" | "stylesheet"; lookAhead?: boolean; prefix?: string },
+  ): { abbreviation: string; location: number; start: number; end: number } | undefined;
 }

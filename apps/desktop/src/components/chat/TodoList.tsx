@@ -1,72 +1,50 @@
-import { Check, Loader2, Minus } from "lucide-react";
+import { Check, ChevronRight, ListChecks, Loader2, Minus } from "lucide-react";
+import { useState } from "react";
 import type { KodeTodo } from "@/lib/kode-tools";
+import { cn } from "@/lib/utils";
 
-function StatusMark({ status, active = false }: { status: KodeTodo["status"]; active?: boolean }) {
-  if (status === "completed") {
-    return (
-      <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white dark:bg-emerald-500/90">
-        <Check size={9} strokeWidth={3} />
-      </span>
-    );
-  }
-  // The step being worked on right now spins while the agent runs.
-  if (status === "in_progress" && active) {
-    return <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-purple-500" />;
-  }
-  if (status === "cancelled") {
-    return (
-      <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border border-foreground/25 text-foreground/40">
-        <Minus size={9} strokeWidth={3} />
-      </span>
-    );
-  }
-  if (status === "in_progress") {
-    return <span className="mt-0.5 size-3.5 shrink-0 rounded-full border-[3px] border-foreground" />;
-  }
-  return <span className="mt-0.5 size-3.5 shrink-0 rounded-full border border-foreground/30" />;
+export function TodoMark({ status, active = false }: { status: KodeTodo["status"]; active?: boolean }) {
+  const size = "size-3.5 shrink-0";
+  if (status === "completed") return <Check className={cn(size, "text-success")} strokeWidth={2.4} />;
+  if (status === "cancelled") return <Minus className={cn(size, "text-faint")} />;
+  // The step being worked on spins while the agent runs.
+  if (status === "in_progress") return active ? <Loader2 className={cn(size, "animate-spin text-live")} /> : <span className={cn(size, "rounded-full border-[3px] border-muted-foreground")} />;
+  return <span className={cn(size, "rounded-full border border-edge-strong")} />;
 }
 
-export function TodoList({ todos, hideCount, running = false }: { todos: KodeTodo[]; hideCount?: boolean; running?: boolean }) {
-  if (todos.length === 0) return null;
-  const done = todos.filter((todo) => todo.status === "completed").length;
-
+export function TodoList({ todos, running = false }: { todos: KodeTodo[]; running?: boolean }) {
   return (
-    <div className="mb-3">
-      {hideCount ? null : (
-        <p className="mb-1.5 text-label text-foreground/40">
-          {done} of {todos.length}
-        </p>
-      )}
-      <ul className="flex flex-col gap-1.5">
-        {todos.map((todo) => (
-          <li key={`${todo.status}:${todo.title}`} className="flex items-start gap-2">
-            <StatusMark status={todo.status} active={running} />
-            <span
-              className={
-                todo.status === "completed" || todo.status === "cancelled"
-                  ? "text-lead leading-5 text-foreground/40 line-through decoration-foreground/25"
-                  : todo.status === "in_progress"
-                    ? "text-lead leading-5 text-foreground"
-                    : "text-lead leading-5 text-foreground/75"
-              }
-            >
-              {todo.title}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="flex flex-col gap-1.5">
+      {todos.map((todo, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: two steps can share a title
+        <li key={`${index}:${todo.title}`} className="flex items-start gap-2.5 text-body leading-5">
+          <span className="flex h-5 items-center">
+            <TodoMark status={todo.status} active={running} />
+          </span>
+          <span className={cn("min-w-0", todo.status === "in_progress" ? "text-foreground" : todo.status === "pending" ? "text-muted-foreground" : "text-faint", todo.status === "cancelled" && "line-through")}>{todo.title}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-/** One line inside a message: the plan lives in the dock above the input. */
+/** One line inside a reply; the live plan is above the composer. */
 export function TodoSummary({ todos }: { todos: KodeTodo[] }) {
+  const [open, setOpen] = useState(false);
   if (todos.length === 0) return null;
   const done = todos.filter((todo) => todo.status === "completed").length;
   return (
-    <p className="mb-2 flex items-center gap-1.5 text-label text-foreground/45">
-      <StatusMark status={done === todos.length ? "completed" : "in_progress"} />
-      Plan · {done} of {todos.length} done
-    </p>
+    <div className="mb-1">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-6 items-center gap-2 text-body text-muted-foreground transition-colors hover:text-foreground">
+        <ListChecks size={14} strokeWidth={1.6} className="shrink-0" />
+        {done === todos.length ? `Finished all ${todos.length} steps of the plan` : `Finished ${done} of ${todos.length} steps of the plan`}
+        <ChevronRight size={12} className={cn("shrink-0 text-faint transition-transform", open && "rotate-90")} />
+      </button>
+      {open ? (
+        <div className="mt-1 mb-2 ml-[22px]">
+          <TodoList todos={todos} />
+        </div>
+      ) : null}
+    </div>
   );
 }

@@ -73,7 +73,7 @@ export function MessageMeta({
     <MessageAction
       tooltip="Copy"
       onClick={copy}
-      className="size-6 rounded-md text-foreground/45 hover:text-foreground"
+      className="size-6 rounded-md text-faint hover:text-foreground"
     >
       <CopyIcon copied={copied} />
     </MessageAction>
@@ -82,17 +82,17 @@ export function MessageMeta({
     <MessageAction
       tooltip="Fork from here"
       onClick={onFork}
-      className="size-6 rounded-md text-foreground/45 hover:text-foreground"
+      className="size-6 rounded-md text-faint hover:text-foreground"
     >
       <ForkIcon />
     </MessageAction>
   ) : null;
   const time = stamp ? (
-    <span className="px-1 text-caption text-foreground/35">{stamp}</span>
+    <span className="px-1 tnum text-label text-faint">{stamp}</span>
   ) : null;
 
   return (
-    <MessageActions className="msg-actions -mt-0.5 w-fit gap-0.5 px-0.5 text-foreground/55 transition-opacity group-[.is-user]:ml-auto">
+    <MessageActions className="msg-actions -mt-0.5 w-fit gap-0.5 px-0.5 text-faint transition-opacity group-[.is-user]:ml-auto">
       {isUser ? (
         <>
           {time}
@@ -101,7 +101,7 @@ export function MessageMeta({
             <MessageAction
               tooltip="Rewind to here"
               onClick={onRewind}
-              className="size-6 rounded-md text-foreground/45 hover:text-foreground"
+              className="size-6 rounded-md text-faint hover:text-foreground"
             >
               <RewindIcon />
             </MessageAction>
@@ -111,7 +111,7 @@ export function MessageMeta({
             <MessageAction
               tooltip="Edit"
               onClick={onEdit}
-              className="size-6 rounded-md text-foreground/45 hover:text-foreground"
+              className="size-6 rounded-md text-faint hover:text-foreground"
             >
               <EditIcon />
             </MessageAction>
@@ -124,7 +124,7 @@ export function MessageMeta({
           <MessageAction
             tooltip="Read aloud"
             onClick={() => speakAloud(message.content)}
-            className="size-6 rounded-md text-foreground/45 hover:text-foreground"
+            className="size-6 rounded-md text-faint hover:text-foreground"
           >
             <SpeakIcon />
           </MessageAction>

@@ -48,20 +48,21 @@ fn allow_http(url: &Url) -> bool {
 // Annotating an element in the preview
 // ---------------------------------------------------------------------------
 //
-// The page has no access to the app, so the injected picker reports the click
-// by navigating to `kontinue-annotate://pick?d=<json>`. on_navigation catches
-// that URL, blocks it, and emits `browser-annotation` to the app.
+// The page has no access to the app, so the injected tools (browser_tools.js)
+// report by navigating to `kontinue-annotate://pick?d=<json>`. on_navigation
+// catches that URL, blocks it, and emits `browser-annotation` to the app.
 
 const ANNOTATE_SCHEME: &str = "kontinue-annotate";
+const TOOLS: &str = include_str!("browser_tools.js");
 
 #[derive(Clone, serde::Serialize)]
 struct BrowserAnnotation {
     label: String,
-    /// JSON from the picker, or None when the user cancelled (Esc).
+    /// JSON from the tools. Its `key` must match the one the app handed out.
     data: Option<String>,
 }
 
-/// Handle a picker URL. Returns true when `url` was one (and must be blocked).
+/// Handle a link from the tools. Returns true when `url` was one (and must be blocked).
 fn handle_annotate_url(app: &AppHandle, label: &str, url: &Url) -> bool {
     if url.scheme() != ANNOTATE_SCHEME {
         return false;
@@ -70,7 +71,7 @@ fn handle_annotate_url(app: &AppHandle, label: &str, url: &Url) -> bool {
         .query_pairs()
         .find(|(key, _)| key == "d")
         .map(|(_, value)| value.into_owned())
-        .filter(|value| value.len() <= 16_000);
+        .filter(|value| value.len() <= 32_000);
     let _ = app.emit(
         "browser-annotation",
         BrowserAnnotation { label: label.to_string(), data },
@@ -78,73 +79,97 @@ fn handle_annotate_url(app: &AppHandle, label: &str, url: &Url) -> bool {
     true
 }
 
-const PICKER_ON: &str = r#"(() => {
-  if (window.__kontinuePicker) return;
-  const box = document.createElement('div');
-  box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #a855f7;background:rgba(168,85,247,.12);border-radius:4px;transition:all .05s;display:none';
-  document.documentElement.appendChild(box);
-  const cssPath = (el) => {
-    const parts = [];
-    while (el && el.nodeType === 1 && parts.length < 6) {
-      let part = el.tagName.toLowerCase();
-      if (el.id) { parts.unshift(part + '#' + CSS.escape(el.id)); break; }
-      const cls = [...el.classList].filter(c => !/[:\[\]]/.test(c)).slice(0, 2);
-      if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
-      const parent = el.parentElement;
-      if (parent) {
-        const same = [...parent.children].filter(c => c.tagName === el.tagName);
-        if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(el) + 1) + ')';
-      }
-      parts.unshift(part);
-      el = parent;
+fn tools_script(key: &str, mode: &str) -> Result<String, String> {
+    if !matches!(mode, "grab" | "annotate" | "draw") {
+        return Err("Unknown browser tool.".into());
     }
-    return parts.join(' > ');
-  };
-  const send = (data) => {
-    stop();
-    location.href = 'kontinue-annotate://pick?d=' + encodeURIComponent(data ? JSON.stringify(data) : '');
-  };
-  const over = (e) => {
-    const r = e.target.getBoundingClientRect();
-    Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
-  };
-  const click = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    const el = e.target;
-    const text = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('alt') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-    const tag = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + ([...el.classList].slice(0, 2).map(c => '.' + c).join(''));
-    send({ url: location.href, selector: cssPath(el), label: text ? tag + ' "' + text + '"' : tag, html: el.outerHTML.slice(0, 1200) });
-  };
-  const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); send(null); } };
-  const stop = () => {
-    document.removeEventListener('mouseover', over, true);
-    document.removeEventListener('click', click, true);
-    document.removeEventListener('keydown', key, true);
-    box.remove();
-    document.documentElement.style.cursor = '';
-    window.__kontinuePicker = null;
-  };
-  document.addEventListener('mouseover', over, true);
-  document.addEventListener('click', click, true);
-  document.addEventListener('keydown', key, true);
-  document.documentElement.style.cursor = 'crosshair';
-  window.__kontinuePicker = { stop };
-})();"#;
+    let key = serde_json::to_string(key).map_err(|error| error.to_string())?;
+    Ok(TOOLS.replace("__KEY__", &key).replace("__MODE__", &format!("\"{mode}\"")))
+}
 
-const PICKER_OFF: &str = "window.__kontinuePicker && window.__kontinuePicker.stop();";
-
-/// Turn the element picker on or off in a browser view.
+/// Show the page tools in a browser view, or put them away when `key` is None.
 #[tauri::command]
-pub fn browser_annotate(app: AppHandle, label: String, active: bool) -> Result<(), String> {
+pub fn browser_annotate(app: AppHandle, label: String, key: Option<String>, mode: Option<String>) -> Result<(), String> {
     valid_label(&label)?;
     let view = app
         .get_webview(&label)
         .ok_or_else(|| "Open a page first.".to_string())?;
-    if active {
-        let _ = view.set_focus();
-    }
-    view.eval(if active { PICKER_ON } else { PICKER_OFF })
-        .map_err(|error| error.to_string())
+    let Some(key) = key else {
+        return view
+            .eval("window.__kontinueTools && window.__kontinueTools.stop();")
+            .map_err(|error| error.to_string());
+    };
+    let script = tools_script(&key, mode.as_deref().unwrap_or("annotate"))?;
+    let _ = view.set_focus();
+    view.eval(script).map_err(|error| error.to_string())
+}
+
+#[derive(serde::Deserialize)]
+pub struct PageArea {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+type PngReceiver = std::sync::mpsc::Receiver<Option<Vec<u8>>>;
+
+/// Ask WebKit for a picture of the visible page, or one part of it.
+#[cfg(target_os = "macos")]
+fn request_picture(view: &Webview, area: Option<PageArea>) -> Result<PngReceiver, String> {
+    use block2::RcBlock;
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_foundation::{NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize};
+    use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    view.with_webview(move |platform| unsafe {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(native) = (platform.inner() as *mut WKWebView).as_ref() else { return };
+        let config = WKSnapshotConfiguration::new(mtm);
+        if let Some(area) = area {
+            config.setRect(NSRect::new(NSPoint::new(area.x, area.y), NSSize::new(area.width, area.height)));
+            config.setSnapshotWidth(Some(&NSNumber::new_f64(area.width.min(1000.0))));
+        }
+        let finished = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+            let png = image.as_ref().and_then(|image| {
+                let tiff = image.TIFFRepresentation()?;
+                let bitmap = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &tiff)?;
+                let data = bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())?;
+                Some(data.to_vec())
+            });
+            let _ = tx.send(png);
+        });
+        native.takeSnapshotWithConfiguration_completionHandler(Some(&config), &finished);
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(rx)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn request_picture(_view: &Webview, _area: Option<PageArea>) -> Result<PngReceiver, String> {
+    Err("Pictures of a page are only available on macOS for now.".into())
+}
+
+/// A PNG (base64) of what the page shows now, then hand the page its tools back.
+#[tauri::command]
+pub async fn browser_picture(app: AppHandle, label: String, area: Option<PageArea>) -> Result<String, String> {
+    use base64::Engine;
+    valid_label(&label)?;
+    let view = app
+        .get_webview(&label)
+        .ok_or_else(|| "Open a page first.".to_string())?;
+    let area = area.filter(|area| area.width >= 1.0 && area.height >= 1.0);
+    let png = match request_picture(&view, area) {
+        Ok(rx) => tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten())
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "The page could not be captured.".to_string()),
+        Err(error) => Err(error),
+    };
+    let _ = view.eval("window.__kontinueTools && window.__kontinueTools.done();");
+    png.map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 #[cfg(target_os = "macos")]
@@ -309,4 +334,17 @@ pub fn browser_go(app: AppHandle, label: String, back: bool) -> Result<(), Strin
         view.eval(script).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_carry_the_key_and_mode() {
+        let script = tools_script("a\"b", "draw").unwrap();
+        assert!(script.trim_end().ends_with(r#"})("a\"b", "draw");"#));
+        assert!(!script.contains("__KEY__") && !script.contains("__MODE__"));
+        assert!(tools_script("k", "erase").is_err());
+    }
 }

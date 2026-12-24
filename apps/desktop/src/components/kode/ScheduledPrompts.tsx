@@ -1,4 +1,4 @@
-import { AlarmClock, ChevronDown, Clock, Repeat, Send, X } from "lucide-react";
+import { AlarmClock, ChevronDown, Clock, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,15 +43,12 @@ export function LimitCard({
 }) {
   const known = resetAt !== null && resetAt > now;
   return (
-    <div className="kontinue-3d mt-3 flex flex-wrap items-center gap-2 rounded-[18px] px-3.5 py-3">
-      <AlarmClock size={15} className="shrink-0 text-purple-500" />
-      <p className="min-w-0 flex-1 text-body text-foreground/80">
+    <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-edge py-2 pr-2 pl-3.5">
+      <AlarmClock size={14} strokeWidth={1.7} className="shrink-0 text-caution" />
+      <p className="min-w-48 flex-1 text-body">
         {known
-          ? `Limit resets at ${formatResetTime(resetAt, now)} (${formatCountdown(resetAt, now)}).`
-          : "You hit a usage limit."}{" "}
-        <span className="text-muted-foreground">
-          {switchTo.length ? "Switch accounts and keep going, or queue it for later." : canSchedule ? "Queue this prompt or keep going on another model." : "Keep going on another model."}
-        </span>
+          ? `You hit a limit. It resets at ${formatResetTime(resetAt, now)}, ${formatCountdown(resetAt, now)}.`
+          : "You hit a usage limit."}
       </p>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         {switchTo.map((account) => (
@@ -60,18 +57,16 @@ export function LimitCard({
             type="button"
             onClick={account.onSwitch}
             title={`Switch this chat to ${account.label} and send the prompt again`}
-            className="kontinue-3d-primary flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-label font-medium"
+            className="btn-primary flex h-7 items-center rounded-lg px-2.5 text-label font-medium"
           >
-            <Repeat size={12} />
             Switch to {account.label}
           </button>
         ))}
         <button
           type="button"
           onClick={onUseAnotherModel}
-          className="kontinue-3d flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-label text-foreground/85"
+          className="btn-quiet flex h-7 items-center rounded-lg px-2.5 text-label"
         >
-          <Repeat size={12} />
           Use another model
         </button>
         {canSchedule ? (
@@ -80,9 +75,8 @@ export function LimitCard({
               <button
                 type="button"
                 onClick={() => onSchedule(resetAt + RESET_BUFFER_MS)}
-                className="kontinue-3d-primary flex h-8 cursor-pointer items-center gap-1.5 rounded-l-full pr-2.5 pl-3 text-label font-medium"
+                className="btn-primary flex h-7 items-center rounded-l-lg pr-2 pl-2.5 text-label font-medium"
               >
-                <Clock size={12} />
                 Send when it resets
               </button>
             ) : null}
@@ -93,28 +87,25 @@ export function LimitCard({
                   aria-label="Pick a time to send"
                   className={
                     known
-                      ? "kontinue-3d-primary flex h-8 cursor-pointer items-center rounded-r-full border-l border-white/20 pr-2.5 pl-1.5"
-                      : "kontinue-3d-primary flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-label font-medium"
+                      ? "btn-primary ml-px flex h-7 items-center rounded-r-lg px-1.5"
+                      : "btn-primary flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-label font-medium"
                   }
                 >
                   {known ? null : (
-                    <>
-                      <Clock size={12} />
-                      Send later
-                    </>
+                    "Send later"
                   )}
                   <ChevronDown size={12} />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-48 p-1.5">
+              <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-52">
                 {presetTimes(now).map((preset) => (
                   <DropdownMenuItem
                     key={preset.label}
                     onSelect={() => onSchedule(preset.at)}
-                    className="flex items-center justify-between px-3 py-1.5 text-body"
+                    className="justify-between"
                   >
                     {preset.label}
-                    <span className="text-caption text-muted-foreground">
+                    <span className="tnum text-label text-faint">
                       {formatResetTime(preset.at, now)}
                     </span>
                   </DropdownMenuItem>
@@ -128,88 +119,39 @@ export function LimitCard({
   );
 }
 
-/** Queued prompts for this chat, plus ones in other chats that are due. */
+/** Prompts queued for this thread. */
 export function ScheduledBar({
   items,
-  activeChatId,
   now,
   modelName,
   onSendNow,
   onCancel,
-  onOpenChat,
 }: {
   items: ScheduledPrompt[];
-  activeChatId: string | null;
   now: number;
   modelName: (modelId: string) => string;
   onSendNow: (item: ScheduledPrompt) => void;
   onCancel: (item: ScheduledPrompt) => void;
-  onOpenChat: (item: ScheduledPrompt) => void;
 }) {
-  const here = items.filter((item) => item.chatId === activeChatId);
-  const readyElsewhere = items.filter((item) => item.chatId !== activeChatId && item.fireAt <= now);
-  if (here.length === 0 && readyElsewhere.length === 0) return null;
-
   return (
     <div className="w-full min-w-0 space-y-1">
-      {here.map((item) => (
-        <div
-          key={item.id}
-          className="flex items-center gap-2 rounded-full bg-purple-500/[0.07] py-1 pr-1 pl-3 text-label"
-        >
-          <Clock size={12} className="shrink-0 text-purple-500" />
-          <span className="min-w-0 flex-1 truncate text-foreground/80">
-            <span className="font-medium">
-              {item.fireAt <= now ? "Sending now" : `Sends ${formatCountdown(item.fireAt, now)}`}
-            </span>
+      {items.map((item) => (
+        <div key={item.id} className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-label">
+          <Clock size={13} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">
+            {item.fireAt <= now ? "Sending now" : `Sends ${formatCountdown(item.fireAt, now)}`}
             <span className="text-muted-foreground">
-              {" "}
-              · {formatResetTime(item.fireAt, now)} on {modelName(item.modelId)} · {item.text}
+              {item.fireAt <= now ? "" : ` at ${formatResetTime(item.fireAt, now)}`} with {modelName(item.modelId)}: {item.text}
             </span>
           </span>
-          <button
-            type="button"
-            onClick={() => onSendNow(item)}
-            className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-label font-medium text-purple-500 hover:bg-purple-500/10"
-          >
-            <Send size={11} />
+          <button type="button" onClick={() => onSendNow(item)} className="h-6 shrink-0 rounded-md px-2 text-muted-foreground row-hover hover:text-foreground">
             Send now
           </button>
           <button
             type="button"
             aria-label="Cancel scheduled prompt"
             onClick={() => onCancel(item)}
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground"
-          >
-            <X size={12} />
-          </button>
-        </div>
-      ))}
-      {readyElsewhere.map((item) => (
-        <div
-          key={item.id}
-          className="flex items-center gap-2 rounded-full bg-purple-500/[0.07] py-1 pr-1 pl-3 text-label"
-        >
-          <AlarmClock size={12} className="shrink-0 text-purple-500" />
-          <span className="min-w-0 flex-1 truncate text-foreground/80">
-            <span className="font-medium">Ready to send</span>
-            <span className="text-muted-foreground">
-              {" "}
-              in {item.chatTitle ?? "another chat"} · {item.text}
-            </span>
-          </span>
-          <button
-            type="button"
-            onClick={() => onOpenChat(item)}
-            className="flex h-6 shrink-0 cursor-pointer items-center rounded-full px-2 text-label font-medium text-purple-500 hover:bg-purple-500/10"
-          >
-            Open and send
-          </button>
-          <button
-            type="button"
-            aria-label="Cancel scheduled prompt"
-            onClick={() => onCancel(item)}
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground row-hover hover:text-foreground"
           >
             <X size={12} />
           </button>

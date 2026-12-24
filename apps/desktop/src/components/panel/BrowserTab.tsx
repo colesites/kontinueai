@@ -1,15 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, MousePointerClick, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, MessageSquarePlus, RotateCw } from "lucide-react";
+import { finish } from "@/components/getting-started/steps";
 import { addAnnotation } from "@/lib/kode-annotations";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { cn } from "@/lib/utils";
 import { isPanelResizing, onPanelResize } from "./panel-api";
 
-/** What the in-page picker reports (src-tauri/src/browser_view.rs). */
-type PickedElement = { url: string; selector: string; label: string; html: string };
+/** What the tools in the page report (src-tauri/src/browser_tools.js). */
+type PageNote = {
+  key: string;
+  closed?: boolean;
+  url: string;
+  selector: string;
+  label: string;
+  html: string;
+  styles: string;
+  note: string;
+  kind: string;
+  rect: { x: number; y: number; width: number; height: number };
+};
 
 const COMMON_PORTS = [3000, 3001, 5173, 4321, 8080, 8000];
 const IN_APP = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -132,47 +144,75 @@ export function BrowserTab({
     onUrlChange?.(current);
   }, [current, onUrlChange]);
 
-  // Annotate: pick an element in the page, write a note, send it with the next message.
-  const [picking, setPicking] = useState(false);
-  const [picked, setPicked] = useState<PickedElement | null>(null);
-  const [pickNote, setPickNote] = useState("");
-  const togglePicker = () => {
-    const next = !picking;
-    setPicking(next);
-    void invoke("browser_annotate", { label, active: next }).catch(() => setPicking(false));
+  // Grab, Annotate and Draw live in the page itself. Each result comes with
+  // the key handed out here, so a page can't slip a note into the composer.
+  const [annotating, setAnnotating] = useState(false);
+  const toolsKey = useRef<string | null>(null);
+  const openTools = useCallback(() => {
+    const key = crypto.randomUUID();
+    toolsKey.current = key;
+    setAnnotating(true);
+    void invoke("browser_annotate", { label, key }).catch(() => {
+      toolsKey.current = null;
+      setAnnotating(false);
+    });
+  }, [label]);
+  const toggleTools = () => {
+    if (!annotating) return openTools();
+    toolsKey.current = null;
+    setAnnotating(false);
+    void invoke("browser_annotate", { label, key: null }).catch(() => {});
   };
   useEffect(() => {
     if (!IN_APP) return;
+    let gone = false;
     let unlisten: (() => void) | undefined;
-    void listen<{ label: string; data: string | null }>("browser-annotation", (event) => {
-      if (event.payload.label !== label) return;
-      setPicking(false);
+    void listen<{ label: string; data: string | null }>("browser-annotation", async (event) => {
+      if (event.payload.label !== label || !toolsKey.current) return;
+      let data: PageNote;
       try {
-        const data = event.payload.data ? (JSON.parse(event.payload.data) as PickedElement) : null;
-        if (data?.selector) {
-          setPicked(data);
-          setPickNote("");
-        }
+        data = JSON.parse(event.payload.data ?? "null");
       } catch {
-        // Unreadable pick: ignore.
+        return;
       }
-    }).then((fn) => {
-      unlisten = fn;
+      if (data?.key !== toolsKey.current) return;
+      if (data.closed) {
+        toolsKey.current = null;
+        setAnnotating(false);
+        return;
+      }
+      const picture = await invoke<string>("browser_picture", { label, area: data.rect }).catch(() => null);
+      addAnnotation({
+        kind: "element",
+        url: data.url,
+        selector: data.selector,
+        label: data.label,
+        html: data.html,
+        styles: data.styles,
+        question: data.kind === "question",
+        picture: picture ? `data:image/png;base64,${picture}` : undefined,
+        note: data.note,
+      });
+      finish(["browser"]);
+    }).then((stop) => {
+      if (gone) stop();
+      else unlisten = stop;
     });
-    return () => unlisten?.();
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
   }, [label]);
-  const savePick = () => {
-    if (!picked) return;
-    addAnnotation({ kind: "element", ...picked, note: pickNote.trim() });
-    setPicked(null);
-    setPickNote("");
-  };
 
   useEffect(() => {
     if (!IN_APP) return;
+    let gone = false;
     let unlisten: (() => void) | undefined;
     void listen<{ label: string; url: string }>("browser-navigated", (event) => {
-      if (event.payload.label !== label || !trackable(event.payload.url)) return;
+      if (event.payload.label !== label) return;
+      // A new page starts without the tools.
+      if (toolsKey.current) openTools();
+      if (!trackable(event.payload.url)) return;
       const url = event.payload.url;
       loadedRef.current = url;
       const pages = historyRef.current;
@@ -201,10 +241,14 @@ export function BrowserTab({
       setIndex(next.length - 1);
       setDraft(url);
     }).then((stop) => {
-      unlisten = stop;
+      if (gone) stop();
+      else unlisten = stop;
     });
-    return () => unlisten?.();
-  }, [label]);
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, [label, openTools]);
 
   useEffect(() => {
     if (!IN_APP) return;
@@ -334,37 +378,12 @@ export function BrowserTab({
   };
 
   const navButton =
-    "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors kontinue-hover hover:text-foreground disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
+    "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground row-hover hover:text-foreground disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {picked ? (
-        <form
-          className="flex shrink-0 items-center gap-1.5 px-2 py-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            savePick();
-          }}
-        >
-          <MousePointerClick size={13} className="ml-1.5 shrink-0 text-purple-500" />
-          <input
-            autoFocus
-            value={pickNote}
-            onChange={(e) => setPickNote(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setPicked(null)}
-            placeholder={`Note on ${picked.label.slice(0, 40)}`}
-            className="kontinue-3d h-8 min-w-0 flex-1 rounded-full px-3.5 text-label outline-none placeholder:text-muted-foreground/60"
-          />
-          <button type="submit" className="kontinue-3d-primary h-8 shrink-0 cursor-pointer rounded-full px-3 text-label font-medium">
-            Add note
-          </button>
-          <button type="button" aria-label="Cancel" onClick={() => setPicked(null)} className={navButton}>
-            <X size={13} />
-          </button>
-        </form>
-      ) : (
       <form
-        className="flex shrink-0 items-center gap-0.5 px-2 py-2"
+        className="flex h-10 shrink-0 items-center gap-0.5 px-1.5"
         onSubmit={(event) => {
           event.preventDefault();
           navigate(draft);
@@ -394,8 +413,8 @@ export function BrowserTab({
           placeholder="Search or enter a URL"
           spellCheck={false}
           className={cn(
-            "kontinue-3d mx-1 h-8 min-w-0 flex-1 rounded-full px-3.5 text-label outline-none placeholder:text-muted-foreground/60",
-            invalid && "ring-1 ring-rose-500/50",
+            "mx-1 h-7 min-w-0 flex-1 rounded-lg border border-transparent bg-hover px-3 text-label outline-none placeholder:text-faint focus:border-ring focus:bg-pane",
+            invalid && "border-danger",
           )}
         />
         {onOpenInTab ? (
@@ -424,19 +443,19 @@ export function BrowserTab({
         {IN_APP ? (
           <button
             type="button"
-            aria-label={picking ? "Stop picking" : "Annotate an element"}
-            title={picking ? "Click an element in the page (Esc to cancel)" : "Annotate an element"}
+            aria-label="Annotate the page"
+            title="Grab, annotate or draw on the page"
+            aria-pressed={annotating}
             disabled={!current}
-            onClick={togglePicker}
-            className={cn(navButton, picking && "bg-purple-500/15 text-purple-500")}
+            onClick={toggleTools}
+            className={cn(navButton, annotating && "bg-selected text-foreground")}
           >
-            <MousePointerClick size={12} />
+            <MessageSquarePlus size={12} />
           </button>
         ) : null}
       </form>
-      )}
 
-      <div className="relative min-h-0 flex-1 border-t border-black/[0.05] dark:border-white/[0.05]">
+      <div className="relative min-h-0 flex-1 border-t border-edge">
         <div ref={hostRef} className="absolute inset-0">
           {current && !IN_APP ? (
             <iframe
@@ -450,27 +469,19 @@ export function BrowserTab({
           ) : current ? (
             <div className={cn("h-full w-full", dark ? "bg-background" : "bg-white")} />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-4 px-8 text-center">
-              <Globe size={22} strokeWidth={1.4} className="text-muted-foreground/60" />
-              <p className="text-label leading-relaxed text-muted-foreground">
-                Search the web, open a URL, or preview a local server.
-              </p>
-              <div className="flex flex-wrap justify-center gap-1.5">
+            <div className="flex h-full flex-col items-center justify-center gap-1 px-6">
+              <p className="mb-2 text-body text-muted-foreground">Enter a link above, or open a local server</p>
+              <div className="flex flex-wrap justify-center gap-1">
                 {COMMON_PORTS.map((port) => (
-                  <button
-                    key={port}
-                    type="button"
-                    onClick={() => navigate(String(port))}
-                    className="kontinue-3d cursor-pointer rounded-full px-3 py-1 font-mono text-caption text-foreground/75 hover:text-foreground"
-                  >
-                    :{port}
+                  <button key={port} type="button" onClick={() => navigate(String(port))} className="tnum h-7 rounded-lg px-2.5 text-label text-muted-foreground row-hover hover:text-foreground">
+                    {port}
                   </button>
                 ))}
               </div>
             </div>
           )}
           {nativeError ? (
-            <p className="pointer-events-none absolute inset-x-4 bottom-3 text-center text-caption text-rose-500/80">
+            <p className="pointer-events-none absolute inset-x-4 bottom-3 text-center text-caption text-danger">
               {nativeError}
             </p>
           ) : null}

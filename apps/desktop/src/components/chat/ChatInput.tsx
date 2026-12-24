@@ -7,7 +7,6 @@ import {
   readCachedReasoningEnabled,
   writeCachedReasoningEnabled,
 } from "@repo/core/reasoning-preference";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import type { FileUIPart } from "ai";
 import { useQuery } from "convex/react";
@@ -33,6 +32,7 @@ import {
   Megaphone,
   Mic,
   Plug2,
+  Paperclip,
   Plus,
   Ratio,
   Search,
@@ -50,7 +50,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import {
   Attachment,
   AttachmentInfo,
@@ -68,33 +67,33 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useDictation } from "@/components/chat/use-dictation";
 import { useAppSettings } from "@/lib/app-settings";
 import { api } from "@/lib/convex-api";
-import {
-  MAX_DICTATION_MS,
-  type Recorder,
-  startRecording,
-  transcribe,
-} from "@/lib/dictation";
 import { KODE_AGENT_MODES, type KodeAgentMode } from "@/lib/kode-tools";
 import { slashEntries, type SlashEntry, type SlashSkill } from "@/lib/kode-commands";
 import { mentionEntries, type MentionEntry } from "@/lib/kode-mentions";
 import { loadUserCommands, pluginCommands, usePlugins, type UserCommand } from "@/lib/kode-plugins";
 import { removeStashed, stashDraft, useStash } from "@/lib/kode-stash";
-import { getDraft, getDraftChips, setDraft, setDraftChips } from "@/lib/kode-drafts";
+import { getDraft, getDraftChips, onDraftReplaced, setDraft, setDraftChips } from "@/lib/kode-drafts";
 import { fitImage, formatBytes } from "@/lib/kode-image-fit";
 import { annotationTitle, removeAnnotation, useAnnotations } from "@/lib/kode-annotations";
-import { cn } from "@/lib/utils";
-import { KodeReasoningPopover } from "./KodeReasoningPopover";
+import { cn, isOnScreen } from "@/lib/utils";
 import type { KodeEffort } from "@repo/ai/lib/kode";
 import { type AnyModelOption, ModelPickerPopover } from "./ModelPickerPopover";
 import { KodeModeMenu } from "./KodeModeMenu";
-import { useKeybinding } from "@/lib/kode-keybindings";
+import { keyLabel, useBindings, useKeybinding } from "@/lib/kode-keybindings";
+import { FILE_DRAG_TYPE, onAttachFile, onFocusMessageBox } from "@/lib/kode-panel";
+import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { SlashPicker } from "./SlashPicker";
-import { HoverInfo, HoverInfoProvider } from "@/components/ui/hover-info";
+import { keyText } from "@/lib/kode-keybindings";
 
 // An attachment staged in the input: a file part (image or text) + extracted
 // text for text files (sent to the model as context; images go as image_url).
+/** Every quiet control in the composer's bottom row. */
+export const composerButton =
+  "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-label text-muted-foreground transition-colors select-none row-hover hover:text-foreground data-[state=open]:bg-selected data-[state=open]:text-foreground";
+
 export type StagedAttachment = FileUIPart & { id: string; text?: string };
 
 /** Drag data type for a Kode chat dragged from the sidebar. */
@@ -169,7 +168,7 @@ function ChatContextMenu({
             // Keep the menu's type-to-select from eating keystrokes.
             onKeyDown={(e) => e.stopPropagation()}
             placeholder="Search chats"
-            className="w-full bg-transparent text-body outline-none placeholder:text-muted-foreground/60"
+            className="w-full bg-transparent text-body outline-none placeholder:text-faint"
           />
         </div>
         <DropdownMenuSeparator />
@@ -193,7 +192,7 @@ function ChatContextMenu({
             <p className="px-2 py-2 text-label text-muted-foreground">No chats match.</p>
           ) : null}
         </div>
-        <p className="px-2 pt-1.5 text-caption text-muted-foreground/80">
+        <p className="px-2 pt-1.5 text-caption text-faint">
           Tip: you can also drag a chat from the sidebar onto the message box.
         </p>
       </DropdownMenuSubContent>
@@ -255,10 +254,6 @@ type ChatInputProps = {
   // Agent permission mode (Ask / Auto / Plan / Design).
   mode?: KodeAgentMode;
   onModeChange?: (mode: KodeAgentMode) => void;
-  // Seed text into the input (e.g. when rewinding a message). The nonce lets the
-  // same text be re-seeded.
-  seedText?: string;
-  seedNonce?: number;
   /** Which thread this composer is for: each key keeps its own draft (lib/kode-drafts). */
   draftKey?: string;
   hideAgentMode?: boolean;
@@ -270,7 +265,7 @@ type ChatInputProps = {
   onDropChat?: (chat: DroppedChat) => Promise<StagedAttachment | null>;
   /** Recent chats offered under + → "Add a chat as context". */
   contextChats?: ContextChat[];
-  /** In a session: a shorter version of this composer. Toolbar keeps add, mic, and send. Model, permissions, reasoning, and context move to the banner. */
+  /** In a thread: starts one line high. */
   compact?: boolean;
   /** Extra control in the composer toolbar, before dictate and send (Kode: context meter). */
   trailing?: React.ReactNode;
@@ -285,11 +280,9 @@ type ChatInputProps = {
   onWebSearchToggle?: (enabled: boolean) => void;
   reasoningEnabled?: boolean;
   onReasoningToggle?: (enabled: boolean) => void;
-  /** Kode: this chat's reasoning and context window (see KodeReasoningPopover). */
+  /** Kode: this chat's reasoning and context window (the strip in the model picker). */
   chatReasoning?: KodeEffort | "off";
   chatContextWindow?: number | null;
-  /** Kode: the selected model's window when it isn't adjustable. */
-  resolvedContextWindow?: number | null;
   onChatReasoningChange?: (next: KodeEffort | "off") => void;
   onChatContextWindowChange?: (next: number) => void;
   /** Kode: this chat's Ultra switch (see kode-ultra.ts). */
@@ -389,7 +382,7 @@ function renderHighlightedTokens(
             key={key}
             // Colour only: a bolder weight would widen the text and push the
             // mirror out of line with the caret in the textarea underneath.
-            className="text-purple-600 dark:text-purple-400"
+            className="text-foreground"
           >
             {part}
           </span>,
@@ -398,7 +391,7 @@ function renderHighlightedTokens(
       }
     }
     nodes.push(
-      <span key={key} className="text-zinc-900 dark:text-foreground">
+      <span key={key} className="text-foreground">
         {part}
       </span>,
     );
@@ -413,13 +406,11 @@ export function ChatInput({
   models,
   modelId: controlledModelId,
   onModelChange,
-  placeholder = "Describe what you want to build…",
+  placeholder = "Ask anything, @ to mention files, / for commands",
   onSend,
   planTier = "free",
   mode = "ask",
   onModeChange,
-  seedText = "",
-  seedNonce = 0,
   draftKey,
   hideAgentMode = false,
   bottomBar,
@@ -439,7 +430,6 @@ export function ChatInput({
   onReasoningToggle,
   chatReasoning,
   chatContextWindow,
-  resolvedContextWindow,
   onChatReasoningChange,
   onChatContextWindowChange,
   chatUltra,
@@ -453,7 +443,8 @@ export function ChatInput({
   const { sendOnEnter } = useAppSettings();
   // ⌘⇧M (Settings → Keyboard shortcuts) opens the model picker.
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  useKeybinding("composer.modelPicker", () => setModelPickerOpen(true));
+  const { inFront, openSettings } = useKodeWorkspace();
+  useKeybinding("composer.modelPicker", () => (inFront ? setModelPickerOpen(true) : false));
   const [value, setValue] = useState(() => (draftKey ? getDraft<StagedAttachment>(draftKey).text : ""));
   // Why a file wasn't attached (too big, unreadable); clears on the next add.
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -625,8 +616,6 @@ export function ChatInput({
   }, []);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [bannerSlot, setBannerSlot] = useState<HTMLDivElement | null>(null);
-  const [fieldGrown, setFieldGrown] = useState(false);
 
   const [dropActive, setDropActive] = useState(false);
   // Notes from Annotate (selected text, browser elements); sent with the message.
@@ -642,10 +631,44 @@ export function ChatInput({
     }
     requestAnimationFrame(() => ref.current?.focus());
   };
+  /** Add a project file's contents as context; false when it isn't text. */
+  const attachProjectFile = async (path: string) => {
+    if (!projectRoot) return false;
+    try {
+      const content = await invoke<string>("kode_read_file", { root: projectRoot, path });
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      setAttachments((current) => [...current.filter((item) => item.filename !== path), { type: "file", id, mediaType: "text/plain", filename: path, url: "", text: content }]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** From the file tree, dragged or by its menu. A folder or picture goes in by name; the agent opens it itself. */
+  const addProjectPath = async (path: string, isDir: boolean) => {
+    if (isDir || !(await attachProjectFile(path))) setValue(`${value}${value && !/\s$/.test(value) ? " " : ""}${path}${isDir ? "/" : ""} `);
+    requestAnimationFrame(() => ref.current?.focus());
+  };
+  const latestAdd = useRef(addProjectPath);
+  latestAdd.current = addProjectPath;
+  useEffect(() => (inFront && projectRoot ? onAttachFile((path, isDir) => void latestAdd.current(path, isDir)) : undefined), [inFront, projectRoot]);
+  useEffect(() => {
+    if (!inFront) return;
+    return onFocusMessageBox(() => {
+      if (!isOnScreen(ref.current)) return false;
+      ref.current.focus();
+      return true;
+    });
+  }, [inFront]);
   const canDrop = (types: readonly string[]) =>
-    types.includes("Files") || (!!onDropChat && types.includes(KODE_CHAT_DRAG_TYPE));
+    types.includes("Files") || (!!projectRoot && types.includes(FILE_DRAG_TYPE)) || (!!onDropChat && types.includes(KODE_CHAT_DRAG_TYPE));
   const handleDrop = async (e: React.DragEvent) => {
     setDropActive(false);
+    const fileData = e.dataTransfer.getData(FILE_DRAG_TYPE);
+    if (fileData && projectRoot) {
+      e.preventDefault();
+      const { path, isDir } = JSON.parse(fileData) as { path: string; isDir: boolean };
+      return addProjectPath(path, isDir);
+    }
     const chatData = e.dataTransfer.getData(KODE_CHAT_DRAG_TYPE);
     if (chatData && onDropChat) {
       e.preventDefault();
@@ -722,17 +745,13 @@ export function ChatInput({
     const previousScroll = el.scrollTop;
     el.style.height = "0px";
     const full = el.scrollHeight;
-    const nextH = `${Math.min(full, compact ? 140 : 260)}px`;
+    const nextH = `${Math.min(full, compact ? 180 : 280)}px`;
     el.style.height = nextH;
     el.scrollTop = el.selectionEnd >= el.value.length ? el.scrollHeight : previousScroll;
     if (mirrorRef.current) {
       mirrorRef.current.style.height = nextH;
       mirrorRef.current.scrollTop = el.scrollTop;
     }
-    const style = getComputedStyle(el);
-    const line = Number.parseFloat(style.lineHeight) || 20;
-    const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom) || 0;
-    setFieldGrown(compact && full > line + padding + 4);
   }, [compact]);
 
   // The mirror re-renders after the textarea; keep their scroll in step.
@@ -740,22 +759,44 @@ export function ChatInput({
     if (mirrorRef.current && ref.current) mirrorRef.current.scrollTop = ref.current.scrollTop;
   }, [value]);
 
-  useEffect(() => {
-    if (seedNonce > 0) {
-      setValue(seedText);
-      requestAnimationFrame(() => {
-        ref.current?.focus();
-        resize();
-      });
-    }
-  }, [seedNonce, seedText, resize]);
+  // Text put in this thread's draft from outside (rewind, a review, a design).
+  useEffect(
+    () =>
+      onDraftReplaced((key) => {
+        if (key !== draftKeyRef.current) return;
+        setValue(getDraft(key).text);
+        requestAnimationFrame(() => {
+          ref.current?.focus();
+          resize();
+        });
+      }),
+    [resize],
+  );
 
   // Another thread's draft can be a different height.
   useEffect(() => {
     requestAnimationFrame(resize);
   }, [draftKey, resize]);
 
+  const dictation = useDictation({ value, setValue, field: ref, onWritten: () => requestAnimationFrame(resize) });
+  useKeybinding("composer.dictate", () => (inFront ? dictation.toggle() : false));
+  // A dictation belongs to the thread it was started in.
+  const stopDictation = dictation.cancel;
+  useEffect(() => stopDictation, [draftKey, stopDictation]);
+  // Sending while you talk waits for the last words.
+  const sendAfterDictation = useRef(false);
+  useEffect(() => {
+    if (dictation.state !== "idle" || !sendAfterDictation.current) return;
+    sendAfterDictation.current = false;
+    latestSubmit.current();
+  }, [dictation.state]);
+
   const submit = () => {
+    if (dictation.state !== "idle") {
+      sendAfterDictation.current = true;
+      void dictation.stop();
+      return;
+    }
     const typed = value.trim();
     const hasNotes = !canvasControls && annotations.length > 0;
     if ((!typed && attachments.length === 0 && !hasNotes && tokens.length === 0) || (loading && !queueWhileLoading)) return;
@@ -775,6 +816,8 @@ export function ChatInput({
     setSlashQuery(null);
     requestAnimationFrame(resize);
   };
+  const latestSubmit = useRef(submit);
+  latestSubmit.current = submit;
 
   /** Picking a folder opens it in the picker (`@src/`); a file is attached. */
   const handlePickMention = (entry: MentionEntry) => {
@@ -809,19 +852,7 @@ export function ChatInput({
     setMentionQuery(null);
     setMentionStartIndex(null);
 
-    // Attach the file's contents as a context attachment.
-    if (projectRoot) {
-      try {
-        const content = await invoke<string>("kode_read_file", { root: projectRoot, path });
-        const id = `att-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        setAttachments((current) => [
-          ...current,
-          { type: "file", id, mediaType: "text/plain", filename: path, url: "", text: content },
-        ]);
-      } catch {
-        // Unreadable file — leave it out.
-      }
-    }
+    await attachProjectFile(path);
     requestAnimationFrame(() => {
       const el = ref.current;
       if (el) {
@@ -1018,6 +1049,12 @@ export function ChatInput({
       setTokens((current) => current.slice(0, -1));
       return;
     }
+    if (e.key === "Escape" && dictation.state !== "idle") {
+      e.preventDefault();
+      e.stopPropagation();
+      dictation.toggle();
+      return;
+    }
     // ⌘S / Ctrl+S puts the draft aside for another chat.
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -1031,9 +1068,7 @@ export function ChatInput({
     // ⇧Tab cycles the Kode permission mode (like Claude Code).
     if (e.key === "Tab" && e.shiftKey && !hideAgentMode && onModeChange) {
       e.preventDefault();
-      const cycle = KODE_AGENT_MODES.filter((m) => m.id !== "design").map(
-        (m) => m.id,
-      );
+      const cycle = KODE_AGENT_MODES.map((m) => m.id);
       const index = mode ? cycle.indexOf(mode) : -1;
       onModeChange(cycle[(index + 1) % cycle.length] ?? cycle[0]);
       return;
@@ -1059,13 +1094,17 @@ export function ChatInput({
     onModelChange?.(nextModelId);
   };
 
+  const focusField = () =>
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      resize();
+    });
+
+  // The mirror and the field must wrap alike, so they share every text class.
+  const fieldText = cn("px-1.5 py-1 text-lead leading-[1.55] font-sans", compact ? "min-h-8 max-h-[180px]" : "min-h-[72px] max-h-[280px]");
+
   return (
-    <div className="w-full">
-      {topBar ? (
-        <div className="relative z-20 -mb-[2px] mx-10 flex items-start gap-2 rounded-t-[18px] border border-b-0 border-black/[0.08] bg-[#efeaf6] px-3.5 py-2.5 dark:border-white/[0.07] dark:bg-[#0d0d0f]">
-          {topBar}
-        </div>
-      ) : null}
+    <div className="@container/composer w-full">
       <div
         onDragOver={(e) => {
           if (!canDrop(e.dataTransfer.types)) return;
@@ -1077,176 +1116,98 @@ export function ChatInput({
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropActive(false);
         }}
         onDrop={(e) => void handleDrop(e)}
-        className={cn(
-          "liquid-glass-composer relative z-10 rounded-[28px] transition-shadow",
-          compact && "!backdrop-blur-2xl dark:!bg-black/55",
-          dropActive && "ring-2 ring-purple-500/50",
-        )}
+        className={cn("surface-composer relative z-10 rounded-3xl", dropActive && "border-ring")}
       >
-        <div className={compact ? "px-2.5 py-1.5" : "p-3.5"}>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            void addFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
-
-        {tokens.length > 0 ? (
-          <div className="mb-2 flex flex-wrap gap-1.5 px-1">
-            {tokens.map((token) => (
-              <span
-                key={token.id}
-                title={token.description}
-                className="flex items-center gap-1.5 rounded-full border border-purple-500/30 bg-purple-500/[0.1] py-0.5 pr-1 pl-2 text-label text-foreground/90"
-              >
-                {token.kind === "connector" ? (
-                  <img src={getConnectorLogoUrl(token.name)} alt="" className="size-3.5 shrink-0 object-contain" />
-                ) : token.kind === "skill" ? (
-                  <Box size={12} className="shrink-0 text-purple-400" />
-                ) : (
-                  <SlashCommandIcon size={12} />
-                )}
-                <span>{tokenLabel(token)}</span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${tokenLabel(token)}`}
-                  onClick={() => setTokens((current) => current.filter((t) => t.id !== token.id))}
-                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <X size={10} />
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {!canvasControls && annotations.length > 0 ? (
-          <div className="mb-2 flex flex-wrap gap-1.5 px-1">
-            {annotations.map((note) => (
-              <span
-                key={note.id}
-                title={note.note || "No note"}
-                className="flex max-w-full items-center gap-1.5 rounded-full border border-purple-500/25 bg-purple-500/[0.08] py-0.5 pr-1 pl-2 text-label"
-              >
-                <MessageSquarePlus size={11} className="shrink-0 text-purple-500" />
-                <span className="truncate text-foreground/80">{annotationTitle(note)}</span>
-                {note.note ? (
-                  <span className="max-w-40 truncate text-muted-foreground">· {note.note}</span>
-                ) : null}
-                <button
-                  type="button"
-                  aria-label="Remove note"
-                  onClick={() => removeAnnotation(note.id)}
-                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <X size={10} />
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {attachments.length > 0 ? (
-          <Attachments variant="inline" className="mb-2 px-1">
-            {attachments.map((att) => (
-              <Attachment
-                key={att.id}
-                data={att}
-                onRemove={() =>
-                  setAttachments((cur) => cur.filter((a) => a.id !== att.id))
-                }
-              >
-                <AttachmentPreview />
-                <AttachmentInfo />
-                <AttachmentRemove />
-              </Attachment>
-            ))}
-          </Attachments>
-        ) : null}
-
-        {attachError ? (
-          <div role="alert" className="flex items-start gap-2 px-3 pt-2 text-label text-danger">
-            <span className="min-w-0 flex-1">{attachError}</span>
-            <button
-              type="button"
-              onClick={() => setAttachError(null)}
-              className="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"
-              aria-label="Dismiss"
-            >
-              ×
-            </button>
-          </div>
-        ) : null}
-
-        {(webSearchEnabled || activeAgent) && (
-          <div className="flex flex-wrap items-center gap-1.5 px-2 pt-1 pb-1">
-            {activeAgent && (
-              <span
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-caption font-medium"
-                style={{
-                  backgroundColor: `${activeAgent.color}15`,
-                  border: `1px solid ${activeAgent.color}30`,
-                  color: activeAgent.color,
-                }}
-              >
-                {(() => {
-                  const IconComponent = getAgentIcon(activeAgent.id);
-                  return <IconComponent size={12} />;
-                })()}
-                <span>{activeAgent.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedAgentId(null)}
-                  className="ml-0.5 rounded-full p-0.5 kontinue-hover transition-colors cursor-pointer"
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            )}
-
-            {webSearchEnabled && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 dark:bg-purple-500/15 border border-purple-300 dark:border-purple-500/30 px-2.5 py-0.5 text-caption font-medium text-purple-700 dark:text-purple-200 shadow-[0_0_10px_rgba(168,85,247,0.1)]">
-                <Globe
-                  size={12}
-                  className="text-purple-600 dark:text-purple-300"
-                />
-                <span>Web search active</span>
-                <button
-                  type="button"
-                  onClick={toggleWebSearch}
-                  className="ml-0.5 rounded-full p-0.5 hover:bg-purple-200 dark:hover:bg-purple-500/25 text-purple-600 dark:text-purple-300 transition-colors cursor-pointer"
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Slash command / skill picker */}
-        {/* Only with matches: typing a path like " /usr" shouldn't open an empty box. */}
-        {slashQuery !== null && slashCandidates.length > 0 ? (
-          <SlashPicker
-            entries={slashCandidates}
-            activeIndex={slashActiveIndex}
-            onHoverIndex={setSlashActiveIndex}
-            onSelect={handleSelectSlash}
+        {/* Waiting for you: an approval, a question, a sign-in. */}
+        {topBar ? <div className="flex items-start gap-2 border-b border-edge px-4 py-3">{topBar}</div> : null}
+        <div className={compact ? "px-3 pt-2 pb-2.5" : "px-3.5 pt-3 pb-3"}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              void addFiles(e.target.files);
+              e.target.value = "";
+            }}
           />
-        ) : null}
 
-        {/* File mention menu */}
-        {mentionQuery !== null && mentionCandidates.length > 0 && (
-          <div className="absolute bottom-full left-4 z-50 mb-2 w-80 rounded-2xl liquid-glass-dropdown p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.6),0_0_20px_rgba(168,85,247,0.2)] border border-purple-500/30">
-            <div className="truncate px-2.5 py-1 text-micro font-semibold uppercase tracking-wider text-purple-300/80">
-              {mentionFolder ? `Files · ${mentionFolder}/` : "Files"}
+          {tokens.length > 0 || (!canvasControls && annotations.length > 0) || webSearchEnabled || activeAgent ? (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {tokens.map((token) => (
+                <Chip key={token.id} title={token.description} label={`Remove ${tokenLabel(token)}`} onRemove={() => setTokens((current) => current.filter((t) => t.id !== token.id))}>
+                  {token.kind === "connector" ? (
+                    <img src={getConnectorLogoUrl(token.name)} alt="" className="size-3.5 shrink-0 object-contain" />
+                  ) : token.kind === "skill" ? (
+                    <Box size={12} className="shrink-0" />
+                  ) : (
+                    <SlashCommandIcon size={12} />
+                  )}
+                  <span className="truncate">{tokenLabel(token)}</span>
+                </Chip>
+              ))}
+              {canvasControls
+                ? null
+                : annotations.map((note) => (
+                    <Chip key={note.id} title={note.note || "No note"} label="Remove note" onRemove={() => removeAnnotation(note.id)}>
+                      {note.kind === "element" && note.picture ? (
+                        <img src={note.picture} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
+                      ) : (
+                        <MessageSquarePlus size={12} className="shrink-0" />
+                      )}
+                      <span className="truncate">{annotationTitle(note)}</span>
+                      {note.note ? <span className="max-w-40 truncate text-muted-foreground">{note.note}</span> : null}
+                    </Chip>
+                  ))}
+              {activeAgent ? (
+                <Chip title={activeAgent.description} label={`Stop using ${activeAgent.name}`} onRemove={() => setSelectedAgentId(null)}>
+                  <Bot size={12} className="shrink-0" />
+                  <span className="truncate">{activeAgent.name}</span>
+                </Chip>
+              ) : null}
+              {webSearchEnabled ? (
+                <Chip label="Turn off web search" onRemove={toggleWebSearch}>
+                  <Globe size={12} className="shrink-0" />
+                  <span>Web search</span>
+                </Chip>
+              ) : null}
             </div>
-            <div className="space-y-0.5 max-h-72 overflow-y-auto">
-              {mentionCandidates.map((entry, idx) => {
-                const isSelected = idx === mentionActiveIndex;
-                const showParent = entry.parent && entry.parent !== mentionFolder;
-                return (
+          ) : null}
+          {attachments.length > 0 ? (
+            <Attachments variant="inline" className="mb-2">
+              {attachments.map((att) => (
+                <Attachment key={att.id} data={att} onRemove={() => setAttachments((cur) => cur.filter((a) => a.id !== att.id))}>
+                  <AttachmentPreview />
+                  <AttachmentInfo />
+                  <AttachmentRemove />
+                </Attachment>
+              ))}
+            </Attachments>
+          ) : null}
+          {attachError || dictation.error ? (
+            <div role="alert" className="mb-2 flex items-start gap-2 px-1.5 text-label text-danger">
+              <span className="min-w-0 flex-1">{[attachError, dictation.error].filter(Boolean).join(" ")}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAttachError(null);
+                  dictation.clearError();
+                }}
+                className="shrink-0 text-muted-foreground hover:text-foreground" aria-label="Dismiss">
+                <X size={12} />
+              </button>
+            </div>
+          ) : null}
+
+          {/* Only with matches: typing a path like " /usr" shouldn't open an empty box. */}
+          {slashQuery !== null && slashCandidates.length > 0 ? (
+            <SlashPicker entries={slashCandidates} activeIndex={slashActiveIndex} onHoverIndex={setSlashActiveIndex} onSelect={handleSelectSlash} />
+          ) : null}
+          {mentionQuery !== null && mentionCandidates.length > 0 ? (
+            <div className="surface-overlay absolute bottom-full left-0 z-50 mb-2 w-96 p-1.5">
+              {mentionFolder ? <p className="truncate px-2.5 py-1 font-mono text-caption text-faint">{mentionFolder}/</p> : null}
+              <div className="max-h-72 overflow-y-auto">
+                {mentionCandidates.map((entry, idx) => (
                   <button
                     key={entry.path}
                     type="button"
@@ -1255,798 +1216,283 @@ export function ChatInput({
                       handlePickMention(entry);
                     }}
                     onMouseEnter={() => setMentionActiveIndex(idx)}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
-                      isSelected
-                        ? "kontinue-menu-active font-medium"
-                        : "text-foreground hover:bg-purple-500/10",
-                    )}
+                    className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-body", idx === mentionActiveIndex ? "bg-selected" : "text-muted-foreground")}
                   >
-                    {entry.isDir ? (
-                      <Folder size={13} className="shrink-0 text-purple-400" />
-                    ) : (
-                      <FileText size={13} className="shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono">{entry.name}</span>
-                      {showParent ? (
-                        <span className="block truncate text-micro text-muted-foreground">{entry.parent}</span>
-                      ) : null}
-                    </span>
-                    {entry.isDir ? <ChevronRight size={12} className="shrink-0 text-muted-foreground" /> : null}
+                    {entry.isDir ? <Folder size={13} className="shrink-0 text-muted-foreground" /> : <FileText size={13} className="shrink-0 text-muted-foreground" />}
+                    <span className="shrink-0 truncate text-foreground">{entry.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-label text-faint">{entry.parent !== mentionFolder ? entry.parent : ""}</span>
+                    {entry.isDir ? <ChevronRight size={12} className="shrink-0 text-faint" /> : null}
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <div
-          className={cn(
-            compact &&
-              "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-1.5",
-            compact && (fieldGrown ? "items-end" : "items-center"),
-          )}
-        >
-        {/* Textarea with Highlight Mirror Overlay */}
-        <div
-          className={cn(
-            "relative w-full",
-            compact
-              ? "col-start-2 row-start-1 min-h-8 max-h-[140px]"
-              : "min-h-[64px] max-h-[260px]",
-          )}
-        >
-          <div
-            ref={mirrorRef}
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute inset-0 select-none overflow-hidden whitespace-pre-wrap break-words font-sans",
-              compact
-                ? "px-1 py-1.5 text-lead leading-5"
-                : "px-2.5 pt-1.5 text-[15px] leading-relaxed",
-            )}
-          >
-            {renderHighlightedTokens(
-              value,
-              installedProviders,
-              catalogProviders,
-            )}
-            {value.endsWith("\n") ? "\n " : ""}
-          </div>
-
-          <textarea
-            ref={ref}
-            value={value}
-            rows={1}
-            onChange={handleInputChange}
-            onPaste={(e) => {
-              // ⌘V a screenshot or copied files: attach them instead of pasting text.
-              const files = Array.from(e.clipboardData.files);
-              if (files.length === 0) return;
-              e.preventDefault();
-              void addFiles(files);
-            }}
-            onScroll={(e) => {
-              if (mirrorRef.current) {
-                mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
-              }
-            }}
-            // Clicks and arrow keys move the caret without an edit.
-            onSelect={(e) => syncPickers(e.currentTarget.value, e.currentTarget.selectionStart)}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            aria-label="Message Kode"
-            className={cn(
-              compact
-                // 20px lines + 6px padding keep one line at 32px with a caret
-                // the height of the text. No scrollbar: it would narrow the
-                // textarea but not the mirror, so lines would wrap differently.
-                ? "no-scrollbar relative z-10 h-8 min-h-8 max-h-[140px] w-full resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-lead leading-5 font-sans focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
-                : "no-scrollbar relative z-10 min-h-[64px] max-h-[260px] w-full resize-none bg-transparent px-2.5 pt-1.5 text-[15px] leading-relaxed font-sans focus:outline-none disabled:cursor-not-allowed disabled:opacity-55",
-              value.length > 0
-                ? "text-transparent caret-zinc-900 dark:caret-white"
-                : "text-zinc-900 dark:text-foreground placeholder:text-zinc-400 dark:placeholder:text-foreground/35",
-            )}
-          />
-        </div>
-
-        <div
-          className={cn(
-            compact
-              ? "contents"
-              : "mt-1.5 flex items-center justify-between gap-2",
-          )}
-        >
-          {/* Left: tools + model */}
-          {canvasControls ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* Attachment Button */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title="Attach reference image"
-                aria-label="Attach reference image"
-                className="flex size-7.5 items-center justify-center rounded-full liquid-glass-pill text-zinc-700 dark:text-foreground/70 hover:text-zinc-950 dark:hover:text-foreground cursor-pointer"
-              >
-                <Plus size={14} />
-              </button>
-
-              {/* Mode Toggle: [ Image | Video ] */}
-              <div className="inline-flex h-7.5 shrink-0 items-center gap-0.5 rounded-full p-0.5 liquid-glass-pill select-none border border-white/5">
-                <button
-                  type="button"
-                  onClick={() => canvasControls.onModeChange("image")}
-                  className={cn(
-                    "inline-flex h-6.5 items-center gap-1.5 rounded-full px-3 text-xs transition-all cursor-pointer",
-                    canvasControls.mode === "image"
-                      ? "bg-purple-500/15 border border-purple-500/50 text-white font-semibold shadow-[0_0_12px_rgba(168,85,247,0.35)]"
-                      : "border border-transparent text-zinc-600 dark:text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <ImageIcon
-                    size={12}
-                    className={
-                      canvasControls.mode === "image"
-                        ? "text-purple-400"
-                        : "text-muted-foreground"
-                    }
-                  />
-                  <span>Image</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => canvasControls.onModeChange("video")}
-                  className={cn(
-                    "inline-flex h-6.5 items-center gap-1.5 rounded-full px-3 text-xs transition-all cursor-pointer",
-                    canvasControls.mode === "video"
-                      ? "bg-purple-500/15 border border-purple-500/50 text-white font-semibold shadow-[0_0_12px_rgba(168,85,247,0.35)]"
-                      : "border border-transparent text-zinc-600 dark:text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Video
-                    size={12}
-                    className={
-                      canvasControls.mode === "video"
-                        ? "text-purple-400"
-                        : "text-muted-foreground"
-                    }
-                  />
-                  <span>Video</span>
-                </button>
+                ))}
               </div>
+            </div>
+          ) : null}
 
-              {/* Aspect Ratio Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex h-7.5 items-center gap-1.5 rounded-full liquid-glass-pill px-2.5 text-xs text-zinc-800 dark:text-foreground/80 cursor-pointer select-none border border-purple-500/35 bg-purple-500/10 shadow-[0_0_8px_rgba(168,85,247,0.15)] hover:border-purple-500/50 hover:bg-purple-500/15"
-                  >
-                    <Ratio size={12} className="text-purple-400" />
-                    <span className="font-semibold text-purple-200">
-                      {canvasControls.aspectRatio}
-                    </span>
-                    <ChevronDown size={11} className="text-purple-300 ml-0.5" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="start"
-                  side="top"
-                  sideOffset={8}
-                  className="w-36 p-1 rounded-2xl liquid-glass-dropdown"
-                >
-                  <div className="px-2 py-1 text-micro font-semibold uppercase tracking-wider text-purple-300/80">
-                    Aspect Ratio
-                  </div>
-                  {ASPECT_RATIOS.map((r) => {
-                    const isSelected = canvasControls.aspectRatio === r.value;
-                    return (
-                      <DropdownMenuItem
-                        key={r.value}
-                        onClick={() =>
-                          canvasControls.onAspectRatioChange(r.value)
-                        }
-                        className={cn(
-                          "justify-between text-xs font-medium cursor-pointer rounded-lg px-2.5 py-1.5 transition-colors",
-                          isSelected
-                            ? "kontinue-menu-active font-medium"
-                            : "text-foreground kontinue-hover",
-                        )}
-                      >
-                        <span>{r.label}</span>
-                        {isSelected && (
-                          <Check
-                            size={12}
-                            className="text-purple-400 shrink-0"
-                          />
-                        )}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuContent>
-              </DropdownMenu>
+          <div className={cn("relative w-full", compact ? "max-h-[180px]" : "max-h-[280px]")}>
+            <div ref={mirrorRef} aria-hidden="true" className={cn("pointer-events-none absolute inset-0 overflow-hidden break-words whitespace-pre-wrap select-none", fieldText)}>
+              {renderHighlightedTokens(value, installedProviders, catalogProviders)}
+              {value.endsWith("\n") ? "\n " : ""}
+            </div>
+            <textarea
+              ref={ref}
+              value={value}
+              rows={1}
+              onChange={handleInputChange}
+              onPaste={(e) => {
+                // ⌘V a screenshot or copied files: attach them instead of pasting text.
+                const files = Array.from(e.clipboardData.files);
+                if (files.length === 0) return;
+                e.preventDefault();
+                void addFiles(files);
+              }}
+              onScroll={(e) => {
+                if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
+              }}
+              // Clicks and arrow keys move the caret without an edit.
+              onSelect={(e) => syncPickers(e.currentTarget.value, e.currentTarget.selectionStart)}
+              onKeyDown={handleKeyDown}
+              placeholder={placeholder}
+              aria-label="Message"
+              className={cn(
+                // No scrollbar: it would narrow the field but not the mirror.
+                "no-scrollbar relative z-10 block w-full resize-none overflow-y-auto bg-transparent outline-none placeholder:text-faint",
+                fieldText,
+                value.length > 0 ? "text-transparent caret-foreground" : "text-foreground",
+              )}
+            />
+          </div>
 
-              {/* Model Picker Popover */}
-              <ModelPickerPopover
-                open={modelPickerOpen}
-                onOpenChange={setModelPickerOpen}
-                models={models}
-                selectedModelId={modelId}
-                onSelectModel={(selected) => {
-                  setModel(selected.id);
-                }}
-                onOpenSettings={onOpenConnectors}
-              />
-
-              {/* Video Duration (if mode === video) */}
-              {canvasControls.mode === "video" && (
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            {canvasControls ? (
+              <CanvasControls controls={canvasControls} onAttach={() => fileInputRef.current?.click()} />
+            ) : (
+              <div className="flex min-w-0 items-center gap-0.5">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex h-7.5 items-center gap-1.5 rounded-full liquid-glass-pill px-2.5 text-xs text-zinc-800 dark:text-foreground/80 cursor-pointer select-none border border-purple-500/35 bg-purple-500/10 shadow-[0_0_8px_rgba(168,85,247,0.15)] hover:border-purple-500/50 hover:bg-purple-500/15"
-                    >
-                      <Clock size={12} className="text-purple-400" />
-                      <span className="font-semibold text-purple-200">
-                        {formatDuration(canvasControls.duration ?? 5)}
-                      </span>
-                      <ChevronDown
-                        size={11}
-                        className="text-purple-300 ml-0.5"
-                      />
+                    <button type="button" aria-label="Add" title="Add files, commands and context" className={cn(composerButton, "w-7 justify-center px-0")}>
+                      <Plus size={16} strokeWidth={1.7} />
                     </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="start"
-                    side="top"
-                    sideOffset={8}
-                    className="w-32 p-1 rounded-2xl liquid-glass-dropdown"
-                  >
-                    <div className="px-2 py-1 text-micro font-semibold uppercase tracking-wider text-purple-300/80">
-                      Duration
-                    </div>
-                    {[5, 10, 15, 30].map((d) => {
-                      const isSelected = canvasControls.duration === d;
-                      return (
-                        <DropdownMenuItem
-                          key={d}
-                          onClick={() => canvasControls.onDurationChange?.(d)}
-                          className={cn(
-                            "justify-between text-xs font-medium cursor-pointer rounded-lg px-2.5 py-1.5 transition-colors",
-                            isSelected
-                              ? "kontinue-menu-active font-medium"
-                              : "text-foreground kontinue-hover",
-                          )}
-                        >
-                          <span>{formatDuration(d)}</span>
-                          {isSelected && (
-                            <Check
-                              size={12}
-                              className="text-purple-400 shrink-0"
-                            />
-                          )}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
-          ) : (
-            <div
-              className={cn(
-                "flex min-w-0 items-center gap-1",
-                compact && "col-start-1 row-start-1",
-              )}
-            >
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Add to chat"
-                    className={cn(
-                      "flex size-7.5 items-center justify-center rounded-full liquid-glass-pill text-zinc-700 dark:text-foreground/70 hover:text-zinc-950 dark:hover:text-foreground cursor-pointer",
-                    )}
-                  >
-                    <Plus size={14} />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="start"
-                  side="top"
-                  sideOffset={8}
-                  className="w-52"
-                >
-                  <DropdownMenuItem
-                    onClick={() => {
-                      // Commands go at the start; keep what's already written.
-                      // (This used to replace the whole draft with "/".)
-                      const next = value ? `/ ${value}` : "/";
-                      setValue(next);
-                      setSlashStart(0);
-                      setSlashQuery("");
-                      setSlashActiveIndex(0);
-                      requestAnimationFrame(() => {
-                        const el = ref.current;
-                        if (!el) return;
-                        el.focus();
-                        el.setSelectionRange(1, 1);
-                        resize();
-                      });
-                    }}
-                  >
-                    <SlashCommandIcon size={14} />
-                    <span>Commands</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <ImageIcon size={14} strokeWidth={1.25} />
-                    <span>Add files or photos</span>
-                  </DropdownMenuItem>
-                  {onDropChat && contextChats.length > 0 ? (
-                    <ChatContextMenu
-                      chats={contextChats}
-                      onPick={(chat) => void attachChat(chat)}
-                    />
-                  ) : null}
-                  {canvasControls ? null : (
-                    <StashMenu
-                      onUse={(text) => {
-                        setValue((prev) =>
-                          prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text,
-                        );
+                  <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-56">
+                    <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
+                      <Paperclip size={14} strokeWidth={1.5} />
+                      <span>Add files or photos</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        // Commands go at the start; keep what's already written.
+                        setValue(value ? `/ ${value}` : "/");
+                        setSlashStart(0);
+                        setSlashQuery("");
+                        setSlashActiveIndex(0);
                         requestAnimationFrame(() => {
                           ref.current?.focus();
+                          ref.current?.setSelectionRange(1, 1);
                           resize();
                         });
                       }}
-                    />
-                  )}
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>
-                      <Blocks size={14} strokeWidth={1.25} />
-                      <span>Connectors</span>
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent
-                      sideOffset={8}
-                      className="w-56 p-1.5"
                     >
-                      {(() => {
-                        const isConnected = (provider: string) =>
-                          Boolean(
-                            connectorsQuery?.some(
-                              (c) => c.provider === provider && c.connected,
-                            ),
-                          );
-                        const connected = CONNECTORS_CATALOG.filter((conn) =>
-                          isConnected(conn.provider),
-                        );
-                        const row = (
-                          conn: (typeof CONNECTORS_CATALOG)[number],
-                          linked: boolean,
-                        ) => (
+                      <SlashCommandIcon size={14} />
+                      <span>Commands and skills</span>
+                    </DropdownMenuItem>
+                    {onDropChat && contextChats.length > 0 ? <ChatContextMenu chats={contextChats} onPick={(chat) => void attachChat(chat)} /> : null}
+                    <StashMenu
+                      onUse={(text) => {
+                        setValue((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text));
+                        focusField();
+                      }}
+                    />
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger>
+                        <Blocks size={14} strokeWidth={1.5} />
+                        <span>Connectors</span>
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent sideOffset={8} className="w-56">
+                        {/* Only connected apps; connecting more is on the Plugins screen. */}
+                        {CONNECTORS_CATALOG.filter((conn) => connectorsQuery?.some((c) => c.provider === conn.provider && c.connected)).map((conn) => (
                           <DropdownMenuItem
                             key={conn.provider}
                             onClick={() => {
-                              if (linked) {
-                                addToken({
-                                  id: `connector:${conn.provider}`,
-                                  name: conn.provider,
-                                  description: conn.name,
-                                  kind: "connector",
-                                  connected: true,
-                                });
-                                requestAnimationFrame(() => ref.current?.focus());
-                              } else {
-                                const url = `https://chat.kontinueai.com/api/connectors/${conn.provider}/start`;
-                                void openUrl(url).catch(() => {
-                                  window.open(url, "_blank");
-                                });
-                              }
+                              addToken({ id: `connector:${conn.provider}`, name: conn.provider, description: conn.name, kind: "connector", connected: true });
+                              focusField();
                             }}
-                            className="group/conn gap-2.5 px-2 py-1.5"
                           >
-                            <img
-                              src={getConnectorLogoUrl(conn.provider)}
-                              alt=""
-                              className={cn(
-                                "size-4 shrink-0 object-contain",
-                                !linked &&
-                                  "opacity-60 group-data-[highlighted]/conn:opacity-100",
-                              )}
-                            />
-                            <span
-                              className={cn(
-                                "min-w-0 flex-1 truncate text-xs",
-                                !linked && "text-muted-foreground",
-                              )}
-                            >
-                              {conn.name}
-                            </span>
-                            {linked ? (
-                              <span
-                                title="Connected"
-                                className="size-1.5 shrink-0 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]"
-                              />
-                            ) : (
-                              <span className="text-caption text-muted-foreground/0 transition-colors group-data-[highlighted]/conn:text-muted-foreground">
-                                Connect
-                              </span>
-                            )}
+                            <img src={getConnectorLogoUrl(conn.provider)} alt="" className="size-4 shrink-0 object-contain" />
+                            <span className="min-w-0 flex-1 truncate">{conn.name}</span>
                           </DropdownMenuItem>
-                        );
-                        // Only connected apps; connecting more lives in Manage connectors.
-                        return connected.length > 0 ? (
-                          <>{connected.map((conn) => row(conn, true))}</>
-                        ) : (
-                          <p className="px-2 py-1.5 text-label text-muted-foreground">
-                            No apps connected yet.
-                          </p>
-                        );
-                      })()}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => onOpenConnectors?.()}
-                        className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        <Plug2 size={13} />
-                        <span>Manage connectors…</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                  {/* Kode: the agent searches the web itself and reasoning lives in the
-                  reasoning picker, so these toggles are Home-only. */}
-                  {hideAgentMode ? (
-                    <>
-                      <DropdownMenuItem
-                        onClick={toggleWebSearch}
-                        className={cn(
-                          "justify-between cursor-pointer rounded-lg px-2 py-1.5 transition-colors",
-                          webSearchEnabled
-                            ? "kontinue-menu-active font-medium"
-                            : "kontinue-hover",
-                        )}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Globe
-                            size={14}
-                            strokeWidth={1.25}
-                            className={
-                              webSearchEnabled
-                                ? "text-purple-400"
-                                : "text-foreground/70"
-                            }
-                          />
-                          <span>Web search</span>
-                        </div>
-                        {webSearchEnabled ? (
-                          <Check size={14} className="text-purple-400" />
-                        ) : (
-                          <span className="text-micro uppercase text-foreground/35 font-mono">
-                            Off
-                          </span>
-                        )}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={toggleReasoning}
-                        className={cn(
-                          "justify-between cursor-pointer rounded-lg px-2 py-1.5 transition-colors",
-                          reasoningEnabled
-                            ? "kontinue-menu-active font-medium"
-                            : "kontinue-hover",
-                        )}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Brain
-                            size={14}
-                            strokeWidth={1.25}
-                            className={
-                              reasoningEnabled
-                                ? "text-purple-400"
-                                : "text-foreground/70"
-                            }
-                          />
-                          <span>Thinking</span>
-                        </div>
-                        {reasoningEnabled ? (
-                          <Check size={14} className="text-purple-400" />
-                        ) : (
-                          <span className="text-micro uppercase text-foreground/35 font-mono">
-                            Off
-                          </span>
-                        )}
-                      </DropdownMenuItem>
-                    </>
-                  ) : null}
-                  {/* Agents (personas) are for the Kontinue chat; Kode is a coding agent. */}
-                  {hideAgentMode ? (
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>
-                      <Bot size={14} strokeWidth={1.25} />
-                      <span>Agents</span>
-                      {activeAgent && (
-                        <span className="ml-auto text-caption font-medium text-purple-400 truncate max-w-[80px]">
-                          {activeAgent.name}
-                        </span>
-                      )}
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent
-                      sideOffset={8}
-                      className="w-64 p-1"
-                    >
-                      <div className="px-2 py-1 text-micro font-semibold uppercase tracking-wider text-purple-300/80">
-                        Agents
-                      </div>
-                      <DropdownMenuSeparator />
+                        ))}
+                        {connectorsQuery?.some((c) => c.connected) ? <DropdownMenuSeparator /> : null}
+                        <DropdownMenuItem onClick={() => onOpenConnectors?.()}>
+                          <Plug2 size={14} strokeWidth={1.5} />
+                          <span>Manage connectors</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                    {/* Kode searches the web itself, has its own effort menu, and is one
+                        agent, so these three are for the Kontinue chat only. */}
+                    {hideAgentMode ? (
+                      <>
+                        <DropdownMenuItem onClick={toggleWebSearch}>
+                          <Globe size={14} strokeWidth={1.5} />
+                          <span className="flex-1">Web search</span>
+                          {webSearchEnabled ? <Check size={13} /> : null}
+                        </DropdownMenuItem>
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger>
+                            <Bot size={14} strokeWidth={1.5} />
+                            <span>Agents</span>
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent sideOffset={8} className="w-72">
+                            {[{ id: null, name: "No agent", description: "The assistant as it is" }, ...AGENTS].map((agent) => {
+                              const Icon = agent.id ? getAgentIcon(agent.id) : Bot;
+                              return (
+                                <DropdownMenuItem key={agent.id ?? "none"} onClick={() => setSelectedAgentId(agent.id)} className="items-start py-2">
+                                  <Icon size={14} className="mt-0.5 shrink-0" />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-foreground">{agent.name}</span>
+                                    <span className="line-clamp-2 text-label text-muted-foreground">{agent.description}</span>
+                                  </span>
+                                  {selectedAgentId === agent.id ? <Check size={13} className="mt-0.5 shrink-0" /> : null}
+                                </DropdownMenuItem>
+                              );
+                            })}
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      </>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {hideAgentMode ? (
+                  <button
+                    type="button"
+                    onClick={toggleReasoning}
+                    aria-pressed={reasoningEnabled}
+                    title={reasoningEnabled ? "Thinks before it answers. Click to turn off." : "Answers right away. Click to let it think first."}
+                    className={cn(composerButton, reasoningEnabled && "text-foreground")}
+                  >
+                    <Brain size={14} strokeWidth={1.6} />
+                    <span className="@max-[26rem]/composer:hidden">Thinking {reasoningEnabled ? "on" : "off"}</span>
+                  </button>
+                ) : (
+                  <KodeModeMenu mode={mode} onModeChange={onModeChange} />
+                )}
+              </div>
+            )}
 
-                      <DropdownMenuItem
-                        onClick={() => setSelectedAgentId(null)}
-                        className={cn(
-                          "justify-between cursor-pointer rounded-lg px-2 py-1.5 transition-colors",
-                          selectedAgentId === null
-                            ? "kontinue-menu-active font-medium"
-                            : "kontinue-hover",
-                        )}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Bot
-                            size={14}
-                            strokeWidth={1.25}
-                            className={
-                              selectedAgentId === null
-                                ? "text-purple-400 shrink-0"
-                                : "text-muted-foreground shrink-0"
-                            }
-                          />
-                          <span className="font-normal text-xs">
-                            Standard Assistant
-                          </span>
-                        </div>
-                        {selectedAgentId === null && (
-                          <Check
-                            size={12}
-                            className="text-purple-400 shrink-0"
-                          />
-                        )}
-                      </DropdownMenuItem>
-
-                      <DropdownMenuSeparator />
-
-                      <HoverInfoProvider>
-                      {AGENTS.map((agent) => {
-                        const isSelected = selectedAgentId === agent.id;
-                        const IconComponent = getAgentIcon(agent.id);
-                        return (
-                          <HoverInfo key={agent.id} title={agent.name} description={agent.description} icon={<IconComponent size={13} />}>
-                          <DropdownMenuItem
-                            onClick={() => setSelectedAgentId(agent.id)}
-                            className={cn(
-                              "justify-between items-start py-2 cursor-pointer rounded-lg px-2 transition-colors",
-                              isSelected
-                                ? "kontinue-menu-active font-medium"
-                                : "kontinue-hover",
-                            )}
-                          >
-                            <div className="flex items-start gap-2.5 min-w-0 pr-2">
-                              <div
-                                className="size-5 rounded flex items-center justify-center shrink-0 mt-0.5"
-                                style={{
-                                  backgroundColor: `${agent.color}25`,
-                                  color: agent.color,
-                                }}
-                              >
-                                <IconComponent size={12} />
-                              </div>
-                              <div className="space-y-0.5 min-w-0">
-                                <span
-                                  className={cn(
-                                    "font-medium text-xs block truncate",
-                                    isSelected
-                                      ? "text-purple-100"
-                                      : "text-foreground",
-                                  )}
-                                >
-                                  {agent.name}
-                                </span>
-                                <p
-                                  className={cn(
-                                    "text-caption leading-tight line-clamp-1",
-                                    isSelected
-                                      ? "text-purple-300/80"
-                                      : "text-muted-foreground",
-                                  )}
-                                >
-                                  {agent.description}
-                                </p>
-                              </div>
-                            </div>
-                            {isSelected && (
-                              <Check
-                                size={12}
-                                className="text-purple-400 shrink-0 mt-1"
-                              />
-                            )}
-                          </DropdownMenuItem>
-                          </HoverInfo>
-                        );
-                      })}
-                      </HoverInfoProvider>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                  ) : null}
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              {(() => {
-                const controls = (
-                  <>
-              {/* Model Picker Popover (supports both Home AVAILABLE_MODELS and Kode KODE_MODELS) */}
+            <div className="flex min-w-0 items-center gap-0.5">
+              {canvasControls?.credits !== undefined ? <span className="tnum px-2 text-label text-muted-foreground">{canvasControls.credits} credits</span> : null}
               <ModelPickerPopover
                 open={modelPickerOpen}
                 onOpenChange={setModelPickerOpen}
                 models={models}
                 selectedModelId={modelId}
-                onSelectModel={(selected) => {
-                  setModel(selected.id);
-                }}
-                onOpenSettings={onOpenConnectors}
+                onSelectModel={(selected) => setModel(selected.id)}
+                onOpenSettings={() => openSettings("providers")}
+                onClosed={() => ref.current?.focus()}
+                align="end"
                 // Kode surface: plan locks, usage hints and Fast mode.
-                kodePlan={!hideAgentMode ? planTier : undefined}
-              />
-
-              {/* Execution mode (Kode) */}
-              {!hideAgentMode && <KodeModeMenu mode={mode} onModeChange={onModeChange} />}
-
-              {/* Reasoning / Thinking: Popover in Kode (matching Image 1), Toggle in Home */}
-              {!hideAgentMode ? (
-                <KodeReasoningPopover
-                  modelId={modelId}
-                  modelName={models?.find((m) => m.id === modelId)?.name}
-                  reasoning={chatReasoning}
-                  contextWindow={chatContextWindow}
-                  resolvedWindow={resolvedContextWindow}
-                  onReasoningChange={onChatReasoningChange}
-                  onContextWindowChange={onChatContextWindowChange}
-                  ultra={chatUltra}
-                  onUltraChange={onChatUltraChange}
-                  reasoningEnabled={reasoningEnabled}
-                  onReasoningToggle={onReasoningToggle}
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={toggleReasoning}
-                  aria-label={`Thinking ${reasoningEnabled ? "enabled" : "disabled"}`}
-                  title={
-                    reasoningEnabled
-                      ? "Thinking is ON (Click to disable)"
-                      : "Thinking is OFF (Click to enable)"
-                  }
-                  className={cn(
-                    "flex h-7 items-center gap-1.5 rounded-full px-3 text-xs transition-all cursor-pointer select-none",
-                    reasoningEnabled
-                      ? "kontinue-capsule font-medium text-purple-900 dark:text-purple-100"
-                      : "liquid-glass-pill text-zinc-700 dark:text-foreground/70 hover:text-zinc-950 dark:hover:text-foreground",
-                  )}
-                >
-                  <Brain
-                    size={13}
-                    className={cn(
-                      "transition-colors",
-                      reasoningEnabled
-                        ? "text-purple-600 dark:text-purple-300"
-                        : "text-muted-foreground",
-                    )}
-                  />
-                  <span>Thinking</span>
-                  <span
-                    className={cn(
-                      "text-micro font-mono uppercase tracking-wider font-bold",
-                      reasoningEnabled
-                        ? "text-purple-700 dark:text-purple-300"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    {reasoningEnabled ? "On" : "Off"}
-                  </span>
-                </button>
-              )}
-                  </>
-                );
-                if (compact) {
-                  return bannerSlot
-                    ? createPortal(
-                        // Keyed by mode and model: when the chips change width the old
-                        // ones are replaced, not moved. macOS WebKit didn't repaint the
-                        // area a moved chip left, which drew a second "High · 256k" and
-                        // scattered pills after picking a model. No transitions either:
-                        // the pill styles overridden here would animate in and out.
-                        <div key={`${mode ?? "none"}:${modelId}`} className="flex min-w-0 flex-1 items-center gap-1 [&_button]:!h-6 [&_button]:!rounded-md [&_button]:!border-transparent [&_button]:!bg-transparent [&_button]:!bg-none [&_button]:!px-1 [&_button]:!text-caption [&_button]:!font-normal [&_button]:!shadow-none [&_button]:!transition-none">
-                          {controls}
-                          <div className="ml-auto shrink-0">{trailing}</div>
-                        </div>,
-                        bannerSlot,
-                      )
-                    : null;
+                kodePlan={!hideAgentMode && !canvasControls ? planTier : undefined}
+                tuning={
+                  !hideAgentMode && !canvasControls && chatReasoning && onChatReasoningChange && onChatContextWindowChange
+                    ? {
+                        reasoning: chatReasoning,
+                        contextWindow: chatContextWindow ?? null,
+                        onReasoningChange: (next) => {
+                          onChatReasoningChange(next);
+                          onReasoningToggle?.(next !== "off");
+                        },
+                        onContextWindowChange: onChatContextWindowChange,
+                        ultra: chatUltra,
+                        onUltraChange: onChatUltraChange,
+                      }
+                    : undefined
                 }
-                return controls;
-              })()}
-            </div>
-          )}
-
-          {/* Right: context, dictate + send */}
-          <div
-            className={cn(
-              "flex items-center gap-1.5",
-              compact && "col-start-3 row-start-1",
-            )}
-          >
-            {canvasControls?.credits !== undefined && (
-              <span className="text-xs text-muted-foreground font-medium px-1.5">
-                {canvasControls.credits} credits
-              </span>
-            )}
-            {!compact ? trailing : null}
-            <DictateButton
-              onText={(text) => {
-                setValue((prev) =>
-                  prev.trim() ? `${prev.trimEnd()} ${text}` : text,
-                );
-                requestAnimationFrame(() => {
-                  ref.current?.focus();
-                  resize();
-                });
-              }}
-            />
-            {loading && queueWhileLoading && canSend ? (
+              />
+              {trailing}
+              <DictateButton dictation={dictation} />
+              {loading && queueWhileLoading && canSend ? (
+                <button type="button" onClick={submit} aria-label="Queue message" title="Sends when the agent finishes this step (Enter)" className="btn-quiet ml-1 grid size-7 place-items-center rounded-full">
+                  <ArrowUp size={14} strokeWidth={2.2} />
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={submit}
-                aria-label="Queue message"
-                title="Queue: sends when Kode finishes this step (Enter)"
-                className="kontinue-3d flex size-7.5 cursor-pointer items-center justify-center rounded-full text-foreground/80 hover:text-foreground"
+                onClick={loading ? onStop : submit}
+                disabled={loading ? !onStop : !canSend}
+                aria-label={loading ? "Stop" : "Send"}
+                title={loading ? "Stop" : "Send"}
+                className="btn-primary ml-1 grid size-7 shrink-0 place-items-center rounded-full disabled:cursor-default disabled:opacity-30"
               >
-                <ArrowUp size={15} strokeWidth={2.5} />
+                {loading ? <Square size={10} fill="currentColor" strokeWidth={0} /> : <ArrowUp size={15} strokeWidth={2.2} />}
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={loading ? onStop : submit}
-              disabled={loading ? !onStop : !canSend}
-              aria-label={loading ? "Stop" : "Send"}
-              className="flex size-7.5 items-center justify-center rounded-full transition-all duration-150
-              disabled:cursor-not-allowed disabled:opacity-30
-              bg-purple-600 dark:bg-purple-600 text-white shadow-[0_4px_14px_rgba(147,51,234,0.35),inset_0_1px_1px_rgba(255,255,255,0.3)]
-              enabled:hover:bg-purple-500 enabled:hover:shadow-[0_6px_20px_rgba(147,51,234,0.45)] enabled:hover:scale-105 enabled:active:scale-95 cursor-pointer"
-            >
-              {loading ? (
-                <Square
-                  size={13}
-                  strokeWidth={2.5}
-                  className="fill-current text-white"
-                />
-              ) : (
-                <ArrowUp size={16} strokeWidth={2.5} />
-              )}
-            </button>
+            </div>
           </div>
         </div>
-        </div>
-        </div>
       </div>
-      {compact || bottomBar ? (
-        <div className="relative z-20 -mt-[2px] mx-10 flex items-center justify-between gap-1.5 rounded-b-[16px] border border-t-0 border-black/[0.08] bg-[#efeaf6] px-1.5 py-0.5 dark:border-white/[0.07] dark:bg-[#0d0d0f]">
-          {compact ? (
-            <div
-              ref={setBannerSlot}
-              className="flex min-w-0 flex-1 items-center"
-            />
-          ) : (
-            bottomBar
-          )}
-        </div>
+      {bottomBar ? <div className="flex min-h-7 items-center gap-1 px-2 pt-1.5">{bottomBar}</div> : null}
+    </div>
+  );
+}
+
+/** Something added to the message, with its own remove button. */
+function Chip({ children, title, label, onRemove }: { children: ReactNode; title?: string; label: string; onRemove: () => void }) {
+  return (
+    <span title={title} className="flex h-6 max-w-full items-center gap-1.5 rounded-lg bg-selected pr-1 pl-2 text-label">
+      {children}
+      <button type="button" aria-label={label} onClick={onRemove} className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground hover:text-foreground">
+        <X size={11} />
+      </button>
+    </span>
+  );
+}
+
+function CanvasControls({ controls, onAttach }: { controls: CanvasControlsProps; onAttach: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-0.5">
+      <button type="button" onClick={onAttach} title="Add a reference image" aria-label="Add a reference image" className={cn(composerButton, "w-7 justify-center px-0")}>
+        <Plus size={16} strokeWidth={1.7} />
+      </button>
+      {(["image", "video"] as const).map((mode) => (
+        <button key={mode} type="button" aria-pressed={controls.mode === mode} onClick={() => controls.onModeChange(mode)} className={cn(composerButton, controls.mode === mode && "bg-selected text-foreground")}>
+          {mode === "image" ? <ImageIcon size={13} /> : <Video size={13} />}
+          {mode === "image" ? "Image" : "Video"}
+        </button>
+      ))}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className={composerButton} title="Shape">
+            <Ratio size={13} />
+            {controls.aspectRatio}
+            <ChevronDown size={11} />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-40">
+          {ASPECT_RATIOS.map((ratio) => (
+            <DropdownMenuItem key={ratio.value} onClick={() => controls.onAspectRatioChange(ratio.value)}>
+              <span className="flex-1">{ratio.label}</span>
+              {controls.aspectRatio === ratio.value ? <Check size={13} /> : null}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {controls.mode === "video" ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className={composerButton} title="Length">
+              <Clock size={13} />
+              {formatDuration(controls.duration ?? 5)}
+              <ChevronDown size={11} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-32">
+            {[5, 10, 15, 30].map((seconds) => (
+              <DropdownMenuItem key={seconds} onClick={() => controls.onDurationChange?.(seconds)}>
+                <span className="flex-1">{formatDuration(seconds)}</span>
+                {controls.duration === seconds ? <Check size={13} /> : null}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       ) : null}
     </div>
   );
@@ -2059,12 +1505,12 @@ function StashMenu({ onUse }: { onUse: (text: string) => void }) {
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
-        <Archive size={14} strokeWidth={1.25} />
+        <Archive size={14} strokeWidth={1.5} />
         <span>Stashed drafts</span>
-        <span className="ml-auto text-caption font-medium text-purple-400">{stash.length}</span>
+        <span className="ml-auto text-caption font-medium text-foreground">{stash.length}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent sideOffset={8} className="max-h-80 w-72 overflow-y-auto p-1.5">
-        <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">⌘S stashes what you're typing.</p>
+        <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{keyText("⌘S")} stashes what you're typing.</p>
         {stash.map((item) => (
           <DropdownMenuItem
             key={item.id}
@@ -2093,7 +1539,7 @@ function StashMenu({ onUse }: { onUse: (text: string) => void }) {
                 e.stopPropagation();
                 removeStashed(item.id);
               }}
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-rose-400"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-danger"
             >
               <X size={12} />
             </button>
@@ -2104,100 +1550,44 @@ function StashMenu({ onUse }: { onUse: (text: string) => void }) {
   );
 }
 
-/** Mic button: record → transcribe on the server → append to the input. */
-function DictateButton({ onText }: { onText: (text: string) => void }) {
-  const [state, setState] = useState<"idle" | "recording" | "transcribing">(
-    "idle",
-  );
-  const [seconds, setSeconds] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const recorderRef = useRef<Recorder | null>(null);
-  const timerRef = useRef<number | null>(null);
-
-  const clearTimer = () => {
-    if (timerRef.current !== null) window.clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
-
-  const stop = async () => {
-    const recorder = recorderRef.current;
-    recorderRef.current = null;
-    clearTimer();
-    if (!recorder) return;
-    setState("transcribing");
-    try {
-      const text = await transcribe(await recorder.stop());
-      if (text) onText(text);
-      else setError("Didn't catch any speech.");
-    } catch (err) {
-      setError(
-        typeof err === "string"
-          ? err
-          : err instanceof Error
-            ? err.message
-            : "Couldn't transcribe that.",
-      );
-    } finally {
-      setState("idle");
-    }
-  };
-
-  const start = async () => {
-    setError(null);
-    try {
-      recorderRef.current = await startRecording();
-      setSeconds(0);
-      setState("recording");
-      const startedAt = Date.now();
-      timerRef.current = window.setInterval(() => {
-        const elapsed = Date.now() - startedAt;
-        setSeconds(Math.floor(elapsed / 1000));
-        if (elapsed >= MAX_DICTATION_MS) void stop();
-      }, 250);
-    } catch {
-      setError(
-        "Microphone access is blocked. Allow it in System Settings → Privacy → Microphone.",
-      );
-    }
-  };
-
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearInterval(timerRef.current);
-      recorderRef.current?.cancel();
-    },
-    [],
-  );
-
-  const recording = state === "recording";
+/** Talk instead of typing: the words appear in the message as you speak. */
+function DictateButton({ dictation }: { dictation: ReturnType<typeof useDictation> }) {
+  const keys = keyLabel(useBindings()["composer.dictate"] ?? "");
+  const { state, live, seconds } = dictation;
+  const listening = state === "listening";
   return (
     <button
+      ref={dictation.meter}
       type="button"
-      title={error ?? (recording ? "Stop and transcribe" : "Dictate")}
-      aria-label={recording ? "Stop dictation" : "Dictate"}
-      disabled={state === "transcribing"}
-      onClick={() => void (recording ? stop() : start())}
+      title={listening ? `${live ? "Listening" : "Recording, the words appear when you stop"}. Stop (Esc)` : `Dictate${keys ? ` (${keys})` : ""}`}
+      aria-label={state === "idle" ? "Dictate" : "Stop dictation"}
+      aria-pressed={state !== "idle"}
+      disabled={state === "finishing"}
+      onClick={dictation.toggle}
       className={cn(
-        "flex shrink-0 cursor-pointer items-center justify-center rounded-full p-0 transition-colors",
-        recording ? "h-8 w-auto gap-1 px-2" : "aspect-square size-8",
-        recording
-          ? "bg-rose-500/15 text-rose-500 ring-1 ring-rose-500/40"
-          : error
-            ? "liquid-glass-pill text-amber-500"
-            : "liquid-glass-pill text-zinc-700 hover:text-zinc-950 dark:text-foreground/70 dark:hover:text-foreground",
+        composerButton,
+        state === "idle" || state === "starting" ? "w-7 justify-center px-0 @max-[18rem]/composer:hidden" : "bg-danger/12 text-danger hover:text-danger",
       )}
     >
-      {state === "transcribing" ? (
+      {state === "starting" ? (
         <Loader2 size={14} className="animate-spin" />
-      ) : recording ? (
+      ) : state === "idle" ? (
+        <Mic size={14} strokeWidth={1.7} />
+      ) : (
         <>
-          <span className="size-2 animate-pulse rounded-full bg-rose-500" />
+          <span className="flex h-3.5 items-center gap-0.5" aria-hidden="true">
+            {[0.55, 1, 0.75, 0.4].map((reach) => (
+              <span
+                key={reach}
+                className="w-0.5 rounded-full bg-danger transition-[height] duration-100"
+                style={{ height: listening ? `calc(3px + var(--level, 0) * ${reach * 11}px)` : "3px" }}
+              />
+            ))}
+          </span>
           <span className="font-mono text-caption tabular-nums">
             {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
           </span>
         </>
-      ) : (
-        <Mic size={15} />
       )}
     </button>
   );

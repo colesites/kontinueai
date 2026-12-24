@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { CircleCheck, Loader2 } from "lucide-react";
+import { MessageResponse } from "@/components/ai-elements/message";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { closeUpdateDialog, installUpdate, restartToUpdate, startUpdateChecks, useUpdater } from "@/lib/updater";
 
 const secondary =
-  "kontinue-3d flex h-8 cursor-pointer items-center rounded-full px-4 text-label text-foreground/85 hover:text-foreground";
-const primary = "kontinue-3d-primary flex h-8 cursor-pointer items-center rounded-full px-4 text-label font-medium";
+  "btn-quiet flex h-8 items-center rounded-lg px-3 text-label font-medium";
+const primary = "btn-primary flex h-8 items-center rounded-lg px-3 text-label font-medium";
 
 export function UpdateDialog() {
   const { state, open } = useUpdater();
@@ -34,35 +35,35 @@ export function UpdateDialog() {
         <DialogBody>
           {state.status === "checking" || state.status === "idle" ? (
             <p className="flex items-center gap-2 text-body text-muted-foreground">
-              <Loader2 size={14} className="animate-spin" /> Checking for updates…
+              <Loader2 size={14} className="animate-spin" /> Checking for updates
             </p>
           ) : state.status === "current" ? (
             <p className="flex items-center gap-2 text-body text-muted-foreground">
-              <CircleCheck size={15} className="text-emerald-500" /> You're up to date.
+              <CircleCheck size={15} className="text-success" /> You're up to date.
             </p>
           ) : state.status === "available" ? (
             state.notes ? (
-              <div className="max-h-56 overflow-y-auto whitespace-pre-wrap text-label leading-relaxed text-muted-foreground">
-                {state.notes}
+              <div className="markdown-small max-h-64 overflow-y-auto text-body text-muted-foreground">
+                <MessageResponse>{state.notes}</MessageResponse>
               </div>
             ) : (
               <p className="text-body text-muted-foreground">A new version is ready to download.</p>
             )
           ) : state.status === "downloading" ? (
             <div className="space-y-2">
-              <p className="text-label text-muted-foreground">
-                Downloading{state.progress !== null ? ` · ${Math.round(state.progress * 100)}%` : "…"}
+              <p className="tnum text-body text-muted-foreground">
+                Downloading{state.progress !== null ? ` ${Math.round(state.progress * 100)}%` : ""}
               </p>
-              <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
+              <div className="h-1 overflow-hidden rounded-full bg-hover">
                 <div
-                  className="h-full rounded-full bg-purple-500 transition-[width] duration-300"
+                  className="h-full rounded-full bg-foreground transition-[width] duration-300"
                   style={{ width: `${Math.round((state.progress ?? 0.1) * 100)}%` }}
                 />
               </div>
             </div>
           ) : state.status === "ready" ? (
             <p className="text-body text-muted-foreground">
-              Version {state.version} is installed. Restart Kontinue AI to start using it. Running agents will stop.
+              Restart to use version {state.version}. Agents that are running will stop.
             </p>
           ) : (
             <p className="text-body text-muted-foreground">{state.message}</p>

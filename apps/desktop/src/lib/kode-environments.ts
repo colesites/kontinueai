@@ -3,9 +3,14 @@
 import { useSyncExternalStore } from "react";
 
 export type EnvVariable = { name: string; value: string };
+/** A command you run often, one click away in the Environment panel. */
+export type ProjectScript = { name: string; command: string };
 export type KodeEnvironment = {
   name?: string;
   variables: EnvVariable[];
+  scripts?: ProjectScript[];
+  /** Runs in every new worktree before an agent starts there. */
+  setup?: string;
   /** Kode settings that override the global ones for this folder (kode-scoped-settings). */
   settings?: Record<string, unknown>;
 };
@@ -25,6 +30,8 @@ function load(): Record<string, KodeEnvironment> {
 // Shared empty value: useSyncExternalStore needs the same object back on every
 // read, or React re-renders forever.
 const EMPTY_ENVIRONMENT: KodeEnvironment = Object.freeze({ variables: [] }) as KodeEnvironment;
+
+export const hasEnvironment = (path: string): boolean => path in store;
 
 export function getEnvironment(path: string | null): KodeEnvironment {
   return (path && store[path]) || EMPTY_ENVIRONMENT;
@@ -57,5 +64,18 @@ export function useEnvironment(path: string | null): KodeEnvironment {
     },
     () => getEnvironment(path),
     () => getEnvironment(path),
+  );
+}
+
+/** Some project has a setup command. */
+export function useAnySetup(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    () => Object.values(store).some((environment) => !!environment.setup?.trim()),
   );
 }

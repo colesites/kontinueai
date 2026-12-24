@@ -5,32 +5,16 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { KODE_MODELS } from "@repo/ai/lib/kode";
+import { Segmented, Select } from "@/components/settings/settings-ui";
 import { cn } from "@/lib/utils";
+import { KODE_AGENT_MODES } from "@/lib/kode-tools";
 import type { ScopedSettings } from "@/lib/kode-scoped-settings";
+import { keyText } from "@/lib/kode-keybindings";
 
 export type ScopeTarget = "environment" | "project";
 
-const MODE_OPTIONS = [
-  ["supervised", "Supervised"],
-  ["auto_edits", "Auto edits"],
-  ["auto", "Auto"],
-  ["full_access", "Full access"],
-  ["plan", "Plan"],
-] as const;
+const MODE_OPTIONS = KODE_AGENT_MODES.map((mode) => [mode.id, mode.label] as const);
 const EFFORT_OPTIONS = ["off", "low", "medium", "high", "xhigh", "max"] as const;
-
-function Select({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: readonly (readonly [string, string])[] }) {
-  return (
-    <select value={value} onChange={(event) => onChange(event.target.value)} className="kontinue-3d h-8 max-w-[55%] cursor-pointer rounded-full bg-transparent px-3 text-label text-foreground outline-none">
-      <option value="">Use global</option>
-      {options.map(([id, label]) => (
-        <option key={id} value={id}>
-          {label}
-        </option>
-      ))}
-    </select>
-  );
-}
 
 export function ScopedSettingsPanel({
   value,
@@ -51,46 +35,43 @@ export function ScopedSettingsPanel({
     else next[key] = parse(raw);
     onChange(next);
   };
-  const row = "flex items-center justify-between gap-3 py-1.5 text-body";
+  const rows: { label: string; key: keyof ScopedSettings; options: readonly (readonly [string, string])[]; parse: (raw: string) => unknown }[] = [
+    { label: "Model", key: "defaultKodeModel", options: KODE_MODELS.map((m) => [m.id, m.name] as const), parse: (raw) => raw },
+    { label: "Permissions", key: "defaultKodeMode", options: MODE_OPTIONS, parse: (raw) => raw },
+    { label: "Reasoning", key: "kodeReasoning", options: EFFORT_OPTIONS.map((e) => [e, e === "xhigh" ? "Extra high" : e[0].toUpperCase() + e.slice(1)] as const), parse: (raw) => raw },
+    { label: "Fast mode", key: "kodeFastMode", options: [["true", "On"], ["false", "Off"]], parse: (raw) => raw === "true" },
+    { label: "Send with", key: "sendOnEnter", options: [["true", "Enter"], ["false", keyText("⌘ Enter")]], parse: (raw) => raw === "true" },
+  ];
   return (
-    <div className="kontinue-3d mt-3 rounded-[16px]">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left">
-        <span className="min-w-0 flex-1">
-          <span className="block text-body font-medium">Kode settings for this folder</span>
-          <span className="block text-label text-muted-foreground">{count === 0 ? "Same as Settings" : `${count} override${count === 1 ? "" : "s"} · ${target === "project" ? "in .kode/settings.json" : "on this Mac"}`}</span>
-        </span>
-        <ChevronRight size={14} className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+    <div className="rounded-xl border border-edge">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex h-11 w-full items-center gap-2 px-3.5 text-left text-body">
+        <ChevronRight size={13} className={cn("shrink-0 text-faint transition-transform", open && "rotate-90")} />
+        <span className="flex-1">Kode in this folder</span>
+        <span className="text-label text-muted-foreground">{count === 0 ? "Same as Settings" : `${count} changed`}</span>
       </button>
       {open ? (
-        <div className="border-t border-black/[0.06] px-4 py-2 dark:border-white/[0.06]">
-          <div className={row}>
-            <span>Model for new sessions</span>
-            <Select value={value.defaultKodeModel ?? ""} onChange={(raw) => set("defaultKodeModel", raw, (v) => v)} options={KODE_MODELS.map((m) => [m.id, m.name] as const)} />
+        <div className="border-t border-edge px-3.5 py-1.5">
+          {rows.map((row) => (
+            <div key={row.key} className="flex items-center justify-between gap-3 py-1.5 text-body">
+              <span>{row.label}</span>
+              <Select
+                value={value[row.key] === undefined ? "" : String(value[row.key])}
+                options={[{ value: "", label: "Same as Settings" }, ...row.options.map(([id, label]) => ({ value: id, label }))]}
+                onChange={(raw) => set(row.key, raw, (v) => row.parse(v) as never)}
+              />
+            </div>
+          ))}
+          <div className="flex items-center justify-between gap-3 py-1.5 text-body">
+            <span title="A project file can be committed, so everyone gets it. What you set on this computer wins.">Keep it</span>
+            <Segmented
+              value={target}
+              options={[
+                { value: "environment", label: "On this computer" },
+                { value: "project", label: "In the project" },
+              ]}
+              onChange={onTargetChange}
+            />
           </div>
-          <div className={row}>
-            <span>Permission mode</span>
-            <Select value={value.defaultKodeMode ?? ""} onChange={(raw) => set("defaultKodeMode", raw, (v) => v as ScopedSettings["defaultKodeMode"])} options={MODE_OPTIONS} />
-          </div>
-          <div className={row}>
-            <span>Reasoning</span>
-            <Select value={value.kodeReasoning ?? ""} onChange={(raw) => set("kodeReasoning", raw, (v) => v as ScopedSettings["kodeReasoning"])} options={EFFORT_OPTIONS.map((e) => [e, e === "off" ? "Off" : e[0].toUpperCase() + e.slice(1)] as const)} />
-          </div>
-          <div className={row}>
-            <span>Fast mode</span>
-            <Select value={value.kodeFastMode === undefined ? "" : String(value.kodeFastMode)} onChange={(raw) => set("kodeFastMode", raw, (v) => v === "true")} options={[["true", "On"], ["false", "Off"]]} />
-          </div>
-          <div className={row}>
-            <span>Enter sends</span>
-            <Select value={value.sendOnEnter === undefined ? "" : String(value.sendOnEnter)} onChange={(raw) => set("sendOnEnter", raw, (v) => v === "true")} options={[["true", "Enter"], ["false", "⌘ Enter"]]} />
-          </div>
-          <div className="mt-2 flex items-center gap-1 rounded-full bg-black/[0.04] p-0.5 text-label dark:bg-white/[0.05]">
-            {(["environment", "project"] as const).map((option) => (
-              <button key={option} type="button" onClick={() => onTargetChange(option)} className={cn("flex-1 cursor-pointer rounded-full px-3 py-1", target === option ? "kontinue-3d text-foreground" : "text-muted-foreground")}>
-                {option === "environment" ? "Only on this Mac" : "In the project (.kode/settings.json)"}
-              </button>
-            ))}
-          </div>
-          <p className="px-1 pt-1.5 pb-1 text-caption text-muted-foreground">Project settings can be committed so everyone on the repo gets them. Settings on this Mac win over the project's.</p>
         </div>
       ) : null}
     </div>

@@ -1,5 +1,4 @@
-// Open files, shared by every editor that shows them (the side panel and a
-// full tab can show the same file). A document owns one Monaco model whose
+// Open files, shared by every editor that shows them. A document owns one Monaco model whose
 // text is the draft, so typing never goes through React state.
 //
 // Files are read and written with the same Rust commands as the coding
@@ -10,10 +9,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { errorText, readFile, writeFile } from "@/components/panel/panel-api";
 import { onProjectFileChange } from "@/lib/project-file-events";
+import { onProjectChanged } from "@/lib/project-watch";
+import { forgetDraft, keepDraft, readDraft } from "@/lib/unsaved-drafts";
+import { setFormatLocator } from "./format";
 import { monaco } from "./monaco";
 import { detectLanguage } from "./languages";
 import { ensureLanguage } from "./textmate";
-import { fileUri, updateProjectSource } from "./typescript-project";
+import { fileUri } from "./paths";
+import { claimModel, setBackgroundWriter } from "./typescript-project";
 
 type Stamp = { mtime_ms: number; size: number };
 
@@ -97,6 +100,7 @@ export class ProjectDocument {
   private async load() {
     try {
       const stamp = await this.stat();
+      this.stamp = stamp;
       if (!stamp) throw new Error("This file no longer exists.");
       if (stamp.size > MAX_BYTES) {
         throw new Error(`This file is ${(stamp.size / 1024 / 1024).toFixed(0)} MB, too large to edit here.`);
@@ -114,6 +118,7 @@ export class ProjectDocument {
       // The TypeScript service may have made a read-only copy for "peek".
       let model = monaco.editor.getModel(this.uri);
       if (model) {
+        this.ownsModel = claimModel(model);
         if (model.getValue() !== text) model.setValue(text);
         if (model.getLanguageId() !== languageId) monaco.editor.setModelLanguage(model, languageId);
       } else {
@@ -121,15 +126,22 @@ export class ProjectDocument {
         this.ownsModel = true;
       }
       this.model = model;
-      this.stamp = stamp;
       this.savedVersion = model.getAlternativeVersionId();
       this.disposables.push(
-        model.onDidChangeContent(() => this.set({ dirty: this.isDirty() })),
+        model.onDidChangeContent(() => {
+          this.set({ dirty: this.isDirty() });
+          this.keepLater();
+        }),
         model.onWillDispose(() => {
           if (this.model === model) this.model = null;
         }),
       );
-      this.set({ status: "ready", language: languageId, error: null, dirty: false });
+      // Edits from before the app closed. Undo goes back to the file on disk.
+      const draft = readDraft(this.root, this.path);
+      if (draft && draft.text !== text) this.applyText(draft.text, false);
+      else if (draft) forgetDraft(this.root, this.path);
+      const dirty = this.isDirty();
+      this.set({ status: "ready", language: languageId, error: null, dirty, conflict: dirty && !!draft?.base && draft.base.mtime_ms !== stamp.mtime_ms });
     } catch (error) {
       this.set({ status: "error", error: errorText(error) });
     }
@@ -137,6 +149,18 @@ export class ProjectDocument {
 
   private isDirty() {
     return !!this.model && this.model.getAlternativeVersionId() !== this.savedVersion;
+  }
+
+  private keeping: number | null = null;
+
+  /** Edits survive the app closing (lib/unsaved-drafts.ts). */
+  private keepLater() {
+    if (this.keeping !== null) window.clearTimeout(this.keeping);
+    this.keeping = window.setTimeout(() => {
+      this.keeping = null;
+      if (this.model && this.isDirty()) keepDraft(this.root, this.path, { text: this.model.getValue(), base: this.stamp });
+      else forgetDraft(this.root, this.path);
+    }, 300);
   }
 
   async save(): Promise<boolean> {
@@ -150,7 +174,7 @@ export class ProjectDocument {
       await writeFile(this.root, this.path, text);
       this.savedVersion = version;
       this.stamp = await this.stat().catch(() => null);
-      updateProjectSource(this.root, this.path, text);
+      this.keepLater();
       this.set({
         saving: false,
         dirty: this.isDirty(),
@@ -167,15 +191,22 @@ export class ProjectDocument {
 
   /** Compare with disk and pick up outside changes. */
   async checkDisk(force = false) {
-    if (!this.model || this.checking || this.state.saving) return;
+    if (this.checking || this.state.saving || this.state.status === "loading") return;
     this.checking = true;
     try {
       const stamp = await this.stat().catch(() => undefined);
       if (stamp === undefined) return;
+      if (this.state.status === "error") {
+        // Couldn't be opened before (missing, too large): try the file as it is now.
+        if (!stamp || (this.stamp && stamp.mtime_ms === this.stamp.mtime_ms && stamp.size === this.stamp.size)) return;
+        this.set({ status: "loading", error: null });
+        await this.load();
+        return;
+      }
+      if (!this.model) return;
       if (!stamp) {
         if (!this.state.deleted) {
           this.stamp = null;
-          updateProjectSource(this.root, this.path, null);
           this.set({ deleted: true });
         }
         return;
@@ -186,7 +217,6 @@ export class ProjectDocument {
       const text = await readFile(this.root, this.path).catch(() => null);
       if (text === null || !this.model) return;
       this.stamp = stamp;
-      updateProjectSource(this.root, this.path, text);
       const current = this.model.getValue();
       if (text === current) {
         // Same as what's in the editor: nothing left to save.
@@ -206,7 +236,7 @@ export class ProjectDocument {
   }
 
   /** Replace the text with the smallest single edit, so cursors and undo survive. */
-  private applyText(text: string) {
+  private applyText(text: string, saved = true) {
     const model = this.model;
     if (!model) return;
     const current = model.getValue();
@@ -228,7 +258,7 @@ export class ProjectDocument {
       () => null,
     );
     model.pushStackElement();
-    this.savedVersion = model.getAlternativeVersionId();
+    if (saved) this.savedVersion = model.getAlternativeVersionId();
   }
 
   /** Conflict: take the version on disk. */
@@ -249,6 +279,7 @@ export class ProjectDocument {
 
   dispose() {
     this.disposed = true;
+    if (this.keeping !== null) window.clearTimeout(this.keeping);
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     if (this.model && this.ownsModel && !this.model.isDisposed()) this.model.dispose();
@@ -291,6 +322,26 @@ export function findDocument(root: string, path: string): ProjectDocument | unde
   return documents.get(`${root}\u0000${path}`);
 }
 
+function documentFor(uri: monaco.Uri): ProjectDocument | undefined {
+  const key = uri.toString();
+  for (const doc of documents.values()) if (doc.uri.toString() === key) return doc;
+  return undefined;
+}
+
+setFormatLocator((uri) => documentFor(uri) ?? null);
+
+// A project-wide rename also changes files that aren't open.
+setBackgroundWriter(async (uri, text) => {
+  const root = [...documents.values()].map((doc) => doc.root).find((each) => uri.path.startsWith(`${fileUri(each, "").path.replace(/\/$/, "")}/`));
+  if (!root) return;
+  await writeFile(root, uri.path.slice(fileUri(root, "").path.replace(/\/$/, "").length + 1), text);
+});
+
+/** Files with unsaved changes, saved together (⌥⌘S). */
+export async function saveAllDocuments(root: string) {
+  await Promise.all([...documents.values()].filter((doc) => doc.root === root && doc.state.dirty).map((doc) => doc.save()));
+}
+
 /** Show `range` in the file once an editor has it open. */
 export function requestReveal(root: string, path: string, range: monaco.IRange | monaco.IPosition) {
   const doc = findDocument(root, path);
@@ -322,11 +373,13 @@ export function onRevealRequest(listener: (doc: ProjectDocument) => void) {
 }
 
 // ---------------------------------------------------------------------------
-// Disk watching: Kode's own tools announce writes; everything else (Claude
-// Code, Codex, git, other editors) is caught by a light poll of open files.
+// Disk watching: Kode's own tools announce writes; the native watcher reports
+// everything else (Claude Code, Codex, git, other editors).
 
 let watching = false;
-const POLL_MS = 1500;
+// Only a safety net (network drives, very large folders): the native watcher
+// reports changes within a fraction of a second.
+const POLL_MS = 5000;
 
 function checkAll() {
   for (const doc of documents.values()) if (doc.refs > 0) void doc.checkDisk();
@@ -338,6 +391,13 @@ function startWatching() {
   onProjectFileChange((change) => {
     const doc = findDocument(change.root, change.path);
     if (doc) void doc.checkDisk(true);
+  });
+  onProjectChanged((change) => {
+    if (change.overflow) return checkAll();
+    for (const path of change.paths) {
+      const doc = findDocument(change.root, path);
+      if (doc) void doc.checkDisk();
+    }
   });
   window.setInterval(() => {
     if (document.visibilityState === "visible") checkAll();

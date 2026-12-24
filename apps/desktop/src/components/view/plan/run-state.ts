@@ -3,13 +3,13 @@
 // doesn't lose them (kode-turn-checkpoint.ts).
 
 import type { QueuedMessage } from "@/components/chat/QueuedMessages";
+import { DRAFT_KEY } from "@/lib/kode-chat-prefs";
 import { createRunSlot } from "@/lib/kode-run-state";
 import { withSteps } from "@/lib/kode-steps";
 import { throttle, writeCheckpoint } from "@/lib/kode-turn-checkpoint";
 import type { ChatMessage } from "./messages";
 
-// Key for an in-flight send started on the home page before a chat exists.
-export const DRAFT_KEY = "draft";
+export { DRAFT_KEY };
 export const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
 
 // Real context size per chat lives in @/lib/kode-context-usage, shared with the

@@ -91,7 +91,7 @@ fn remember_gitlab_host(host: &str) {
 }
 
 pub fn remote_for(root: &str) -> Option<GitRemote> {
-    let output = std::process::Command::new("git")
+    let output = crate::system::command("git")
         .args(["remote", "get-url", "origin"])
         .current_dir(Path::new(root))
         .output()

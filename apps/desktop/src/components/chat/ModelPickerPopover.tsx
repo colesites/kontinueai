@@ -1,548 +1,457 @@
-import { canUseFastMode, getDefaultKodeModel, getKodeModelAccess, KODE_MODELS, type KodeModelOption, type KodePlan, minimumKodePlan } from "@repo/ai/lib/kode";
-import { kodeUsageMultiplier } from "@repo/ai/lib/kode-usage";
-import type { ModelOption } from "@repo/ai/lib/models";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, ChevronDown, ExternalLink, Lock, Search, Star, X, Zap } from "lucide-react";
-import { Tooltip as TooltipPrimitive } from "radix-ui";
-import type React from "react";
-import { useMemo, useState } from "react";
-import { updateSettings, useAppSettings } from "../../lib/app-settings";
-import { canUseByokModel, useByokProviders } from "../../lib/kode-byok";
-import { type CliModelOption, cliLoginCommand, cliModelDisplayName, cliNeedsLogin, cliPlanLabel, cliVersionIssue, getProvider, parseCliModelId, useCliProviders } from "../../lib/kode-cli";
-import { cn } from "../../lib/utils";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { Switch } from "../ui/switch";
+// The model picker every screen uses. A rail picks whose models you see (Kode's
+// own, or an agent on this computer), the list picks one, and the strip below
+// sets how it works. Chat has its own models: there the rail lists labs.
 
-export type AnyModelOption = ModelOption | KodeModelOption | CliModelOption;
+import { getDefaultKodeModel, getKodeModelAccess, KODE_MODELS, type KodeModelOption, type KodePlan, minimumKodePlan } from "@repo/ai/lib/kode";
+import { kodeUsageMultiplier } from "@repo/ai/lib/kode-usage";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Check, ChevronDown, Copy, LayoutGrid, Loader2, Lock, Plus, Search, Star, Zap } from "lucide-react";
+import { Tooltip as TooltipPrimitive } from "radix-ui";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useAgentTasks } from "@/components/settings/agents/AgentTask";
+import { useAppSettings } from "@/lib/app-settings";
+import { canUseByokModel, useByokProviders } from "@/lib/kode-byok";
+import { cliLoginCommand, cliModelDisplayName, cliNeedsLogin, cliUpdateStep, cliVersionIssue, getProvider, kindName, parseCliModelId, useCliStore } from "@/lib/kode-cli";
+import { keyLabel, useBindings, useKeybinding } from "@/lib/kode-keybindings";
+import { cn } from "@/lib/utils";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { ModelSelectorLogo } from "./model-picker/ModelSelectorLogo";
+import { EFFORT_LABEL, type ModelTuning, PickerFooter, useTunedEffort } from "./model-picker/PickerFooter";
+import { type AnyModelOption, KODE_SECTION, type PickerGroup, type PickerSection, pickerSections, searchSections, sectionGroups, shortName } from "./model-picker/sections";
+
+export type { AnyModelOption, ModelTuning };
+export { ModelSelectorLogo };
+
+const ALL = "all";
+const STARRED = "starred";
+const FAVORITES_KEY = "kontinue.favorite-models";
+const PRICING = "https://chat.kontinueai.com/pricing";
+const PLAN_LABEL: Record<KodePlan, string> = { free: "Free", starter: "Starter", plus: "Plus", pro: "Pro", max: "Max" };
 
 interface ModelPickerProps {
   selectedModelId: string;
   onSelectModel: (model: AnyModelOption) => void;
   models?: AnyModelOption[];
-  trigger?: React.ReactNode;
-  triggerClassName?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Opens Settings, Agents (the rail's +). */
   onOpenSettings?: () => void;
-  /** Kode surface: show plan locks, usage multipliers and Fast mode. */
+  /** Where typing goes on after the picker closes. */
+  onClosed?: () => void;
+  /** Coding models: plan locks, usage and Fast mode. Left out, this is Chat. */
   kodePlan?: KodePlan;
+  /** Adds the strip with reasoning, Ultra and context. */
+  tuning?: ModelTuning;
   side?: "top" | "bottom";
   align?: "start" | "end";
 }
 
-export function ModelPickerPopover({
-  selectedModelId,
-  onSelectModel,
-  models,
-  trigger,
-  triggerClassName,
-  open: controlledOpen,
-  onOpenChange: setControlledOpen,
-  onOpenSettings,
-  kodePlan,
-  side = "top",
-  align = "start",
-}: ModelPickerProps) {
+function readFavorites(): string[] {
+  try {
+    const stored = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]") as unknown;
+    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function ModelPickerPopover({ selectedModelId, onSelectModel, models = KODE_MODELS, open: controlledOpen, onOpenChange, onOpenSettings, onClosed, kodePlan, tuning, side = "top", align = "start" }: ModelPickerProps) {
   const { kodeFastMode } = useAppSettings();
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-  const isControlled = controlledOpen !== undefined;
-  const open = isControlled ? controlledOpen : uncontrolledOpen;
-  const setOpen = isControlled ? (setControlledOpen ?? (() => {})) : setUncontrolledOpen;
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  const setOpen = onOpenChange ?? setOwnOpen;
 
-  const modelList = useMemo(() => {
-    const base = models ?? KODE_MODELS;
-    return sortByProvider(base).filter((m) => {
-      // Filter out realtime / live voice models in desktop app
-      if ("modality" in m && m.modality === "realtime") return false;
-      const lower = m.id.toLowerCase();
-      if (lower.includes("realtime") || lower.includes("-live") || lower.endsWith("/live")) {
-        return false;
-      }
-      return true;
-    });
-  }, [models]);
-
-  const [activeProvider, setActiveProvider] = useState<string | "all" | "favorites">("all");
-  const [search, setSearch] = useState("");
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem("kontinue.favorite-models");
-      return stored ? JSON.parse(stored) : ["kontinue/kode-1.0", "k-ai-1.0", "anthropic/claude-3-7-sonnet", "openai/gpt-4o"];
-    } catch {
-      return ["kontinue/kode-1.0", "k-ai-1.0"];
-    }
-  });
-
-  const byokProviders = useByokProviders();
-  const cliStatuses = useCliProviders();
-
-  const toggleFavorite = (e: React.MouseEvent, modelId: string) => {
-    e.stopPropagation();
-    setFavorites((prev) => {
-      const next = prev.includes(modelId) ? prev.filter((id) => id !== modelId) : [...prev, modelId];
-      localStorage.setItem("kontinue.favorite-models", JSON.stringify(next));
-      return next;
-    });
-  };
-
-  const providers = useMemo(() => {
-    // Ranked on their own: your agents' models list last, but their icons
-    // (Claude Code shares Anthropic's, Cursor gets its own) take their lab's place.
-    return Array.from(new Set(modelList.map((m) => filterKey(m.provider)))).sort((a, b) => labRank(a) - labRank(b));
-  }, [modelList]);
-
-  const filteredModels = useMemo(() => {
-    return modelList.filter((model) => {
-      if (activeProvider === "favorites" && !favorites.includes(model.id)) {
-        return false;
-      }
-      if (activeProvider !== "all" && activeProvider !== "favorites" && filterKey(model.provider) !== activeProvider) {
-        return false;
-      }
-      if (search.trim()) {
-        const query = search.toLowerCase();
-        const matchName = model.name.toLowerCase().includes(query);
-        const matchProvider = model.provider.toLowerCase().includes(query);
-        const matchDesc = model.description?.toLowerCase().includes(query);
-        return matchName || matchProvider || matchDesc;
-      }
-      return true;
-    });
-  }, [modelList, activeProvider, search, favorites]);
-
-  // Group filtered models by provider or category
-  const groups = useMemo(() => {
-    const map = new Map<string, AnyModelOption[]>();
-    for (const m of filteredModels) {
-      // Models from the user's own agents (Settings → Providers), one group
-      // per provider instance.
-      const cli = parseCliModelId(m.id);
-      if (cli) {
-        const label = ("group" in m && m.group) || getProvider(cli.instanceId)?.label || cli.instanceId;
-        pushGroup(map, label, m);
-        continue;
-      }
-      if (kodePlan && "tier" in m && typeof m.tier === "string") {
-        const label = TIER_LABEL[m.tier as KodeModelOption["tier"]];
-        pushGroup(map, label, m);
-        continue;
-      }
-      const groupName =
-        m.provider === "kontinue"
-          ? "Primary Models"
-          : m.provider === "anthropic"
-            ? "Anthropic Claude"
-            : m.provider === "openai"
-              ? "OpenAI"
-              : m.provider === "deepseek"
-                ? "DeepSeek"
-                : m.provider === "google"
-                  ? "Google Gemini"
-                  : m.provider === "xai"
-                    ? "xAI Grok"
-                    : m.provider === "minimax"
-                      ? "MiniMax"
-                      : m.provider === "zai"
-                        ? "Z.ai"
-                        : m.provider === "alibaba"
-                          ? "Alibaba Qwen"
-                          : m.provider === "mistral"
-                            ? "Mistral AI"
-                            : m.provider === "perplexity"
-                              ? "Perplexity"
-                              : "Other Providers";
-      pushGroup(map, groupName, m);
-    }
-    const entries = Array.from(map.entries());
-    // Kode groups are tiers: always lightest to heaviest, whichever provider comes first.
-    if (kodePlan) entries.sort(([a], [b]) => tierRank(a) - tierRank(b));
-    return entries;
-  }, [filteredModels, kodePlan]);
-
-  const selectedModel = useMemo(() => modelList.find((m) => m.id === selectedModelId), [modelList, selectedModelId]);
-  const selectedName = selectedModel?.name ?? cliModelDisplayName(selectedModelId) ?? (selectedModelId || "Select model");
-  const kodeBase = getDefaultKodeModel();
-  const selectedKode = kodePlan && selectedModel && "tier" in selectedModel ? selectedModel : null;
-  const fastAvailable = !!selectedKode && !!kodePlan && canUseFastMode(selectedKode, kodePlan);
-
-  const chooseModel = (model: AnyModelOption, locked: boolean) => {
-    if (locked) {
-      void openUrl("https://chat.kontinueai.com/pricing").catch(() => window.open("https://chat.kontinueai.com/pricing", "_blank"));
-      return;
-    }
-    onSelectModel(model);
-    setOpen(false);
-  };
+  const selected = models.find((model) => model.id === selectedModelId);
+  const name = shortName(selected?.name ?? cliModelDisplayName(selectedModelId) ?? (selectedModelId || "Choose a model"));
+  const { effort } = useTunedEffort(selectedModelId, selected?.name, tuning);
+  const level = !tuning ? null : tuning.ultra ? "Ultra" : effort ? (effort === "off" ? "No thinking" : EFFORT_LABEL[effort]) : null;
+  const fast = !!tuning && kodeFastMode && !!selected && "fast" in selected && !!selected.fast;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        {trigger ? (
-          trigger
-        ) : (
-          <button
-            type="button"
-            className={cn("flex h-7 items-center gap-1.5 rounded-full liquid-glass-pill px-2.5 text-xs text-zinc-800 dark:text-foreground/80 cursor-pointer select-none", triggerClassName)}
-          >
-            <ProviderIcon provider={selectedModel?.provider} className="size-3.5" />
-            <span className="font-medium text-foreground">{selectedName}</span>
-            <ChevronDown size={11} className="text-muted-foreground ml-0.5" />
-          </button>
-        )}
+        <button
+          type="button"
+          aria-label={`Model: ${[name, level].filter(Boolean).join(", ")}`}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-label text-muted-foreground transition-colors select-none row-hover hover:text-foreground data-[state=open]:bg-selected data-[state=open]:text-foreground"
+        >
+          <ModelSelectorLogo provider={selected?.provider} className="size-3.5" />
+          <span className="max-w-44 truncate text-foreground @max-[34rem]/composer:max-w-24 @max-[18rem]/composer:hidden">{name}</span>
+          {level ? <span className="@max-[30rem]/composer:hidden">{level}</span> : null}
+          {fast ? <Zap size={11} fill="currentColor" strokeWidth={0} aria-label="Fast" /> : null}
+          <ChevronDown size={11} className="@max-[26rem]/composer:hidden" />
+        </button>
       </PopoverTrigger>
-
-      <PopoverContent align={align} side={side} sideOffset={8} className="w-[380px] p-0 liquid-glass-dropdown text-foreground overflow-hidden select-none">
-        <div className="flex h-[420px] w-full flex-col">
-          {/* Search */}
-          <div className="px-2.5 pt-2.5">
-            <div className="kontinue-3d flex h-8 items-center gap-2 rounded-full px-3">
-              <Search size={13} className="shrink-0 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder="Search models"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                // biome-ignore lint/a11y/noAutofocus: the search field should take focus when the picker opens
-                autoFocus
-                className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
-              />
-              {search && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearch("")}
-                  className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <X size={11} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Filters: All, Favorites, then one chip per provider */}
-          <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto px-2.5 py-2">
-            <FilterChip active={activeProvider === "all"} onClick={() => setActiveProvider("all")}>
-              All
-            </FilterChip>
-            <FilterChip active={activeProvider === "favorites"} onClick={() => setActiveProvider("favorites")} title="Favorites">
-              <Star size={12} className={activeProvider === "favorites" ? "fill-purple-500 text-purple-500" : ""} />
-            </FilterChip>
-            <span className="mx-0.5 h-3.5 w-px shrink-0 bg-border" />
-            {providers.map((p) => (
-              <FilterChip key={p} active={activeProvider === p} onClick={() => setActiveProvider(p)} title={providerTitle(p, modelList)} icon>
-                <ProviderIcon provider={p} className="size-3.5" />
-              </FilterChip>
-            ))}
-          </div>
-
-          {/* Model list */}
-          <TooltipPrimitive.Provider delayDuration={450} skipDelayDuration={150}>
-            <div className="flex-1 space-y-2 overflow-y-auto border-t border-border px-1.5 pt-1.5 pb-2">
-              {filteredModels.length === 0 ? (
-                <div className="py-12 text-center text-xs text-muted-foreground">No models found</div>
-              ) : (
-                groups.map(([groupName, groupModels]) => (
-                  <div key={groupName}>
-                    <p className="px-3 pt-1.5 pb-1 text-caption font-medium text-muted-foreground/70">{groupName}</p>
-                    {groupModels.map((model) => {
-                      const isSelected = selectedModelId === model.id;
-                      const isFav = favorites.includes(model.id);
-                      const isByok = canUseByokModel(model.id, byokProviders);
-                      const kodeModel = kodePlan && "tier" in model ? model : null;
-                      // Settings → Providers: runs through the user's own Claude
-                      // Code / Codex CLI, so Kode's plan locks and usage don't apply.
-                      const cli = parseCliModelId(model.id);
-                      const cliProvider = cli ? (getProvider(cli.instanceId) ?? null) : null;
-                      const versionIssue = cli && cliProvider ? cliVersionIssue(cli.model, cliProvider, cliStatuses) : null;
-                      const accent = "accent" in model ? model.accent : null;
-                      const loginCommand = cliProvider ? cliLoginCommand(cliProvider) : null;
-                      const access = kodeModel && kodePlan ? getKodeModelAccess(kodeModel, kodePlan) : "included";
-                      // A personal API key unlocks a model regardless of plan.
-                      const locked = access === "locked" && !isByok;
-                      const multiplier = kodeModel && kodeModel.id !== kodeBase.id ? kodeUsageMultiplier(kodeModel, kodeBase) : null;
-
-                      return (
-                        <TooltipPrimitive.Root key={model.id}>
-                          <TooltipPrimitive.Trigger asChild>
-                            <div
-                              role="option"
-                              aria-selected={isSelected}
-                              tabIndex={0}
-                              onClick={() => chooseModel(model, locked)}
-                              onKeyDown={(event) => {
-                                if (event.key !== "Enter" && event.key !== " ") return;
-                                event.preventDefault();
-                                chooseModel(model, locked);
-                              }}
-                              className={cn(
-                                "group flex h-11 cursor-pointer items-center gap-2.5 rounded-full px-3 transition-colors",
-                                isSelected ? "kontinue-menu-active" : "kontinue-hover",
-                                locked && "opacity-55",
-                              )}
-                            >
-                              <span className="relative shrink-0">
-                                <ProviderIcon provider={model.provider} className="size-4" />
-                                {accent ? <span className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-background" style={{ backgroundColor: accent }} /> : null}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                  <span className="min-w-0 truncate text-xs font-medium text-foreground">{model.name}</span>
-                                  {cliProvider && versionIssue ? (
-                                    <span title={versionIssue} className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/15 px-1.5 text-micro font-semibold uppercase text-amber-600 dark:text-amber-400">
-                                      Update CLI
-                                    </span>
-                                  ) : cliProvider && cliNeedsLogin(cliStatuses, cliProvider.id) ? (
-                                    <span
-                                      title={loginCommand ? `Sign in from Settings → Providers, or run "${loginCommand}" in a terminal.` : "Sign in from Settings → Providers."}
-                                      className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/15 px-1.5 text-micro font-semibold uppercase text-amber-600 dark:text-amber-400"
-                                    >
-                                      Sign in
-                                    </span>
-                                  ) : (
-                                    cliProvider && (
-                                      <span
-                                        title={`Runs through ${cliProvider.label} on this computer. ${cliPlanLabel(cliProvider)}, not counted in Kode usage.`}
-                                        className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/15 px-1.5 text-micro font-semibold uppercase text-emerald-600 dark:text-emerald-400"
-                                      >
-                                        Your plan
-                                      </span>
-                                    )
-                                  )}
-                                  {isByok && <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/15 px-1.5 text-micro font-semibold uppercase text-emerald-600 dark:text-emerald-400">BYOK</span>}
-                                  {locked && kodeModel ? (
-                                    <span className="flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-purple-500/30 px-1.5 text-micro font-semibold text-purple-500 dark:text-purple-300">
-                                      <Lock size={8} />
-                                      {PLAN_LABEL[minimumKodePlan(kodeModel)]}
-                                    </span>
-                                  ) : null}
-                                  {access === "credits" && !isByok ? <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-500/30 px-1.5 text-micro font-semibold text-amber-500">Extra usage</span> : null}
-                                </div>
-                                <p className="truncate text-caption leading-tight text-muted-foreground">{model.description || `${model.provider} model`}</p>
-                              </div>
-                              <button
-                                type="button"
-                                aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
-                                onClick={(e) => toggleFavorite(e, model.id)}
-                                className={cn(
-                                  "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full transition-opacity",
-                                  isFav ? "text-purple-500" : "text-muted-foreground/50 opacity-0 hover:text-foreground group-hover:opacity-100",
-                                )}
-                              >
-                                <Star size={11} className={isFav ? "fill-purple-500" : ""} />
-                              </button>
-                              {multiplier !== null ? (
-                                <span title="Usage per request compared with Kode 1.0" className="shrink-0 font-mono text-micro text-muted-foreground/70">
-                                  {formatMultiplier(multiplier)}
-                                </span>
-                              ) : null}
-                              {isSelected ? <Check size={13} className="shrink-0 text-purple-500" /> : <span className="size-[13px] shrink-0" />}
-                            </div>
-                          </TooltipPrimitive.Trigger>
-                          <TooltipPrimitive.Portal>
-                            <TooltipPrimitive.Content
-                              side="right"
-                              align="center"
-                              sideOffset={16}
-                              collisionPadding={12}
-                              className="liquid-glass-dropdown z-50 w-64 px-3.5 py-3 text-foreground animate-in fade-in-0 zoom-in-95"
-                            >
-                              <div className="flex items-center gap-2">
-                                <ProviderIcon provider={model.provider} className="size-3.5 shrink-0" />
-                                <p className="truncate text-xs font-semibold">{model.name}</p>
-                              </div>
-                              <p className="mt-1.5 text-label leading-relaxed text-muted-foreground">{model.description || `${model.provider} model`}</p>
-                            </TooltipPrimitive.Content>
-                          </TooltipPrimitive.Portal>
-                        </TooltipPrimitive.Root>
-                      );
-                    })}
-                  </div>
-                ))
-              )}
-            </div>
-          </TooltipPrimitive.Provider>
-
-          {kodePlan ? (
-            <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2.5">
-              <Zap size={13} className={cn("shrink-0", fastAvailable && kodeFastMode ? "text-amber-400" : "text-muted-foreground")} />
-              <div className="min-w-0 flex-1">
-                <p className="text-label font-medium text-foreground">Fast mode</p>
-                <p className="truncate text-caption text-muted-foreground">
-                  {kodePlan !== "pro" && kodePlan !== "max"
-                    ? "Available on Pro and Max."
-                    : selectedKode?.fast
-                      ? "About 2× faster output, uses about 2× usage."
-                      : !selectedKode && parseCliModelId(selectedModelId)
-                        ? "Works with Kode models, not your own agents."
-                        : `Not available for ${selectedModel?.name ?? "this model"}.`}
-                </p>
-              </div>
-              <Switch checked={fastAvailable && kodeFastMode} disabled={!fastAvailable} onCheckedChange={(checked) => updateSettings({ kodeFastMode: checked })} />
-            </div>
-          ) : null}
-
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                onOpenSettings();
-              }}
-              className="flex shrink-0 cursor-pointer items-center justify-between border-t border-border px-4 py-2.5 text-caption text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <span>Use your own API keys</span>
-              <ExternalLink size={11} />
-            </button>
-          )}
-        </div>
+      <PopoverContent align={align} side={side} sideOffset={8} onCloseAutoFocus={onClosed ? (event) => (event.preventDefault(), onClosed()) : undefined} className="w-[432px] overflow-hidden p-0 select-none">
+        <PickerBody
+          models={models}
+          selected={selected}
+          selectedModelId={selectedModelId}
+          kodePlan={kodePlan}
+          tuning={tuning}
+          onChoose={(model) => {
+            onSelectModel(model);
+            setOpen(false);
+          }}
+          onOpenSettings={
+            onOpenSettings
+              ? () => {
+                  setOpen(false);
+                  onOpenSettings();
+                }
+              : undefined
+          }
+        />
       </PopoverContent>
     </Popover>
   );
 }
 
-export function ModelSelectorLogo({ provider, className }: { provider?: string; className?: string }) {
-  const p = logoKey(provider || "kontinue");
-  const [imgFailed, setImgFailed] = useState(false);
-  // A full URL is an icon from elsewhere (ACP Registry agents).
-  const isUrl = /^https?:\/\//.test(provider ?? "");
-  const src = isUrl ? (provider as string) : p === "kontinue" ? "/kontinueai-icon.png" : `https://models.dev/logos/${p}.svg`;
+/** Mounted while open, so it always starts at the chosen model. */
+function PickerBody({
+  models,
+  selected,
+  selectedModelId,
+  kodePlan,
+  tuning,
+  onChoose,
+  onOpenSettings,
+}: {
+  models: AnyModelOption[];
+  selected: AnyModelOption | undefined;
+  selectedModelId: string;
+  kodePlan?: KodePlan;
+  tuning?: ModelTuning;
+  onChoose: (model: AnyModelOption) => void;
+  onOpenSettings?: () => void;
+}) {
+  const store = useCliStore();
+  const byok = useByokProviders();
+  const sections = useMemo(() => pickerSections(models, kodePlan ? "kode" : "chat"), [models, kodePlan]);
+  const [view, setView] = useState(() => {
+    const home = sections.find((section) => section.models.some((model) => model.id === selectedModelId));
+    return kodePlan ? (home?.key ?? KODE_SECTION) : ALL;
+  });
+  const [query, setQuery] = useState("");
+  const [favorites, setFavorites] = useState(readFavorites);
+  const section = sections.find((item) => item.key === view);
+  const [showOlder, setShowOlder] = useState(() => !!selected && "older" in selected && !!selected.older);
 
-  // Claude models show the Claude mark rather than Anthropic's wordmark.
-  if (p === "anthropic") {
-    return <img src="/claude-ai.svg" alt="Claude logo" className={cn("size-3.5 object-contain", className)} />;
-  }
+  const issueOf = (model: AnyModelOption): string | null => {
+    const cli = parseCliModelId(model.id);
+    const instance = cli ? getProvider(cli.instanceId) : undefined;
+    return cli && instance ? cliVersionIssue(cli.model, instance, store.statuses) : null;
+  };
+  const groups: PickerGroup[] = query.trim()
+    ? searchSections(sections, query)
+    : view === STARRED
+      ? sections.map((item) => ({ label: item.label, logo: item.logo, models: item.models.filter((model) => favorites.includes(model.id)) })).filter((group) => group.models.length > 0)
+      : view === ALL || !section
+        ? sections.map((item) => ({ label: item.label, models: item.models }))
+        : sectionGroups(section, { showOlder, needsUpdate: (model) => issueOf(model) !== null });
+  const listed = groups.flatMap((group) => group.models);
+  /** What ⌘1 to ⌘9 choose: the first ones that can run. */
+  const numbered = listed.filter((model) => issueOf(model) === null).slice(0, 9);
+  const older = section && !query.trim() ? section.models.filter((model) => "older" in model && model.older).length : 0;
 
-  if (p === "antigravity") {
-    return <img src="/logos/antigravity.svg" alt="Antigravity logo" className={cn("size-3.5 object-contain", className)} />;
-  }
+  const [active, setActive] = useState(() => Math.max(0, listed.findIndex((model) => model.id === selectedModelId)));
+  const list = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: also when another list shows
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active, view]);
+  const show = (key: string) => {
+    setView(key);
+    setQuery("");
+    const next = sections.find((item) => item.key === key);
+    const at = next ? sectionGroups(next, { showOlder, needsUpdate: (model) => issueOf(model) !== null }).flatMap((group) => group.models).findIndex((model) => model.id === selectedModelId) : -1;
+    setActive(Math.max(0, at));
+  };
 
-  // Logos we ship ourselves, with a light and a dark version.
-  if (p === "cursor") {
-    return (
-      <>
-        <img src="/logos/cursor-light.svg" alt="Cursor logo" className={cn("size-3.5 object-contain dark:hidden", className)} />
-        <img src="/logos/cursor-dark.svg" alt="" aria-hidden className={cn("hidden size-3.5 object-contain dark:block", className)} />
-      </>
-    );
-  }
+  const access = (model: AnyModelOption) => (kodePlan && "tier" in model ? getKodeModelAccess(model, kodePlan) : "included");
+  // A personal API key unlocks a model whatever the plan.
+  const isLocked = (model: AnyModelOption) => access(model) === "locked" && !canUseByokModel(model.id, byok);
+  /** What to know before picking it: what it needs, or what pays for it. */
+  const noteOf = (model: AnyModelOption): { text: string; detail?: string } | null => {
+    if (!kodePlan || parseCliModelId(model.id)) return null;
+    if (canUseByokModel(model.id, byok)) return { text: "Your key" };
+    if (isLocked(model)) return { text: PLAN_LABEL[minimumKodePlan(model as KodeModelOption)] };
+    if (access(model) === "credits") return { text: "Credits", detail: "Uses credits, on top of your plan." };
+    const base = getDefaultKodeModel();
+    const times = "tier" in model && model.id !== base.id ? kodeUsageMultiplier(model, base) : null;
+    return times === null ? null : { text: formatMultiplier(times), detail: `Each request uses about ${formatMultiplier(times)} what ${base.name} does.` };
+  };
 
-  if (!imgFailed) {
-    return <img src={src} alt={`${p} logo`} onError={() => setImgFailed(true)} className={cn("size-3.5 object-contain", p === "kontinue" ? "brightness-0 dark:invert" : "dark:invert", className)} />;
-  }
+  const choose = (model: AnyModelOption | undefined) => {
+    if (!model || issueOf(model)) return;
+    if (isLocked(model)) void openUrl(PRICING).catch(() => window.open(PRICING, "_blank"));
+    else onChoose(model);
+  };
+  const star = (id: string) => {
+    const next = favorites.includes(id) ? favorites.filter((other) => other !== id) : [...favorites, id];
+    setFavorites(next);
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+  };
 
   return (
-    <span className={cn("grid size-3.5 place-items-center rounded bg-purple-500/20 font-semibold text-micro text-purple-300 ring-1 ring-purple-500/30", className)}>{isUrl ? "AI" : p.slice(0, 2).toUpperCase()}</span>
+    <>
+      {JUMPS.map((n) => (
+        <JumpKey key={n} n={n} onPress={() => choose(numbered[n - 1])} />
+      ))}
+      <div className="flex h-10 shrink-0 items-center gap-2.5 border-b border-edge px-3.5">
+        <Search size={14} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />
+        <input
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") setActive((at) => Math.min(at + 1, Math.max(listed.length - 1, 0)));
+            else if (event.key === "ArrowUp") setActive((at) => Math.max(at - 1, 0));
+            else if (event.key === "Enter") choose(listed[active]);
+            else return;
+            event.preventDefault();
+          }}
+          aria-label="Search models"
+          placeholder={kodePlan ? "Search all models and agents" : "Search models"}
+          // biome-ignore lint/a11y/noAutofocus: the search field should take focus when the picker opens
+          autoFocus
+          className="w-full bg-transparent text-body outline-none placeholder:text-faint"
+        />
+      </div>
+
+      <div className="flex h-[352px]">
+        <div className="flex w-12 shrink-0 flex-col items-center border-r border-edge">
+        <nav aria-label="Whose models" className="no-scrollbar flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto py-1.5">
+          <RailButton active={!query && view === STARRED} onClick={() => show(STARRED)} title="Starred">
+            <Star size={15} strokeWidth={1.7} />
+          </RailButton>
+          {kodePlan ? null : (
+            <RailButton active={!query && view === ALL} onClick={() => show(ALL)} title="All models">
+              <LayoutGrid size={15} strokeWidth={1.7} />
+            </RailButton>
+          )}
+          <span className="h-px w-6 shrink-0 bg-edge" />
+          {sections.map((item) => (
+            <RailButton key={item.key} active={!query && view === item.key} onClick={() => show(item.key)} title={item.label}>
+              <ModelSelectorLogo provider={item.logo} className="size-[17px]" />
+            </RailButton>
+          ))}
+        </nav>
+          {kodePlan && onOpenSettings ? (
+            <div className="shrink-0 py-1.5">
+              <RailButton active={false} onClick={onOpenSettings} title="Add or manage agents">
+                <Plus size={16} strokeWidth={1.7} />
+              </RailButton>
+            </div>
+          ) : null}
+        </div>
+
+        <TooltipPrimitive.Provider delayDuration={450} skipDelayDuration={150}>
+          <div ref={list} role="listbox" aria-label="Models" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-1.5">
+            {section?.instanceId && !query.trim() ? <AgentNotice key={section.key} section={section} outdated={section.models.filter((model) => issueOf(model))} onOpenSettings={onOpenSettings} /> : null}
+            {listed.length === 0 ? <p className="px-2.5 py-2 text-body text-muted-foreground">{query.trim() ? "No models match." : "Star a model to keep it here."}</p> : null}
+            {groups.map((group) => (
+              <div key={`${group.label}:${group.models[0].id}`} className="pb-1 last:pb-0">
+                {group.label ? (
+                  <p className="flex items-center gap-1.5 px-2.5 pt-1.5 pb-1 text-label text-faint">
+                    {group.logo ? <ModelSelectorLogo provider={group.logo} className="size-3 opacity-70" /> : null}
+                    {group.label}
+                  </p>
+                ) : null}
+                {group.models.map((model) => {
+                  const index = listed.indexOf(model);
+                  return (
+                    <ModelRow
+                      key={model.id}
+                      model={model}
+                      index={index}
+                      jump={numbered.indexOf(model) + 1}
+                      active={index === active}
+                      selected={model.id === selectedModelId}
+                      starred={favorites.includes(model.id)}
+                      // The rail already says whose it is, except for Kode, which runs every lab's.
+                      logo={section?.key === KODE_SECTION && !query.trim()}
+                      issue={issueOf(model)}
+                      locked={isLocked(model)}
+                      note={noteOf(model)}
+                      onActive={() => setActive(index)}
+                      onChoose={() => choose(model)}
+                      onStar={() => star(model.id)}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+            {older ? (
+              <button type="button" onClick={() => setShowOlder(!showOlder)} className="h-7 px-2.5 text-label text-muted-foreground hover:text-foreground">
+                {showOlder ? "Show less" : `Show ${older} older`}
+              </button>
+            ) : null}
+          </div>
+        </TooltipPrimitive.Provider>
+      </div>
+
+      {tuning && kodePlan ? <PickerFooter modelId={selectedModelId} modelName={selected?.name} kodePlan={kodePlan} tuning={tuning} /> : null}
+    </>
   );
 }
 
-const ProviderIcon = ModelSelectorLogo;
+const JUMPS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-/** Lowercase logo key; the ACP Registry's Antigravity icon becomes our own logo. */
-function logoKey(provider: string): string {
-  return /\/antigravity-acp\.svg$/i.test(provider) ? "antigravity" : provider.toLowerCase();
+/** While the picker is open, ⌘1 to ⌘9 choose a model instead of a thread. */
+function JumpKey({ n, onPress }: { n: number; onPress: () => void }) {
+  useKeybinding(`thread.jump${n}`, () => {
+    onPress();
+    return true;
+  });
+  return null;
 }
 
-/** Filter chip a provider belongs to: Antigravity shares Google's. */
-function filterKey(provider: string): string {
-  const key = logoKey(provider);
-  return key === "antigravity" ? "google" : /^https?:\/\//.test(provider) ? provider : key;
-}
+/** Above an agent's models when something stands in the way: signed out, out of date, or it didn't answer. */
+function AgentNotice({ section, outdated, onOpenSettings }: { section: PickerSection; outdated: AnyModelOption[]; onOpenSettings?: () => void }) {
+  const store = useCliStore();
+  const { tasks, run } = useAgentTasks();
+  const [copied, setCopied] = useState(false);
+  const instance = section.instanceId ? getProvider(section.instanceId) : undefined;
+  if (!instance) return null;
 
-const PROVIDER_NAMES: Record<string, string> = {
-  kontinue: "Kontinue",
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  google: "Google",
-  cursor: "Cursor",
-  xai: "xAI",
-  deepseek: "DeepSeek",
-  moonshotai: "Moonshot AI",
-  zai: "Z.ai",
-  alibaba: "Alibaba",
-  minimax: "MiniMax",
-  mistral: "Mistral",
-  perplexity: "Perplexity",
-  opencode: "OpenCode",
-  "github-copilot": "GitHub Copilot",
-  amp: "Amp",
-};
+  const button = "btn-quiet flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-label disabled:opacity-60";
+  const line = (text: ReactNode, action?: ReactNode, title?: string) => (
+    <div title={title} className="flex min-h-8 items-center gap-2 py-1 pr-1 pl-2.5">
+      <span className="line-clamp-3 min-w-0 flex-1 text-label text-muted-foreground">{text}</span>
+      {action}
+    </div>
+  );
+  const settings = (label: string) =>
+    onOpenSettings ? (
+      <button type="button" onClick={onOpenSettings} className={button}>
+        {label}
+      </button>
+    ) : undefined;
 
-/** Chip tooltip: the provider's name, never a logo URL. */
-function providerTitle(key: string, models: readonly AnyModelOption[]): string {
-  if (PROVIDER_NAMES[key]) return PROVIDER_NAMES[key];
-  const model = models.find((m) => filterKey(m.provider) === key);
-  const cli = model ? parseCliModelId(model.id) : null;
-  return (model && "group" in model && model.group) || (cli && getProvider(cli.instanceId)?.label) || "Agent";
-}
-
-const TIER_LABEL: Record<KodeModelOption["tier"], string> = {
-  light: "Light",
-  standard: "Standard",
-  frontier: "Frontier",
-  ultra: "Ultra",
-};
-
-/** Group order for Kode tiers; groups that aren't tiers (your own agents) come after. */
-function tierRank(label: string) {
-  const i = Object.values(TIER_LABEL).indexOf(label);
-  return i === -1 ? 100 : i;
-}
-
-/**
- * Leading labs first: our own models, then Anthropic, OpenAI, Google, xAI,
- * then the open-weight labs. Sets the order of the filter chips, the provider
- * groups (Kontinue) and the models inside each tier (Kode).
- */
-const PROVIDER_RANK = [
-  "kontinue",
-  "anthropic",
-  "openai",
-  "google",
-  "cursor",
-  "xai",
-  "deepseek",
-  "moonshotai",
-  "zai",
-  "alibaba",
-  "minimax",
-  "mistral",
-  "perplexity",
-];
-
-function labRank(provider: string) {
-  const i = PROVIDER_RANK.indexOf(provider.toLowerCase());
-  return i === -1 ? PROVIDER_RANK.length : i;
-}
-
-function providerRank(model: AnyModelOption) {
-  // Models from the user's own agents stay after ours, in the order they were added.
-  if (parseCliModelId(model.id)) return 1000;
-  return labRank(model.provider);
-}
-
-/** Stable: models keep their own order within a provider. */
-function sortByProvider<T extends AnyModelOption>(list: readonly T[]): T[] {
-  return list
-    .map((model, index) => ({ model, index, rank: providerRank(model) }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((item) => item.model);
-}
-
-const PLAN_LABEL: Record<KodePlan, string> = {
-  free: "Free",
-  starter: "Starter",
-  plus: "Plus",
-  pro: "Pro",
-  max: "Max",
-};
-
-function pushGroup(map: Map<string, AnyModelOption[]>, label: string, model: AnyModelOption) {
-  const bucket = map.get(label);
-  if (bucket) {
-    bucket.push(model);
-    return;
+  if (cliNeedsLogin(store.statuses, instance.id)) {
+    const command = cliLoginCommand(instance);
+    return line(`${instance.label} isn't signed in.`, settings("Sign in"), command ? `Or run "${command}" in a terminal` : undefined);
   }
-  map.set(label, [model]);
+  if (store.modelErrors[instance.id]) return line(store.modelErrors[instance.id], settings("Set up"));
+
+  const step = outdated.length ? cliUpdateStep(instance, store.statuses) : null;
+  if (!step) return null;
+  const { command } = step;
+  if (command)
+    return line(
+      step.title,
+      <button
+        type="button"
+        onClick={() => {
+          void navigator.clipboard.writeText(command);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1600);
+        }}
+        className={button}
+      >
+        {copied ? <Check size={11} /> : <Copy size={11} />}
+        {copied ? "Copied" : "Copy"}
+      </button>,
+      `Homebrew's stable Claude Code doesn't have these yet. Run this in a terminal: ${command}`,
+    );
+  const task = tasks[instance.id];
+  const names = outdated.map((model) => shortName(model.name)).join(" and ");
+  return line(
+    task?.result && !task.result.ok ? task.result.text : `Update ${kindName(instance)} to use ${names}`,
+    <button type="button" disabled={task?.running} onClick={() => void run(instance, { kind: "update" }, step.title)} className={button}>
+      {task?.running ? <Loader2 size={11} className="animate-spin" /> : null}
+      {task?.running ? "Updating" : "Update"}
+    </button>,
+  );
+}
+
+function ModelRow({
+  model,
+  index,
+  jump,
+  active,
+  selected,
+  starred,
+  logo,
+  issue,
+  locked,
+  note,
+  onActive,
+  onChoose,
+  onStar,
+}: {
+  model: AnyModelOption;
+  index: number;
+  /** Its number key, or 0. */
+  jump: number;
+  active: boolean;
+  selected: boolean;
+  starred: boolean;
+  logo: boolean;
+  issue: string | null;
+  locked: boolean;
+  note: { text: string; detail?: string } | null;
+  onActive: () => void;
+  onChoose: () => void;
+  onStar: () => void;
+}) {
+  const bindings = useBindings();
+  const keys = jump ? bindings[`thread.jump${jump}`] : "";
+  const accent = "accent" in model ? model.accent : null;
+  const about = issue ?? model.description;
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger asChild>
+        <div
+          role="option"
+          data-index={index}
+          aria-selected={selected}
+          aria-disabled={!!issue}
+          tabIndex={-1}
+          onMouseMove={onActive}
+          onClick={onChoose}
+          className={cn("group flex h-8 items-center gap-2.5 rounded-lg px-2.5", active && "bg-hover", issue && "text-faint", locked && "text-muted-foreground")}
+        >
+          {logo ? <ModelSelectorLogo provider={model.provider} className={cn("size-3.5 shrink-0", locked && "opacity-50")} /> : null}
+          <span className="flex min-w-0 flex-1 items-center gap-2 text-body">
+            {accent ? <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: accent }} /> : null}
+            <span className="truncate">{shortName(model.name)}</span>
+            {selected ? <Check size={13} aria-label="Selected" className="shrink-0 text-muted-foreground" /> : null}
+          </span>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={starred ? "Remove the star" : "Star"}
+            onClick={(event) => {
+              event.stopPropagation();
+              onStar();
+            }}
+            className={cn("shrink-0 text-faint hover:text-foreground", !starred && "opacity-0 group-hover:opacity-100")}
+          >
+            <Star size={12} strokeWidth={1.7} className={starred ? "fill-current" : undefined} />
+          </button>
+          {note ? (
+            <span className="tnum flex shrink-0 items-center gap-1 text-label text-faint">
+              {locked ? <Lock size={10} /> : null}
+              {note.text}
+            </span>
+          ) : null}
+          <kbd className="tnum min-w-6 shrink-0 text-right font-sans text-caption text-faint">{keys ? keyLabel(keys) : null}</kbd>
+        </div>
+      </TooltipPrimitive.Trigger>
+      {about || note?.detail ? (
+        <TooltipPrimitive.Portal>
+          <TooltipPrimitive.Content side="right" align="center" sideOffset={12} collisionPadding={12} className="surface-overlay z-50 w-60 px-3 py-2.5 text-label leading-relaxed text-muted-foreground animate-in fade-in-0">
+            {about}
+            {note?.detail ? <p className="mt-1.5 text-foreground">{note.detail}</p> : null}
+          </TooltipPrimitive.Content>
+        </TooltipPrimitive.Portal>
+      ) : null}
+    </TooltipPrimitive.Root>
+  );
 }
 
 function formatMultiplier(value: number): string {
@@ -550,23 +459,18 @@ function formatMultiplier(value: number): string {
   return value < 10 ? `${value.toFixed(1).replace(/\.0$/, "")}×` : `${Math.round(value)}×`;
 }
 
-function FilterChip({ active, onClick, title, icon, children }: { active: boolean; onClick: () => void; title?: string; icon?: boolean; children: React.ReactNode }) {
+function RailButton({ active, onClick, title, children }: { active: boolean; onClick: () => void; title: string; children: ReactNode }) {
   return (
     <button
       type="button"
       title={title}
+      data-tooltip-side="left"
+      aria-label={title}
       aria-pressed={active}
       onClick={onClick}
-      className={cn(
-        "flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-xs transition-colors",
-        icon ? "w-7" : "px-3",
-        active ? "kontinue-menu-active font-medium" : "text-muted-foreground kontinue-hover hover:text-foreground",
-        icon && !active && "opacity-60 hover:opacity-100",
-      )}
+      className={cn("grid size-8 shrink-0 place-items-center rounded-lg transition-colors", active ? "bg-selected text-foreground" : "text-muted-foreground row-hover hover:text-foreground")}
     >
       {children}
     </button>
   );
 }
-
-export default ModelPickerPopover;

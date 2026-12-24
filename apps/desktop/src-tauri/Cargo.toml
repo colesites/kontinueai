@@ -1,6 +1,6 @@
 [package]
 name = "kontinue-ai"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 description = "Kontinue AI Desktop"
 authors = ["you"]
 edition = "2021"
@@ -35,6 +35,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 tauri-plugin-deep-link = "2"
 tauri-plugin-oauth = "2"
 portable-pty = "0.9"
+notify = "8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tauri-plugin-notification = "2"
 
@@ -45,7 +46,12 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKSnapshotConfiguration", "WKWebView", "WKNavigation", "block2", "objc2-app-kit", "objc2-core-foundation"] }
+block2 = "0.6"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+trash = "5"

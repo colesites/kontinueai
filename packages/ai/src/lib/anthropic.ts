@@ -2,10 +2,22 @@ import type { ModelOption } from "./models";
 
 export const ANTHROPIC_MODELS: ModelOption[] = [
   {
+    id: "anthropic/claude-opus-5.6",
+    name: "Claude Opus 5.6",
+    provider: "anthropic",
+    description: "Anthropic's newest Opus for complex reasoning, coding and deep knowledge work",
+  },
+  {
+    id: "anthropic/claude-sonnet-5.6",
+    name: "Claude Sonnet 5.6",
+    provider: "anthropic",
+    description: "The newest Sonnet, for everyday coding and knowledge work",
+  },
+  {
     id: "anthropic/claude-opus-5.5",
     name: "Claude Opus 5.5",
     provider: "anthropic",
-    description: "Anthropic's latest and most capable model for complex reasoning and deep knowledge work",
+    description: "The previous Opus, for complex reasoning and deep knowledge work",
   },
   {
     id: "anthropic/claude-opus-5.5-fast",
@@ -17,7 +29,7 @@ export const ANTHROPIC_MODELS: ModelOption[] = [
     id: "anthropic/claude-sonnet-5.5",
     name: "Claude Sonnet 5.5",
     provider: "anthropic",
-    description: "Next-generation balanced frontier model for high-performance coding and workflows",
+    description: "The previous Sonnet, balanced for coding and workflows",
   },
   {
     id: "anthropic/claude-haiku-5.5",

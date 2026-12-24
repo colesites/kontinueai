@@ -294,8 +294,8 @@ export function prStanding(watch: PrWatch | undefined): PrStanding {
     canMerge,
   });
   if (!watch?.state) {
-    // Never fetched: say why instead of "Checking…" forever.
-    return watch?.lastError ? of("checking", "Couldn't check", "bad") : of("checking", "Checking…", "muted");
+    // Never fetched: say why instead of "Checking" forever.
+    return watch?.lastError ? of("checking", "Couldn't check", "bad") : of("checking", "Checking", "muted");
   }
   if (watch.state === "MERGED") return of("merged", "Merged", "merged");
   if (watch.state === "CLOSED") return of("closed", "Closed", "muted");

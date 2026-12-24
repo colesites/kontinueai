@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const HOOK_MARKER: &str = "kontinue-kode-hook";
@@ -343,7 +343,7 @@ pub async fn kode_codex_threads(cwd: Option<String>, limit: Option<u32>) -> Resu
 
 fn codex_threads_blocking(cwd: Option<String>, limit: u32) -> Result<Vec<CodexThread>, String> {
     let binary = crate::cli_agents::find_binary("codex").unwrap_or_else(|| PathBuf::from("codex"));
-    let mut child = Command::new(binary)
+    let mut child = crate::system::command(binary)
         .arg("app-server")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -397,6 +397,7 @@ pub(crate) fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn merges_claude_hooks_without_touching_user_hooks() {

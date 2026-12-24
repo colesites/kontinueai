@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Plus, X } from "lucide-react";
+import { useAppSettings } from "@/lib/app-settings";
+import { FILE_DRAG_TYPE } from "@/lib/kode-panel";
 import { cn } from "@/lib/utils";
 import { envVarsFor } from "@/lib/kode-environments";
+import type { TerminalRun } from "@/lib/kode-panel";
 import {
   errorText,
   isPanelResizing,
@@ -19,19 +22,21 @@ type Session = {
   key: number;
   /** Shown as "Terminal N"; the lowest number not in use. */
   number: number;
-  cwd: string;
-  /** Set by the user (double-click the tab). */
+  cwd: string | null;
+  /** Set by the user (double-click the tab), or what a script is called. */
   name?: string;
+  /** Run as soon as the shell is ready. */
+  command?: string;
   /** Set by the shell through its title escape sequence. */
   shellTitle?: string;
 };
 
 const DARK_THEME: ITheme = {
-  background: "#050506",
+  background: "#000000",
   foreground: "#e4e4e7",
-  cursor: "#c084fc",
-  cursorAccent: "#050506",
-  selectionBackground: "rgba(168, 85, 247, 0.35)",
+  cursor: "#ececef",
+  cursorAccent: "#000000",
+  selectionBackground: "rgba(98, 174, 255, 0.3)",
   black: "#18181b",
   brightBlack: "#52525b",
   red: "#f87171",
@@ -42,8 +47,8 @@ const DARK_THEME: ITheme = {
   brightYellow: "#fde047",
   blue: "#60a5fa",
   brightBlue: "#93c5fd",
-  magenta: "#c084fc",
-  brightMagenta: "#d8b4fe",
+  magenta: "#f59a84",
+  brightMagenta: "#ffb9a8",
   cyan: "#22d3ee",
   brightCyan: "#67e8f9",
   white: "#d4d4d8",
@@ -51,24 +56,24 @@ const DARK_THEME: ITheme = {
 };
 
 const LIGHT_THEME: ITheme = {
-  background: "#fbfaff",
+  background: "#ffffff",
   foreground: "#27272a",
-  cursor: "#9333ea",
-  cursorAccent: "#fbfaff",
-  selectionBackground: "rgba(147, 51, 234, 0.2)",
+  cursor: "#1a1a1d",
+  cursorAccent: "#ffffff",
+  selectionBackground: "rgba(74, 144, 226, 0.25)",
   black: "#27272a",
   red: "#dc2626",
   green: "#16a34a",
   yellow: "#ca8a04",
   blue: "#2563eb",
-  magenta: "#9333ea",
+  magenta: "#b23a22",
   cyan: "#0891b2",
   white: "#71717a",
 };
 
 const isDark = () => document.documentElement.classList.contains("dark");
 
-export function TerminalTab({ projectPath, visible }: { projectPath: string; visible: boolean }) {
+export function TerminalTab({ projectPath, visible, run, actions, onEmpty }: { projectPath: string | null; visible: boolean; /** Opens another shell that runs this. */ run?: TerminalRun & { nonce: number }; /** At the right end of the tab row. */ actions?: ReactNode; /** The last terminal was closed. */ onEmpty?: () => void }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeKey, setActiveKey] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
@@ -76,19 +81,20 @@ export function TerminalTab({ projectPath, visible }: { projectPath: string; vis
   const activeRef = useRef(activeKey);
   activeRef.current = activeKey;
 
-  const addSession = () => {
+  const addSession = (run?: TerminalRun) => {
     const key = nextKey.current++;
     setSessions((current) => {
       // Reuse the lowest free number, so closing Terminal 2 frees "2".
       const used = new Set(current.map((s) => s.number));
       let number = 1;
       while (used.has(number)) number++;
-      return [...current, { key, number, cwd: projectPath }];
+      return [...current, { key, number, cwd: projectPath, name: run?.name, command: run?.command }];
     });
     setActiveKey(key);
   };
 
   const closeSession = (key: number) => {
+    if (sessions.length === 1 && sessions[0].key === key) onEmpty?.();
     setSessions((current) => {
       const index = current.findIndex((s) => s.key === key);
       if (index === -1) return current;
@@ -104,84 +110,77 @@ export function TerminalTab({ projectPath, visible }: { projectPath: string; vis
   const updateSession = (key: number, patch: Partial<Session>) =>
     setSessions((current) => current.map((s) => (s.key === key ? { ...s, ...patch } : s)));
 
-  // Open the first terminal the first time the tab is shown.
+  // Never empty while it is shown.
+  const opening = useRef(false);
+  const ran = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per request
   useEffect(() => {
-    if (visible && sessions.length === 0) addSession();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+    if (!run || ran.current === run.nonce) return;
+    ran.current = run.nonce;
+    opening.current = true;
+    addSession(run);
+  }, [run?.nonce]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: addSession only reads refs
+  useEffect(() => {
+    if (sessions.length > 0) opening.current = false;
+    else if (visible && !opening.current) {
+      opening.current = true;
+      addSession();
+    }
+  }, [visible, sessions.length]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="no-scrollbar flex h-9 shrink-0 items-center gap-1 overflow-x-auto px-2">
-        {sessions.map((session) => {
-          const title = sessionTitle(session);
-          return (
-            <div
-              key={session.key}
-              className={cn(
-                "group flex h-7 shrink-0 items-center gap-1 rounded-full pr-1 pl-3 text-label transition-colors",
-                session.key === activeKey
-                  ? "kontinue-menu-active"
-                  : "text-muted-foreground kontinue-hover",
-              )}
-            >
-              {renaming === session.key ? (
-                <RenameInput
-                  initial={session.name ?? title}
-                  onDone={(name) => {
-                    if (name !== null) updateSession(session.key, { name: name || undefined });
-                    setRenaming(null);
-                  }}
-                />
-              ) : (
+      <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-2">
+        <div role="tablist" aria-label="Terminals" className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
+          {sessions.map((session) => {
+            const title = sessionTitle(session);
+            const active = session.key === activeKey;
+            return (
+              <div
+                key={session.key}
+                className={cn("group/term relative flex h-6 shrink-0 items-center rounded-md text-label transition-colors", active ? "bg-selected text-foreground" : "text-muted-foreground row-hover hover:text-foreground")}
+              >
+                {renaming === session.key ? (
+                  <span className="px-2">
+                    <RenameInput
+                      initial={session.name ?? title}
+                      onDone={(name) => {
+                        if (name !== null) updateSession(session.key, { name: name || undefined });
+                        setRenaming(null);
+                      }}
+                    />
+                  </span>
+                ) : (
+                  <button type="button" role="tab" aria-selected={active} title={title} className="h-full max-w-40 truncate pr-6 pl-2" onClick={() => setActiveKey(session.key)} onDoubleClick={() => setRenaming(session.key)}>
+                    {title}
+                  </button>
+                )}
                 <button
                   type="button"
-                  title="Double-click to rename"
-                  className="max-w-40 cursor-pointer truncate"
-                  onClick={() => setActiveKey(session.key)}
-                  onDoubleClick={() => setRenaming(session.key)}
+                  aria-label={`Close ${title}`}
+                  onClick={() => closeSession(session.key)}
+                  className={cn("absolute right-1 grid size-4 place-items-center rounded text-faint hover:text-foreground focus-visible:opacity-100", active ? "opacity-100" : "opacity-0 group-hover/term:opacity-100")}
                 >
-                  {title}
+                  <X size={11} />
                 </button>
-              )}
-              <button
-                type="button"
-                aria-label={`Close ${title}`}
-                onClick={() => closeSession(session.key)}
-                className="flex size-5 cursor-pointer items-center justify-center rounded-full opacity-60 hover:opacity-100"
-              >
-                <X size={11} />
-              </button>
-            </div>
-          );
-        })}
-        <button
-          type="button"
-          title="New terminal"
-          aria-label="New terminal"
-          onClick={addSession}
-          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground"
-        >
+              </div>
+            );
+          })}
+        </div>
+        <button type="button" title="New terminal" aria-label="New terminal" onClick={() => addSession()} className="grid size-6 shrink-0 place-items-center rounded-md text-faint row-hover hover:text-foreground">
           <Plus size={14} />
         </button>
+        <div className="min-w-2 flex-1" />
+        {actions}
       </div>
 
       <div className="relative min-h-0 flex-1">
-        {sessions.length === 0 ? (
-          <div className="flex h-full items-center justify-center">
-            <button
-              type="button"
-              onClick={addSession}
-              className="kontinue-3d cursor-pointer rounded-full px-4 py-1.5 text-xs text-foreground/80"
-            >
-              New terminal
-            </button>
-          </div>
-        ) : null}
         {sessions.map((session) => (
           <TerminalView
             key={session.key}
             cwd={session.cwd}
+            command={session.command}
             visible={visible && session.key === activeKey}
             onTitle={(shellTitle) => updateSession(session.key, { shellTitle })}
             onExit={() => closeSession(session.key)}
@@ -223,15 +222,18 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (name: stri
   );
 }
 
-function TerminalView({
+export function TerminalView({
   cwd,
+  command,
   visible,
   onTitle,
   onExit,
 }: {
-  cwd: string;
+  cwd: string | null;
+  /** Typed in and run once the shell is ready. */
+  command?: string;
   visible: boolean;
-  onTitle: (title: string) => void;
+  onTitle?: (title: string) => void;
   onExit: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -239,6 +241,9 @@ function TerminalView({
   const fitRef = useRef<FitAddon | null>(null);
   const ptyRef = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const settings = useAppSettings();
+  const copyOnSelect = useRef(settings.terminalCopyOnSelect);
+  copyOnSelect.current = settings.terminalCopyOnSelect;
   const callbacks = useRef({ onTitle, onExit });
   callbacks.current = { onTitle, onExit };
 
@@ -247,11 +252,12 @@ function TerminalView({
     if (!host) return;
     const term = new Terminal({
       fontFamily: '"SF Mono", Menlo, Monaco, "JetBrains Mono", monospace',
-      fontSize: 12,
+      fontSize: settings.terminalFontSize,
       lineHeight: 1.25,
       cursorBlink: true,
+      cursorStyle: settings.terminalCursor,
       allowProposedApi: true,
-      scrollback: 5000,
+      scrollback: settings.terminalScrollback,
       theme: isDark() ? DARK_THEME : LIGHT_THEME,
     });
     const fit = new FitAddon();
@@ -266,12 +272,26 @@ function TerminalView({
     }
 
     let disposed = false;
+    // The shell prints its prompt when it is ready to be typed into.
+    let pending = command;
+    const runCommand = () => {
+      if (!pending || ptyRef.current === null) return;
+      const line = `${pending}\r`;
+      pending = undefined;
+      const id = ptyRef.current;
+      window.setTimeout(() => void writeTerminal(id, line), 120);
+    };
+    let printed = false;
     spawnTerminal({
       cwd,
       env: envVarsFor(cwd),
       cols: term.cols,
       rows: term.rows,
-      onData: (data) => term.write(data),
+      onData: (data) => {
+        term.write(data);
+        printed = true;
+        runCommand();
+      },
       onExit: () => !disposed && callbacks.current.onExit(),
     })
       .then((id) => {
@@ -280,15 +300,20 @@ function TerminalView({
           return;
         }
         ptyRef.current = id;
+        if (printed) runCommand();
       })
       .catch((err) => setError(errorText(err)));
 
     const input = term.onData((data) => {
       if (ptyRef.current !== null) void writeTerminal(ptyRef.current, data);
     });
-    const title = term.onTitleChange((value) => value && callbacks.current.onTitle(value.slice(0, 32)));
+    const title = term.onTitleChange((value) => value && callbacks.current.onTitle?.(value.slice(0, 32)));
     const resize = term.onResize(({ cols, rows }) => {
       if (ptyRef.current !== null) void resizeTerminal(ptyRef.current, cols, rows);
+    });
+
+    const selection = term.onSelectionChange(() => {
+      if (copyOnSelect.current && term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
     });
 
     const refit = () => {
@@ -322,12 +347,26 @@ function TerminalView({
       stopPanelResize();
       themeObserver.disconnect();
       input.dispose();
+      selection.dispose();
       title.dispose();
       resize.dispose();
       if (ptyRef.current !== null) void killTerminal(ptyRef.current);
-      term.dispose();
+      // xterm measures itself once more right after it opens, and throws if it
+      // is gone by then.
+      window.setTimeout(() => term.dispose());
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cwd]);
+
+  // Settings → Terminal and editor, on terminals that are already open.
+  const { terminalFontSize, terminalCursor, terminalScrollback } = settings;
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    Object.assign(term.options, { fontSize: terminalFontSize, cursorStyle: terminalCursor, scrollback: terminalScrollback });
+    const host = hostRef.current;
+    if (host && host.offsetWidth > 0 && host.offsetHeight > 0) fitRef.current?.fit();
+  }, [terminalFontSize, terminalCursor, terminalScrollback]);
 
   useEffect(() => {
     if (!visible) return;
@@ -343,8 +382,24 @@ function TerminalView({
   }, [visible]);
 
   return (
-    <div className={cn("absolute inset-0 px-3 pt-1 pb-2", !visible && "invisible")}>
-      {error ? <p className="py-2 text-label text-rose-400">{error}</p> : null}
+    // biome-ignore lint/a11y/noStaticElementInteractions: a drop target for files; their paths can be typed too
+    <div
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(FILE_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        const data = event.dataTransfer.getData(FILE_DRAG_TYPE);
+        if (!data) return;
+        event.preventDefault();
+        const { path } = JSON.parse(data) as { path: string };
+        termRef.current?.paste(`${/^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`} `);
+        termRef.current?.focus();
+      }}
+      className={cn("absolute inset-0 px-3 pt-1 pb-2", !visible && "invisible")}
+    >
+      {error ? <p className="py-2 text-label text-danger">{error}</p> : null}
       <div ref={hostRef} className="h-full w-full" />
     </div>
   );

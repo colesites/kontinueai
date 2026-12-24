@@ -19,10 +19,12 @@ type Hold = std::process::Child;
 type Hold = std::sync::mpsc::Sender<()>;
 
 static HOLD: Mutex<Option<Hold>> = Mutex::new(None);
+/// Who wants the computer awake: remote control runs, and the status bar's switch.
+static WANTED_BY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[cfg(target_os = "macos")]
 fn acquire() -> Option<Hold> {
-    std::process::Command::new("/usr/bin/caffeinate")
+    crate::system::command("/usr/bin/caffeinate")
         .args(["-i", "-w", &std::process::id().to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -34,7 +36,7 @@ fn acquire() -> Option<Hold> {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn acquire() -> Option<Hold> {
     let pid = std::process::id().to_string();
-    std::process::Command::new("/usr/bin/systemd-inhibit")
+    crate::system::command("/usr/bin/systemd-inhibit")
         .args([
             "--what=idle:sleep",
             "--who=Kode",
@@ -94,7 +96,16 @@ fn release(hold: Hold) {
 }
 
 #[tauri::command]
-pub fn kode_keep_awake(on: bool) -> Result<(), String> {
+pub fn kode_keep_awake(on: bool, by: Option<String>) -> Result<(), String> {
+    let by = by.unwrap_or_else(|| "remote".into());
+    let on = {
+        let mut wanted = WANTED_BY.lock().map_err(|e| e.to_string())?;
+        wanted.retain(|name| *name != by);
+        if on {
+            wanted.push(by);
+        }
+        !wanted.is_empty()
+    };
     let mut slot = HOLD.lock().map_err(|e| e.to_string())?;
     if on {
         if let Some(hold) = slot.as_mut() {
@@ -113,7 +124,7 @@ pub fn kode_keep_awake(on: bool) -> Result<(), String> {
 pub fn kode_computer_name() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("/usr/sbin/scutil")
+        let out = crate::system::command("/usr/sbin/scutil")
             .args(["--get", "ComputerName"])
             .stdin(std::process::Stdio::null())
             .output()

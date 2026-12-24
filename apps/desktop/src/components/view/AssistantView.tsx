@@ -5,12 +5,10 @@
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { Check, ExternalLink, Loader2, Radar, Sunrise, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import FloatingSidebarButtonGroup from "@/components/layout/sidebar/FloatingSidebarButtonGroup";
+import { Page, PageTab } from "@/components/layout/ViewHeader";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { Card, Empty, openExternal, PillButton, Row, Segmented, Select, TextField } from "@/components/settings/settings-ui";
+import { Card, Empty, openExternal, PillButton, Row, Select, TextField } from "@/components/settings/settings-ui";
 import { Switch } from "@/components/ui/switch";
-import { useSidebar } from "@/components/ui/sidebar";
-import { useIsFullscreen } from "@/hooks/use-is-fullscreen";
 import { assistantApi, type AssistantItem, type AssistantSettings } from "@/lib/convex-api";
 import { cn } from "@/lib/utils";
 
@@ -68,16 +66,16 @@ function ActionItem({ item, onError }: { item: AssistantItem; onError: (message:
   return (
     <div className="space-y-2 px-5 py-3.5">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-body font-medium text-foreground/90">{item.title}</p>
-        <span className="shrink-0 text-caption text-muted-foreground">{providerLabel(item.source)}</span>
+        <p className="text-body font-medium">{item.title}</p>
+        <span className="shrink-0 text-label text-muted-foreground">{providerLabel(item.source)}</span>
       </div>
       {item.body ? <p className="text-label text-muted-foreground">{item.body}</p> : null}
       {item.actionSummary ? (
         <p className="text-label text-muted-foreground">
-          <span className="font-medium text-foreground/80">Will do:</span> {item.actionSummary}
+          It will {item.actionSummary.charAt(0).toLowerCase() + item.actionSummary.slice(1)}
         </p>
       ) : null}
-      {item.status === "failed" && item.result ? <p className="text-label text-rose-500">{item.result}</p> : null}
+      {item.status === "failed" && item.result ? <p className="text-label text-danger">{item.result}</p> : null}
       <div className="flex items-center gap-2 pt-0.5">
         <PillButton
           tone="primary"
@@ -85,7 +83,7 @@ function ActionItem({ item, onError }: { item: AssistantItem; onError: (message:
           onClick={() => void approve({ itemId: item._id }).catch((e) => onError(errorText(e)))}
         >
           {running ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-          {running ? "Running…" : item.status === "failed" ? "Try again" : "Do it"}
+          {running ? "Running" : item.status === "failed" ? "Try again" : "Do it"}
         </PillButton>
         <PillButton disabled={running} onClick={() => void dismiss({ itemId: item._id })}>
           <X size={13} /> Dismiss
@@ -99,12 +97,12 @@ function AlertItem({ item }: { item: AssistantItem }) {
   const dismiss = useMutation(assistantApi.assistant.dismiss);
   return (
     <div className="group flex items-start gap-3 px-5 py-3">
-      <span className={cn("mt-2 size-1.5 shrink-0 rounded-full", item.status === "new" ? "bg-[var(--brand)]" : "bg-transparent")} />
+      <span className={cn("mt-2 size-1.5 shrink-0 rounded-full", item.status === "new" ? "bg-live" : "bg-transparent")} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-3">
-          <p className="text-body font-medium text-foreground/90">{item.title}</p>
-          <span className="shrink-0 text-caption text-muted-foreground">
-            {[providerLabel(item.source), timeAgo(item.createdAt)].filter(Boolean).join(" · ")}
+          <p className="text-body font-medium">{item.title}</p>
+          <span className="shrink-0 text-label text-muted-foreground">
+            {[providerLabel(item.source), timeAgo(item.createdAt)].filter(Boolean).join(", ")}
           </span>
         </div>
         <div className="text-label text-muted-foreground">
@@ -114,7 +112,7 @@ function AlertItem({ item }: { item: AssistantItem }) {
           <button
             type="button"
             onClick={() => openExternal(item.url as string)}
-            className="mt-1 inline-flex cursor-pointer items-center gap-1 text-caption text-[var(--brand)] hover:underline"
+            className="mt-1 inline-flex items-center gap-1 text-label text-foreground hover:underline"
           >
             Open <ExternalLink size={11} />
           </button>
@@ -125,7 +123,7 @@ function AlertItem({ item }: { item: AssistantItem }) {
         aria-label="Dismiss"
         title="Dismiss"
         onClick={() => void dismiss({ itemId: item._id })}
-        className="mt-0.5 shrink-0 cursor-pointer text-muted-foreground opacity-0 transition hover:text-foreground group-hover:opacity-100"
+        className="mt-0.5 shrink-0 text-muted-foreground opacity-0 transition hover:text-foreground group-hover:opacity-100"
       >
         <X size={14} />
       </button>
@@ -148,7 +146,7 @@ function Inbox({ items, onError }: { items: AssistantItem[]; onError: (message: 
         </Card>
       ) : null}
       {brief ? (
-        <Card title={`${brief.title} · ${timeAgo(brief.createdAt)}`}>
+        <Card title={brief.title} action={<span className="text-label text-faint">{timeAgo(brief.createdAt)}</span>}>
           <div className="px-5 py-4 text-body">
             <MessageResponse>{brief.body}</MessageResponse>
           </div>
@@ -165,9 +163,9 @@ function Inbox({ items, onError }: { items: AssistantItem[]; onError: (message: 
         <Card title="Done">
           {done.map((item) => (
             <div key={item._id} className="flex items-center gap-3 px-5 py-2.5 text-label">
-              <Check size={13} className="shrink-0 text-[var(--brand)]" />
-              <span className="min-w-0 flex-1 truncate text-foreground/90">{item.title}</span>
-              <span className="shrink-0 text-caption text-muted-foreground">{timeAgo(item.createdAt)}</span>
+              <Check size={13} className="shrink-0 text-success" />
+              <span className="min-w-0 flex-1 truncate">{item.title}</span>
+              <span className="shrink-0 text-label text-muted-foreground">{timeAgo(item.createdAt)}</span>
             </div>
           ))}
         </Card>
@@ -212,8 +210,8 @@ function SettingsPane({
   };
   const chip = (on: boolean) =>
     cn(
-      "cursor-pointer rounded-full px-2.5 py-1 text-caption transition-colors",
-      on ? "bg-[var(--brand)] text-white" : "bg-foreground/[0.06] text-muted-foreground hover:text-foreground",
+      "h-7 rounded-lg px-2.5 text-label transition-colors",
+      on ? "bg-selected text-foreground" : "text-faint row-hover hover:text-foreground",
     );
 
   const onSave = async () => {
@@ -245,7 +243,7 @@ function SettingsPane({
               disabled={!draft.briefEnabled}
               onChange={(e) => set({ briefTime: e.target.value })}
               aria-label="Brief time"
-              className="kontinue-3d h-8 rounded-full bg-transparent px-3 text-label outline-none disabled:opacity-50"
+              className="h-8 rounded-lg border border-edge-strong bg-pane px-3 text-label outline-none focus:border-ring disabled:opacity-50"
             />
             <Switch checked={draft.briefEnabled} onCheckedChange={(briefEnabled) => set({ briefEnabled })} />
           </Row>
@@ -285,7 +283,7 @@ function SettingsPane({
             />
           </Row>
           <div className="space-y-2 px-5 py-3.5">
-            <p className="text-body font-medium text-foreground/90">Anything to watch for?</p>
+            <p className="text-body font-medium">Anything to watch for?</p>
             <TextField
               value={draft.notes ?? ""}
               onChange={(notes) => set({ notes })}
@@ -300,7 +298,7 @@ function SettingsPane({
             <button
               type="button"
               onClick={() => openExternal(`${WEB_URL}/settings/connectors`)}
-              className="cursor-pointer text-caption text-[var(--brand)] hover:underline"
+              className="h-7 rounded-lg px-2.5 text-label text-muted-foreground row-hover hover:text-foreground"
             >
               Connect apps
             </button>
@@ -329,18 +327,15 @@ function SettingsPane({
       </div>
       <div className="flex items-center gap-3 pb-10">
         <PillButton tone="primary" disabled={saving} onClick={() => void onSave()}>
-          {saving ? "Saving…" : "Save"}
+          {saving ? "Saving" : "Save"}
         </PillButton>
-        {error ? <span className="text-label text-rose-500">{error}</span> : null}
+        {error ? <span className="text-label text-danger">{error}</span> : null}
       </div>
     </>
   );
 }
 
 export default function AssistantView() {
-  const { state } = useSidebar();
-  const sidebarCollapsed = state === "collapsed";
-  const isFullscreen = useIsFullscreen();
   const { isAuthenticated } = useConvexAuth();
   const assistant = useQuery(assistantApi.assistant.get, isAuthenticated ? {} : "skip");
   const items = useQuery(assistantApi.assistant.inbox, isAuthenticated ? { limit: 60 } : "skip");
@@ -384,62 +379,49 @@ export default function AssistantView() {
         ? "Off"
         : [assistant.nextBriefAt ? `Next brief ${when(assistant.nextBriefAt, tz)}` : null, assistant.nextWatchAt ? `next check ${when(assistant.nextWatchAt, tz)}` : null]
             .filter(Boolean)
-            .join(" · ") || "On";
+            .join(", ") || "On";
 
   return (
-    <div className="relative flex h-full w-full bg-transparent text-foreground dark:bg-background">
-      {sidebarCollapsed ? <FloatingSidebarButtonGroup /> : null}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          data-tauri-drag-region
-          className={cn(
-            "flex h-13 shrink-0 items-center justify-between gap-4 px-6",
-            sidebarCollapsed && (isFullscreen ? "pl-[120px]" : "pl-[214px]"),
-          )}
-        >
-          <div data-tauri-drag-region className="flex min-w-0 items-baseline gap-2.5">
-            <h1 className="text-lead font-semibold">Assistant</h1>
-            <p className="truncate text-label text-muted-foreground" aria-live="polite">
-              {notice ?? summary}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {enabled && pane === "inbox" ? (
-              <>
-                <PillButton disabled={starting !== null} onClick={() => void start("brief")} title="Make today's brief now">
-                  {starting === "brief" ? <Loader2 size={13} className="animate-spin" /> : <Sunrise size={13} />} Brief now
-                </PillButton>
-                {assistant?.canWatch ? (
-                  <PillButton disabled={starting !== null} onClick={() => void start("watch")} title="Check your apps now">
-                    {starting === "watch" ? <Loader2 size={13} className="animate-spin" /> : <Radar size={13} />} Check now
-                  </PillButton>
-                ) : null}
-              </>
+    <Page
+      title="Assistant"
+      controls={
+        <p className="truncate text-label text-muted-foreground" aria-live="polite">
+          {notice ?? summary}
+        </p>
+      }
+      actions={
+        enabled && pane === "inbox" ? (
+          <>
+            {assistant?.canWatch ? (
+              <PillButton disabled={starting !== null} onClick={() => void start("watch")} title="Check your apps now">
+                {starting === "watch" ? <Loader2 size={13} className="animate-spin" /> : <Radar size={13} />} Check now
+              </PillButton>
             ) : null}
-            {assistant?.canUse ? (
-              <Segmented<"inbox" | "settings">
-                value={pane}
-                options={[
-                  { value: "inbox", label: "Inbox" },
-                  { value: "settings", label: "Settings" },
-                ]}
-                onChange={setPane}
-              />
-            ) : null}
-          </div>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[720px] px-6 pt-4">
+            <PillButton disabled={starting !== null} onClick={() => void start("brief")} title="Make today's brief now">
+              {starting === "brief" ? <Loader2 size={13} className="animate-spin" /> : <Sunrise size={13} />} Brief now
+            </PillButton>
+          </>
+        ) : null
+      }
+      tabs={
+        assistant?.canUse ? (
+          <>
+            <PageTab active={pane === "inbox"} onClick={() => setPane("inbox")} count={items?.filter((item) => item.status === "new").length}>
+              Inbox
+            </PageTab>
+            <PageTab active={pane === "settings"} onClick={() => setPane("settings")}>
+              Settings
+            </PageTab>
+          </>
+        ) : undefined
+      }
+    >
+          <div className="mx-auto w-full max-w-[760px] px-6 pt-6">
             {!isAuthenticated || !assistant ? null : !assistant.canUse ? (
               <Card>
                 <div className="space-y-3 px-5 py-4">
-                  <p className="text-body font-medium text-foreground/90">The Assistant is included with paid plans</p>
-                  <ul className="list-disc space-y-1 pl-4 text-label text-muted-foreground">
-                    <li>Starter: a morning brief from your calendar, email, GitHub, tasks and other connected apps.</li>
-                    <li>Plus and up: checks through the day that flag what needs you, more often on Pro and Max.</li>
-                    <li>Suggestions like adding a task or a meeting, which only run when you click Do it.</li>
-                  </ul>
+                  <p className="text-body font-medium">The Assistant is included with paid plans</p>
+                  <p className="text-body text-muted-foreground">Every morning it sums up your calendar, email, GitHub and tasks. With Plus and up it also checks through the day, and suggests things it can do for you once you say yes.</p>
                   <PillButton tone="primary" onClick={() => openExternal(`${WEB_URL}/pricing`)}>
                     See plans
                   </PillButton>
@@ -453,18 +435,14 @@ export default function AssistantView() {
                 minWatchHours={assistant.minWatchHours}
                 onSaved={() => {
                   setPane("inbox");
-                  setNotice("Saved.");
+                  setNotice("Saved");
                 }}
               />
             ) : !enabled ? (
               <Card>
                 <div className="space-y-3 px-5 py-4">
-                  <p className="text-body font-medium text-foreground/90">Let Kontinue keep an eye on things</p>
-                  <ul className="list-disc space-y-1 pl-4 text-label text-muted-foreground">
-                    <li>A morning brief from your calendar, email, GitHub, tasks and other connected apps.</li>
-                    <li>Checks through the day that flag what needs you{assistant.canWatch ? "" : " (Plus and up)"}.</li>
-                    <li>Suggestions like adding a task or a meeting, which only run when you click Do it.</li>
-                  </ul>
+                  <p className="text-body font-medium">Let Kontinue keep an eye on things</p>
+                  <p className="text-body text-muted-foreground">Every morning it sums up your calendar, email, GitHub and tasks{assistant.canWatch ? ", and it checks through the day for what needs you" : ""}. Anything it wants to change waits for your yes.</p>
                   <PillButton tone="primary" onClick={() => setPane("settings")}>
                     Turn on
                   </PillButton>
@@ -479,8 +457,6 @@ export default function AssistantView() {
               <Inbox items={items} onError={setNotice} />
             ) : null}
           </div>
-        </div>
-      </div>
-    </div>
+    </Page>
   );
 }

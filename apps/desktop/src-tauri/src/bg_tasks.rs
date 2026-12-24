@@ -124,10 +124,8 @@ pub async fn kode_bg_start(
     if !dir.is_dir() {
         return Err("The project folder doesn't exist.".into());
     }
-    let mut cmd = tokio::process::Command::new("/bin/sh");
-    cmd.arg("-lc")
-        .arg(&command)
-        .current_dir(dir)
+    let mut cmd = crate::system::shell_line(&command);
+    cmd.current_dir(dir)
         .env("PATH", crate::cli_agents::login_path())
         .env("FORCE_COLOR", "0")
         .stdin(Stdio::null())
@@ -222,11 +220,11 @@ fn kill_group(pid: u32) {
     #[cfg(unix)]
     {
         // Negative pid = the whole process group.
-        let _ = std::process::Command::new("kill").arg("-TERM").arg(format!("-{pid}")).status();
+        let _ = crate::system::command("kill").arg("-TERM").arg(format!("-{pid}")).status();
     }
     #[cfg(not(unix))]
     {
-        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+        let _ = crate::system::command("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
     }
 }
 
@@ -281,6 +279,8 @@ pub struct DetectedServer {
     pid: u32,
     port: u16,
     command: String,
+    /// The project folder it runs in, as it was asked for.
+    root: String,
 }
 
 /// `lsof -Fpn` output → (pid, port) for each listening socket.
@@ -323,9 +323,9 @@ fn inside(path: &str, root: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn detect(root: &str) -> Vec<DetectedServer> {
+fn detect(roots: &[String]) -> Vec<DetectedServer> {
     let run = |program: &str, args: &[&str]| {
-        std::process::Command::new(program)
+        crate::system::command(program)
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -334,7 +334,12 @@ fn detect(root: &str) -> Vec<DetectedServer> {
             .unwrap_or_default()
     };
     let lsof = if std::path::Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "/usr/bin/lsof" };
-    let root = std::fs::canonicalize(root).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| root.to_string());
+    // Deepest first, so a server in a nested project belongs to that one.
+    let mut folders: Vec<(String, &String)> = roots
+        .iter()
+        .map(|root| (crate::system::real_path(root).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| root.clone()), root))
+        .collect();
+    folders.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
     let me = std::process::id();
     let listeners: Vec<(u32, u16)> = parse_listeners(&run(lsof, &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]))
         .into_iter()
@@ -357,39 +362,45 @@ fn detect(root: &str) -> Vec<DetectedServer> {
         .collect();
     let mut servers: Vec<DetectedServer> = Vec::new();
     for (pid, port) in listeners {
-        if !cwds.get(&pid).is_some_and(|cwd| inside(cwd, &root)) {
+        let Some((_, root)) = cwds.get(&pid).and_then(|cwd| folders.iter().find(|(path, _)| inside(cwd, path))) else {
             continue;
-        }
+        };
         // One row per process: its lowest port (dev servers often open a second one for reload).
         if servers.iter().any(|s| s.pid == pid) {
             continue;
         }
-        servers.push(DetectedServer { pid, port, command: commands.get(&pid).cloned().unwrap_or_default() });
+        servers.push(DetectedServer { pid, port, command: commands.get(&pid).cloned().unwrap_or_default(), root: root.to_string() });
     }
     servers.sort_by_key(|s| s.port);
     servers
 }
 
 #[cfg(not(unix))]
-fn detect(_root: &str) -> Vec<DetectedServer> {
+fn detect(_roots: &[String]) -> Vec<DetectedServer> {
     Vec::new()
 }
 
 #[tauri::command(async)]
 pub fn kode_detect_servers(root: String) -> Vec<DetectedServer> {
-    detect(&root)
+    detect(&[root])
+}
+
+/// The same for every project at once (the status bar's ports).
+#[tauri::command(async)]
+pub fn kode_detect_all_servers(roots: Vec<String>) -> Vec<DetectedServer> {
+    if roots.is_empty() { Vec::new() } else { detect(&roots) }
 }
 
 /// Stop a detected server. Checked again first: only a process that is still
 /// listening inside this project can be stopped this way.
 #[tauri::command(async)]
 pub fn kode_stop_detected_server(root: String, pid: u32) -> Result<(), String> {
-    if !detect(&root).iter().any(|s| s.pid == pid) {
+    if !detect(&[root]).iter().any(|s| s.pid == pid) {
         return Err("That server isn't running in this project anymore.".into());
     }
     #[cfg(unix)]
     {
-        let _ = std::process::Command::new("/bin/kill").arg("-TERM").arg(pid.to_string()).status();
+        let _ = crate::system::command("/bin/kill").arg("-TERM").arg(pid.to_string()).status();
     }
     Ok(())
 }
@@ -428,7 +439,7 @@ mod tests {
         let mut found = Vec::new();
         for _ in 0..40 {
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            found = detect(&dir.to_string_lossy());
+            found = detect(&[dir.to_string_lossy().to_string()]);
             if !found.is_empty() {
                 break;
             }
@@ -436,7 +447,7 @@ mod tests {
         let _ = child.kill();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(found.iter().any(|s| s.port == port && s.command.contains("http.server")), "{found:?}");
-        assert!(detect("/nonexistent-kontinue").is_empty());
+        assert!(detect(&["/nonexistent-kontinue".into()]).is_empty());
     }
 
     #[test]

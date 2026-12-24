@@ -209,14 +209,14 @@ export const Attachment = ({
           "group relative",
           variant === "grid" && "size-24 overflow-hidden rounded-lg",
           variant === "inline" && [
-            "flex h-8 cursor-pointer select-none items-center gap-1.5",
+            "flex h-8 select-none items-center gap-1.5",
             "rounded-md border border-border px-1.5",
             "font-medium text-sm transition-all",
-            "kontinue-hover hover:text-accent-foreground",
+            "row-hover hover:text-accent-foreground",
           ],
           variant === "list" && [
             "flex w-full items-center gap-3 rounded-lg border p-3",
-            "kontinue-hover",
+            "row-hover",
           ],
           className
         )}
@@ -344,8 +344,8 @@ export const AttachmentRemove = ({
       className={cn(
         "cursor-pointer",
         variant === "grid" && [
-          "absolute top-2 right-2 size-6 rounded-full p-0",
-          "bg-background/80 backdrop-blur-sm",
+          "absolute top-2 right-2 size-6 rounded-md p-0",
+          "bg-background",
           "opacity-0 transition-opacity group-hover:opacity-100",
           "hover:bg-background",
           "[&>svg]:size-3",

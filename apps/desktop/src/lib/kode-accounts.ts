@@ -5,6 +5,7 @@
 // runs on it. Switch in Settings → Providers or with `/switch` in a chat.
 
 import { getSettings, updateSettings, type AppSettings, type ProviderInstance } from "./app-settings";
+import { isInside } from "@/lib/paths";
 
 export type AccountGroup = {
   /** "claude", "codex", "cursor" or "acp:<preset>". */
@@ -88,7 +89,7 @@ export function nativeSessionBelongsTo(
   if (provider === "codex") return codexThreadBelongsTo(sourcePath, instance, home);
   if (provider !== "claude_code" || !sourcePath || instance.kind !== "claude") return false;
   const configured = instance.config.homeDir.trim().replace(/^~(?=\/|$)/, home).replace(/\/+$/, "");
-  if (configured) return sourcePath.startsWith(`${configured}/`);
+  if (configured) return isInside(sourcePath, configured);
   return /[\\/]\.claude[\\/]projects[\\/]/.test(sourcePath);
 }
 
@@ -103,6 +104,6 @@ export function codexThreadBelongsTo(
 ): boolean {
   if (!sourcePath || instance.kind !== "codex") return false;
   const configured = instance.config.homeDir.trim().replace(/^~(?=\/|$)/, home).replace(/\/+$/, "");
-  if (configured) return sourcePath.startsWith(`${configured}/`);
+  if (configured) return isInside(sourcePath, configured);
   return /[\\/]\.codex[\\/]sessions[\\/]/.test(sourcePath);
 }

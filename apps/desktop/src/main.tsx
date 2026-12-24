@@ -3,12 +3,14 @@ import ReactDOM from "react-dom/client";
 import "./styles/globals.css";
 import { installScrollbarActivity } from "./lib/scrollbar-activity";
 import { installAppSettings } from "./lib/app-settings";
+import { installTextFields } from "./lib/text-fields";
 import { installTextSelectionHighlight } from "./lib/text-selection";
 import { ensureKontinueServer } from "./lib/desktop-auth";
 
 installScrollbarActivity();
 installAppSettings();
 installTextSelectionHighlight();
+installTextFields();
 // Before any request: which web server matches this build's sign-in.
 void ensureKontinueServer();
 
@@ -26,13 +28,13 @@ function StartupError({ error }: { error: unknown }) {
 
   return (
     <main className="grid min-h-screen place-items-center bg-background p-6 text-foreground">
-      <section className="max-w-xl rounded-xl border border-red-500/30 bg-red-500/5 p-5">
+      <section className="max-w-xl rounded-xl border border-danger/30 bg-danger/5 p-5">
         <h1 className="text-lg font-semibold">Kontinue AI could not start</h1>
-        <p className="mt-2 text-sm text-foreground/70">
+        <p className="mt-2 text-sm text-muted-foreground">
           Restart the app. If this continues, copy the message below and share it
           with the development team.
         </p>
-        <pre className="mt-4 overflow-auto whitespace-pre-wrap text-xs text-red-300">
+        <pre className="mt-4 overflow-auto whitespace-pre-wrap text-xs text-danger">
           {message}
         </pre>
         <button type="button" className="mt-5 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" onClick={() => window.location.reload()}>

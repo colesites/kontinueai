@@ -10,6 +10,7 @@
 // forward the CLIs' own credentials; secret variables the user adds are kept
 // in the keychain and only read by Rust when starting the CLI.
 
+import { recordAgentRun } from "@/lib/agent-ledger";
 import { agentRules, withUltraKeyword } from "@/lib/kode-ultra";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { loadMcpConfigs } from "./kode-mcp";
@@ -31,6 +32,7 @@ import {
 } from "./app-settings";
 import type { KodeToolStep } from "./kode-agent";
 import type { KodeTodo, KodeTodoStatus } from "./kode-tools";
+import { isWindows } from "@/lib/platform";
 
 export type { ProviderInstance, ProviderKind, AcpPreset };
 
@@ -44,6 +46,8 @@ export type CliStatus = {
   /** From the CLI's own status command; null when it could not tell. */
   loggedIn: boolean | null;
   installMethod: "homebrew" | "npm" | "native" | "unknown" | null;
+  /** Homebrew's slower Claude Code cask: updating can't reach the newest version. */
+  stableChannel?: boolean;
   /** What the Update button runs (null = no known update command). */
   updateCommand: string | null;
   /** Why the CLI could not be used. */
@@ -62,6 +66,10 @@ export type CliEvent =
   | { type: "notice"; message: string }
   /** Context the agent reported: tokens in its window now, and the window size. */
   | { type: "usage"; used: number | null; window: number | null }
+  /** Tokens an ACP agent says this message took. */
+  | { type: "spent"; tokens: number }
+  /** A message sent mid-turn was picked up; what follows answers it. */
+  | { type: "steered"; id: string }
   /** Reasoning levels an ACP agent offers for this model ("low" … "max"). */
   | { type: "efforts"; levels: string[] };
 
@@ -292,9 +300,50 @@ export function cliLoginCommand(instance: InstanceRef & { config?: { homeDir?: s
   // A second OpenCode account signs in into its own data folder.
   const dataDir = instance.config?.homeDir?.trim();
   if (command && instance.kind === "acp" && instance.preset === "opencode" && dataDir) {
-    return `XDG_DATA_HOME=${dataDir} ${command}`;
+    return withVariable("XDG_DATA_HOME", dataDir, command);
   }
   return command;
+}
+
+/** What to type in a terminal to start this agent's own interface; null when it only runs inside another app. */
+export function terminalCommand(instance: ProviderInstance): string | null {
+  const home = instance.config.homeDir.trim();
+  const at = (name: string, command: string) => (home ? withVariable(name, home, command) : command);
+  const custom = instance.config.binaryPath.trim();
+  const binary = (name: string) => (custom ? `${isWindows ? "& " : ""}${shellPath(custom)}` : name);
+  if (instance.kind === "claude") return at("CLAUDE_CONFIG_DIR", binary("claude"));
+  if (instance.kind === "codex") return at("CODEX_HOME", binary("codex"));
+  if (instance.kind === "cursor") return binary("cursor-agent");
+  switch (instance.preset) {
+    case "gemini":
+      return at("GEMINI_CLI_HOME", "gemini");
+    case "opencode":
+      return at("XDG_DATA_HOME", "opencode");
+    case "goose":
+      return "goose session";
+    case "copilot":
+    case "amp":
+    case "qwen":
+    case "auggie":
+    case "kimi":
+      return instance.preset;
+    default:
+      return null;
+  }
+}
+
+/** A command with one variable set for it, the way the terminal here writes that. */
+export function withVariable(name: string, value: string, command: string, windows = isWindows): string {
+  return windows ? `$env:${name}=${shellPath(value, true)}; ${command}` : `${name}=${shellPath(value, false)} ${command}`;
+}
+
+/** Quoted for the shell, except a leading ~/, which it has to expand. */
+function shellPath(value: string, windows = isWindows): string {
+  // The terminal on Windows is PowerShell.
+  if (windows) return value.startsWith("~/") ? `"$HOME/${value.slice(2)}"` : `'${value.replaceAll("'", "''")}'`;
+  if (/^[\w@%+=:,./~-]+$/.test(value)) return value;
+  const tail = value.startsWith("~/") ? value.slice(2) : value;
+  return `${value.startsWith("~/") ? "~/" : ""}'${tail.replaceAll("'", "'\\''")}'`;
 }
 
 /** Per-account config/data folder field for ACP agents that support one (see cli_agents.rs). */
@@ -364,7 +413,11 @@ export function removeProvider(id: string) {
   for (const variable of instance.variables.filter((v) => v.secret)) {
     void removeSecret(id, variable.name);
   }
-  updateSettings({ kodeProviders: getProviders().filter((p) => p.id !== id) });
+  updateSettings({
+    kodeProviders: getProviders().filter((p) => p.id !== id),
+    // Still installed, so the next look would bring it straight back.
+    kodeAgentsSeen: [...new Set([...getSettings().kodeAgentsSeen, instance.preset ?? id])],
+  });
 }
 
 export const INSTANCE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -410,6 +463,10 @@ export type CliModelInfo = {
   /** Short capability notes shown in Settings ("Reasoning", "Fast mode"). */
   tags?: string[];
   custom?: boolean;
+  /** Replaced by a newer one: folded away in the picker. */
+  older?: boolean;
+  /** Reasoning levels the agent itself offers for it. */
+  efforts?: string[];
 };
 
 const claude = (name: string, id: string, fast = false, tags = ["Reasoning"]): CliModelInfo => ({
@@ -417,31 +474,38 @@ const claude = (name: string, id: string, fast = false, tags = ["Reasoning"]): C
   name,
   tags: fast ? ["Fast mode", ...tags] : tags,
 });
+const older = (model: CliModelInfo): CliModelInfo => ({ ...model, older: true });
 
-// Claude Code accepts these names with `--model`; Codex uses OpenAI's API
-// names. Cursor and ACP agents list the account's models themselves.
+// Claude Code accepts these names with `--model`. Codex, Cursor and ACP agents
+// list the account's models themselves; Codex's list here only fills in until
+// it has answered.
 const BUILTIN_MODELS: Record<ProviderKind, CliModelInfo[]> = {
   claude: [
+    claude("Claude Opus 5.6", "claude-opus-5-6"),
+    claude("Claude Sonnet 5.6", "claude-sonnet-5-6"),
+    claude("Claude Fable 5.2", "claude-fable-5-2"),
     claude("Claude Opus 5.5", "claude-opus-5-5", true),
     claude("Claude Sonnet 5.5", "claude-sonnet-5-5"),
-    claude("Claude Fable 5.2", "claude-fable-5-2"),
-    claude("Claude Fable 5.1", "claude-fable-5-1"),
-    claude("Claude Fable 5", "claude-fable-5"),
-    claude("Claude Opus 5", "claude-opus-5", true),
-    claude("Claude Opus 4.8", "claude-opus-4-8", true),
-    claude("Claude Opus 4.7", "claude-opus-4-7", true),
-    claude("Claude Opus 4.6", "claude-opus-4-6", true),
-    claude("Claude Opus 4.5", "claude-opus-4-5", true),
-    claude("Claude Sonnet 5", "claude-sonnet-5"),
-    claude("Claude Sonnet 4.6", "claude-sonnet-4-6"),
     claude("Claude Haiku 5.5", "claude-haiku-5-5"),
-    claude("Claude Haiku 4.5", "claude-haiku-4-5", false, ["Thinking"]),
+    older(claude("Claude Fable 5.1", "claude-fable-5-1")),
+    older(claude("Claude Fable 5", "claude-fable-5")),
+    older(claude("Claude Opus 5", "claude-opus-5", true)),
+    older(claude("Claude Opus 4.8", "claude-opus-4-8", true)),
+    older(claude("Claude Opus 4.7", "claude-opus-4-7", true)),
+    older(claude("Claude Opus 4.6", "claude-opus-4-6", true)),
+    older(claude("Claude Opus 4.5", "claude-opus-4-5", true)),
+    older(claude("Claude Sonnet 5", "claude-sonnet-5")),
+    older(claude("Claude Sonnet 4.6", "claude-sonnet-4-6")),
+    older(claude("Claude Haiku 4.5", "claude-haiku-4-5", false, ["Thinking"])),
   ],
-  codex: KODE_MODELS.filter((m) => m.provider === "openai").map((m) => ({
-    id: m.gatewayId.replace(/^openai\//, ""),
-    name: m.name,
-    tags: ["Reasoning"],
-  })),
+  codex: [
+    { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", tags: ["Reasoning"] },
+    ...KODE_MODELS.filter((m) => m.provider === "openai").map((m) => ({
+      id: m.gatewayId.replace(/^openai\//, ""),
+      name: m.name,
+      tags: ["Reasoning"],
+    })),
+  ],
   cursor: [],
   acp: [],
 };
@@ -470,9 +534,16 @@ export function cliModelCatalog(
   accountModels: Record<string, CliModelInfo[]>,
 ): CliModelInfo[] {
   const seen = new Set<string>();
+  const account = accountModels[instance.id] ?? [];
+  // Codex said what this ChatGPT plan has. Of ours, only what a newer Codex
+  // would add is still worth showing.
+  const ours =
+    instance.kind === "codex" && account.length > 0
+      ? BUILTIN_MODELS.codex.filter((m) => cliVersionIssue(m.id, instance, store.statuses) !== null)
+      : BUILTIN_MODELS[instance.kind];
   const listed = [
-    ...BUILTIN_MODELS[instance.kind],
-    ...(accountModels[instance.id] ?? []),
+    ...ours,
+    ...account,
     ...instance.models.custom.map((m) => ({ ...m, custom: true })),
   ].filter((m) => !seen.has(m.id) && seen.add(m.id));
   return listed.length > 0 || instance.kind !== "acp" ? listed : [DEFAULT_MODEL];
@@ -485,6 +556,7 @@ export type CliModelOption = Omit<ModelOption, "provider"> & {
   accent?: string | null;
   /** Instance label, used as the picker group. */
   group?: string;
+  older?: boolean;
 };
 
 /** Enabled models of every switched-on, installed instance, for the picker. */
@@ -503,6 +575,7 @@ export function cliPickerModels(settings: AppSettings, store: CliStore): CliMode
         provider: providerLogo(instance),
         accent: instance.accent,
         group: instance.label,
+        older: m.older,
         description: `${instance.label} on this computer. ${cliPlanLabel(instance)}, not counted in Kode usage.`,
       }));
   });
@@ -594,22 +667,22 @@ function setStore(patch: Partial<CliStore>) {
 /** Ask an instance for its model list (Cursor: `models`; ACP: a test session). */
 export async function loadInstanceModels(instance: ProviderInstance): Promise<void> {
   try {
-    const models = await invoke<{ id: string; name: string }[]>("kode_cli_models", {
+    const models = await invoke<{ id: string; name: string; efforts?: string[] }[]>("kode_cli_models", {
       provider: instance.kind,
       config: rustConfig(instance),
     });
     const { [instance.id]: _, ...errors } = store.modelErrors;
     void _;
-    if (instance.kind === "acp") acpModelsLoadedAt[instance.id] = Date.now();
+    modelsLoadedAt[instance.id] = Date.now();
     setStore({ accountModels: { ...store.accountModels, [instance.id]: models }, modelErrors: errors });
   } catch (error) {
     setStore({ modelErrors: { ...store.modelErrors, [instance.id]: String(error) } });
   }
 }
 
-/** Model lists rarely change, so background checks re-ask an ACP agent only this often. */
-const ACP_MODELS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
-const acpModelsLoadedAt: Record<string, number> = {};
+/** Model lists rarely change, so background checks re-ask Codex and ACP agents only this often. */
+const MODELS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+const modelsLoadedAt: Record<string, number> = {};
 
 async function loadAccountModels(statuses: CliStatus[], force: boolean) {
   const jobs = getProviders()
@@ -617,24 +690,61 @@ async function loadAccountModels(statuses: CliStatus[], force: boolean) {
       const status = statuses.find((s) => s.instance === instance.id);
       if (!status?.installed) return false;
       if (instance.kind === "cursor") return status.loggedIn === true;
+      if (instance.kind === "claude" || !instance.enabled) return false;
+      if (instance.kind === "codex" && status.loggedIn !== true) return false;
       // ACP agents list models only from a test session, which can land in
       // the agent's own history, so only for enabled ones and not on every check.
-      if (instance.kind !== "acp" || !instance.enabled) return false;
-      const loadedAt = acpModelsLoadedAt[instance.id];
-      return force || !store.accountModels[instance.id]?.length || !loadedAt || Date.now() - loadedAt > ACP_MODELS_MAX_AGE_MS;
+      const loadedAt = modelsLoadedAt[instance.id];
+      return force || !store.accountModels[instance.id]?.length || !loadedAt || Date.now() - loadedAt > MODELS_MAX_AGE_MS;
     })
     .map(loadInstanceModels);
   await Promise.all(jobs);
 }
 
+/** Agents worth looking for that aren't in your list. (`npx` ones always look installed.) */
+const LOOK_FOR: AcpPreset[] = ["gemini", "antigravity", "opencode", "copilot", "qwen", "goose", "auggie", "kimi"];
+
+export function unlistedAgents(settings: Pick<AppSettings, "kodeProviders" | "kodeAgentsSeen">): ProviderInstance[] {
+  return LOOK_FOR.filter(
+    (preset) => !settings.kodeAgentsSeen.includes(preset) && !settings.kodeProviders.some((p) => p.preset === preset || p.id === preset || (p.registry && p.registry.id === ACP_PRESETS[preset].registryId)),
+  ).map((preset) => newInstance("acp", preset, preset, ACP_PRESETS[preset].name));
+}
+
+/**
+ * An agent found on this computer for the first time joins the list, switched
+ * on. Only once: turn it off or remove it and it stays that way.
+ */
+export function withFoundAgents(
+  settings: Pick<AppSettings, "kodeProviders" | "kodeAgentsSeen">,
+  looking: ProviderInstance[],
+  statuses: Pick<CliStatus, "instance" | "installed">[],
+): Pick<AppSettings, "kodeProviders" | "kodeAgentsSeen"> | null {
+  const installed = new Set(statuses.filter((s) => s.installed).map((s) => s.instance));
+  const isNew = (p: ProviderInstance) => installed.has(p.id) && !settings.kodeAgentsSeen.includes(p.id);
+  const added = looking.filter(isNew);
+  const builtIn = settings.kodeProviders.filter((p) => p.builtIn && isNew(p));
+  if (added.length === 0 && builtIn.length === 0) return null;
+  // Someone who already chose among Claude Code, Codex and Cursor keeps that choice.
+  const chose = settings.kodeProviders.some((p) => p.builtIn && p.enabled);
+  return {
+    kodeProviders: [...settings.kodeProviders.map((p) => (!chose && builtIn.includes(p) ? { ...p, enabled: true } : p)), ...added],
+    kodeAgentsSeen: [...settings.kodeAgentsSeen, ...[...builtIn, ...added].map((p) => p.id)],
+  };
+}
+
 function detectClis(force = false): Promise<CliStatus[]> {
   if (inflight) return inflight;
   setStore({ checking: true });
+  const looking = unlistedAgents(getSettings());
   inflight = invoke<CliStatus[]>("kode_cli_detect", {
-    instances: getProviders().map((p) => ({ id: p.id, provider: p.kind, config: rustConfig(p) })),
+    instances: [...getProviders(), ...looking].map((p) => ({ id: p.id, provider: p.kind, config: rustConfig(p) })),
   })
     .catch(() => [] as CliStatus[])
-    .then(async (statuses) => {
+    .then(async (all) => {
+      const found = withFoundAgents(getSettings(), looking, all);
+      if (found) updateSettings(found);
+      const known = new Set(getProviders().map((p) => p.id));
+      const statuses = all.filter((s) => known.has(s.instance));
       setStore({ statuses });
       await loadAccountModels(statuses, force);
       setStore({ checkedAt: Date.now(), checking: false });
@@ -698,6 +808,8 @@ function compareVersions(a: string, b: string): number {
 
 /** Oldest CLI version that knows a model (null = any version). */
 function minCliVersion(model: string, kind: ProviderKind): string | null {
+  if (kind === "claude" && /^claude-(opus|sonnet)-5-6/.test(model)) return "2.1.354";
+  if (kind === "codex" && model === "gpt-6.3-astra") return "0.177.3";
   // Claude Code learned Opus/Sonnet/Haiku 5.5 and Fable 5.1 in 2.1.293.
   if (kind === "claude" && /^claude-((opus|sonnet|haiku)-5-5|fable-5-1)/.test(model)) return "2.1.293";
   return null;
@@ -708,7 +820,24 @@ export function cliVersionIssue(model: string, instance: ProviderInstance, statu
   const status = statuses?.find((s) => s.instance === instance.id);
   const min = minCliVersion(model, instance.kind);
   if (!status?.version || !min || compareVersions(status.version, min) >= 0) return null;
-  return `Update ${kindName(instance)} to v${min} or newer to use this model (you have v${status.version}).`;
+  return `Needs ${kindName(instance)} ${min} or newer. You have ${status.version}.`;
+}
+
+/** Moves Homebrew's slower Claude Code to the one that gets every release. */
+export const CLAUDE_LATEST_COMMAND = "brew uninstall --cask claude-code && brew install --cask claude-code@latest";
+
+/** How to get an agent's newer models: a command to run yourself, or our Update button. */
+export function cliUpdateStep(instance: ProviderInstance, statuses: CliStatus[] | null): { title: string; command: string | null } | null {
+  const status = statuses?.find((s) => s.instance === instance.id);
+  if (!status?.installed) return null;
+  // Replacing the program is yours to do: if the install failed you'd be left without one.
+  if (status.stableChannel) return { title: "Switch to claude-code@latest", command: CLAUDE_LATEST_COMMAND };
+  return status.updateCommand ? { title: `Update ${kindName(instance)}`, command: null } : null;
+}
+
+/** Reasoning levels the agent listed for a model, if it did. */
+export function listedEfforts(instanceId: string, model: string): string[] {
+  return store.accountModels[instanceId]?.find((m) => m.id === model)?.efforts ?? [];
 }
 
 // ---------------------------------------------------------------------------
@@ -815,6 +944,9 @@ export type RunCliTurnParams = {
   allowCommands?: string[];
   signal?: AbortSignal;
   onEvent: (event: CliEvent) => void;
+  /** Called once the turn can take messages. The function it gets hands one
+   *  over, and says whether this agent can read it mid-turn. */
+  onReady?: (send: (id: string, text: string) => Promise<boolean>) => void;
 };
 
 /**
@@ -919,6 +1051,7 @@ export async function runCliTurn({
   allowCommands = [],
   signal,
   onEvent,
+  onReady,
 }: RunCliTurnParams): Promise<CliRunResult> {
   const runId = await invoke<number>("kode_cli_new_run");
   const stop = () => void invoke("kode_cli_stop", { runId }).catch(() => {});
@@ -926,7 +1059,19 @@ export async function runCliTurn({
   signal?.addEventListener("abort", stop, { once: true });
 
   const channel = new Channel<CliEvent>();
-  channel.onmessage = onEvent;
+  let ready = false;
+  let tokens = 0;
+  channel.onmessage = (event) => {
+    if (event.type === "spent") {
+      tokens += event.tokens;
+      return;
+    }
+    if (!ready) {
+      ready = true;
+      onReady?.((id, text) => invoke<boolean>("kode_cli_steer", { runId, id, text }).catch(() => false));
+    }
+    onEvent(event);
+  };
   try {
     return await invoke<CliRunResult>("kode_cli_run", {
       runId,
@@ -947,6 +1092,8 @@ export async function runCliTurn({
     });
   } finally {
     signal?.removeEventListener("abort", stop);
+    // The token count can land just after the answer.
+    if (ready && instance.kind === "acp") window.setTimeout(() => recordAgentRun(instance.id, tokens), 1000);
   }
 }
 
@@ -992,7 +1139,7 @@ function describeCliTool(name: string, input: Record<string, unknown>): string {
       return "Updated the plan";
     case "Task":
     case "Agent":
-      return `Ran a subagent: ${shorten(str(input.description))}`;
+      return shorten(str(input.description)) || "Sub-agent";
     // Codex items
     case "command_execution":
       return `Ran ${shorten(str(input.command))}`;
@@ -1018,15 +1165,18 @@ function describeCliTool(name: string, input: Record<string, unknown>): string {
 export function cliToolStep(
   event: Extract<CliEvent, { type: "toolStart" | "toolEnd" }>,
   previous: KodeToolStep | undefined,
+  /** The project folder: files in it are named from there. */
+  root?: string | null,
 ): KodeToolStep {
   if (event.type === "toolStart") {
     const args =
       event.input && typeof event.input === "object" ? (event.input as Record<string, unknown>) : {};
+    const description = describeCliTool(event.name, args);
     return {
       id: event.id,
       name: event.name,
       args,
-      description: describeCliTool(event.name, args),
+      description: root && !description.startsWith("Run:") ? description.replaceAll(`${root.replace(/\/$/, "")}/`, "") : description,
       state: previous?.state === "done" || previous?.state === "error" ? previous.state : "running",
       result: previous?.result,
     };

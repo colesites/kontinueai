@@ -9,6 +9,7 @@ mod kode_import;
 mod kode_hooks;
 mod kode_mcp_server;
 mod snapshot;
+mod system;
 mod git_hosts;
 mod triage;
 mod project_move;
@@ -18,6 +19,7 @@ mod bg_tasks;
 mod mcp;
 mod mcp_auth;
 mod mcp_import;
+mod open_in;
 
 mod browser_view;
 mod desktop_auth;
@@ -26,13 +28,21 @@ mod settings_info;
 mod menu;
 mod permissions;
 mod agent_usage;
+mod agent_versions;
 mod editor;
+mod editor_fs;
+mod editor_format;
+mod project_watch;
 mod plugins;
 mod cli_agents;
 mod remote_host;
+mod activity;
+mod logos;
 
 #[cfg(target_os = "macos")]
 mod macos_window;
+#[cfg(target_os = "macos")]
+mod macos_webview;
 
 // Center-to-center distance (points) between the macOS traffic lights.
 #[cfg(target_os = "macos")]
@@ -943,6 +953,20 @@ fn kontinue_set_base_url(url: String) -> Result<String, String> {
 mod safe_join_tests {
     use super::*;
 
+    #[test]
+    fn renames_when_only_the_case_changes() {
+        let dir = std::env::temp_dir().join(format!("kontinue-case-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("button.tsx"), "x").unwrap();
+        std::fs::write(dir.join("other.tsx"), "y").unwrap();
+        let root = dir.to_string_lossy().to_string();
+        kode_rename_path(root.clone(), "button.tsx".into(), "Button.tsx".into()).unwrap();
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(names.contains(&"Button.tsx".to_string()), "{names:?}");
+        assert!(kode_rename_path(root, "Button.tsx".into(), "other.tsx".into()).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn writes_cannot_follow_a_symlink_out_of_the_project() {
@@ -970,7 +994,7 @@ mod safe_join_tests {
         std::fs::create_dir_all(project.join("src")).unwrap();
         std::fs::write(project.join("src/a.ts"), "a").unwrap();
         let root = project.to_string_lossy().to_string();
-        let canonical = std::fs::canonicalize(&project).unwrap();
+        let canonical = crate::system::real_path(&project).unwrap();
 
         let absolute = project.join("src/a.ts").to_string_lossy().to_string();
         assert_eq!(safe_join(&root, &absolute).unwrap(), canonical.join("src/a.ts"));
@@ -1230,7 +1254,7 @@ struct KodeFileEntry {
 // and nested dirs work). Models often send absolute paths or `a/../b`: those
 // are fine as long as they land inside the project.
 fn safe_join(root: &str, rel: &str) -> Result<PathBuf, String> {
-    let root_path = std::fs::canonicalize(root)
+    let root_path = crate::system::real_path(root)
         .map_err(|error| format!("Invalid project root '{root}': {error}"))?;
     let rel_path = std::path::Path::new(rel);
     let inside = if rel_path.is_absolute() {
@@ -1242,7 +1266,7 @@ fn safe_join(root: &str, rel: &str) -> Result<PathBuf, String> {
             .map(std::path::Path::to_path_buf)
             .ok()
             .or_else(|| {
-                let resolved = std::fs::canonicalize(rel_path).ok()?;
+                let resolved = crate::system::real_path(rel_path).ok()?;
                 resolved.strip_prefix(&root_path).ok().map(std::path::Path::to_path_buf)
             })
             .ok_or_else(|| format!("{rel} is outside the project folder ({}).", root_path.display()))?
@@ -1292,13 +1316,13 @@ fn read_target(root: &str, path: &str, anywhere: bool) -> Result<PathBuf, String
 /// outside the open folder and are fine to read.
 fn safe_join_for_write(root: &str, rel: &str) -> Result<PathBuf, String> {
     let target = safe_join(root, rel)?;
-    let root_path = std::fs::canonicalize(root)
+    let root_path = crate::system::real_path(root)
         .map_err(|error| format!("Invalid project root '{root}': {error}"))?;
     let mut existing = target.as_path();
     let resolved = loop {
         // `symlink_metadata` so a dangling link is caught, not skipped.
         if existing.symlink_metadata().is_ok() {
-            break std::fs::canonicalize(existing)
+            break crate::system::real_path(existing)
                 .map_err(|error| format!("Could not resolve {rel}: {error}"))?;
         }
         match existing.parent() {
@@ -1321,7 +1345,7 @@ fn kode_read_file(root: String, path: String, anywhere: Option<bool>) -> Result<
 #[tauri::command(async)]
 fn kode_list_dir(root: String, path: String, anywhere: Option<bool>) -> Result<Vec<KodeFileEntry>, String> {
     let dir = read_target(&root, &path, anywhere.unwrap_or(false))?;
-    let root_canon = std::fs::canonicalize(&root).map_err(|e| e.to_string())?;
+    let root_canon = crate::system::real_path(&root).map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
     for entry in std::fs::read_dir(&dir).map_err(|error| format!("Could not list {path}: {error}"))? {
         let entry = entry.map_err(|error| error.to_string())?;
@@ -1361,7 +1385,7 @@ fn is_binary_name(name: &str) -> bool {
 // Skips hidden dirs, build artifacts and binary files. Capped for huge trees.
 #[tauri::command(async)]
 fn kode_list_project_files(root: String) -> Result<Vec<String>, String> {
-    let root_canon = std::fs::canonicalize(&root).map_err(|e| format!("Invalid project root '{root}': {e}"))?;
+    let root_canon = crate::system::real_path(&root).map_err(|e| format!("Invalid project root '{root}': {e}"))?;
     let mut out: Vec<String> = Vec::new();
 
     fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>, depth: usize) {
@@ -1609,8 +1633,7 @@ fn user_skill_dir(app: &tauri::AppHandle, dir: &std::path::Path) -> Result<std::
         .path()
         .home_dir()
         .map_err(|error| format!("No home dir: {error}"))?;
-    let canon = dir
-        .canonicalize()
+    let canon = crate::system::real_path(dir)
         .map_err(|error| format!("Invalid skill dir: {error}"))?;
     for root in USER_SKILL_ROOTS {
         let base = home.join(root);
@@ -1852,7 +1875,7 @@ struct KodeRepoProfile {
 // dependencies so the agent can pick the right skills and conventions.
 #[tauri::command(async)]
 fn kode_repo_profile(root: String) -> Result<KodeRepoProfile, String> {
-    let root_path = std::fs::canonicalize(&root)
+    let root_path = crate::system::real_path(&root)
         .map_err(|error| format!("Invalid project root '{root}': {error}"))?;
     let exists = |name: &str| root_path.join(name).exists();
 
@@ -1954,15 +1977,7 @@ async fn kode_run_command(
         return Err("Working directory does not exist".to_string());
     }
 
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = tokio::process::Command::new("cmd");
-        c.arg("/C").arg(&command);
-        c
-    } else {
-        let mut c = tokio::process::Command::new("sh");
-        c.arg("-lc").arg(&command);
-        c
-    };
+    let mut cmd = system::shell_line(&command);
     cmd.current_dir(&working_dir);
     // Environment variables from the project's environment settings.
     for (name, value) in panel::allowed_env(env) {
@@ -1990,6 +2005,24 @@ async fn kode_run_command(
     })
 }
 
+/// Whether two paths that differ at most in letter case name one directory
+/// entry. (Not just the same inode: hard links are separate files.)
+fn same_entry(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let lower = |path: &std::path::Path| path.to_string_lossy().to_lowercase();
+    if lower(a) != lower(b) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((a.symlink_metadata(), b.symlink_metadata()), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        matches!((crate::system::real_path(a), crate::system::real_path(b)), (Ok(x), Ok(y)) if x == y)
+    }
+}
+
 /// Rename or move a file or folder inside the project. Never overwrites.
 #[tauri::command(async)]
 fn kode_rename_path(root: String, from: String, to: String) -> Result<(), String> {
@@ -1998,7 +2031,9 @@ fn kode_rename_path(root: String, from: String, to: String) -> Result<(), String
     if !source.exists() {
         return Err(format!("{from} no longer exists."));
     }
-    if target.exists() {
+    // On macOS and Windows disks `button.tsx` and `Button.tsx` are one file, so
+    // changing only the capitals finds the file itself, not another one.
+    if target.symlink_metadata().is_ok() && !same_entry(&source, &target) {
         return Err(format!("{to} already exists."));
     }
     if let Some(parent) = target.parent() {
@@ -2032,12 +2067,25 @@ fn kode_create_entry(root: String, path: String, is_dir: bool) -> Result<(), Str
 #[tauri::command(async)]
 fn kode_trash_path(root: String, path: String) -> Result<(), String> {
     let target = safe_join_for_write(&root, &path)?;
-    if target == std::fs::canonicalize(&root).unwrap_or_default() {
+    if target == crate::system::real_path(&root).unwrap_or_default() {
         return Err("The project folder itself can't be deleted here.".into());
     }
     if !target.exists() {
         return Err(format!("{path} no longer exists."));
     }
+    trash(&target)
+}
+
+/// Move something to the Recycle Bin, or the desktop's own trash on Linux.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn trash(target: &std::path::Path) -> Result<(), String> {
+    trash::delete(target).map_err(|error| format!("Could not move {} to the trash: {error}", target.display()))
+}
+
+/// Move something to the Trash, next to anything there with the same name.
+#[cfg(target_os = "macos")]
+pub(crate) fn trash(target: &std::path::Path) -> Result<(), String> {
+    let path = target.display();
     let home = std::env::var("HOME").map_err(|_| "No home folder.".to_string())?;
     let trash = std::path::Path::new(&home).join(".Trash");
     if !trash.is_dir() {
@@ -2054,7 +2102,7 @@ fn kode_trash_path(root: String, path: String) -> Result<(), String> {
         dest = trash.join(format!("{stem} {n}{ext}"));
         n += 1;
     }
-    std::fs::rename(&target, &dest).map_err(|error| format!("Could not move {path} to the Trash: {error}"))
+    std::fs::rename(target, &dest).map_err(|error| format!("Could not move {path} to the Trash: {error}"))
 }
 
 #[tauri::command(async)]
@@ -2180,11 +2228,15 @@ fn load_env_files() {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// `--kode-mcp`: run Kode's MCP server on stdio instead of the app.
 pub fn run_mcp_server() {
+    system::prepare();
     kode_mcp_server::run_stdio();
 }
 
 pub fn run() {
+    system::prepare();
     load_env_files();
+    #[cfg(target_os = "macos")]
+    macos_webview::disable_typing_corrections();
 
     let builder = tauri::Builder::default();
 
@@ -2215,6 +2267,11 @@ pub fn run() {
         .manage(panel::PtyState::default())
         .manage(cli_agents::CliRunState::default())
         .manage(mcp::McpManager::default())
+        .manage(project_watch::WatchState::default())
+        .register_asynchronous_uri_scheme_protocol(editor_fs::SCHEME, |ctx, request, responder| {
+            let label = ctx.webview_label().to_string();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(editor_fs::handle(&label, &request)));
+        })
         .setup(|_app| {
             // Linux and Windows dev builds need the scheme registered at runtime;
             // macOS registers it from the bundle's Info.plist.
@@ -2232,6 +2289,9 @@ pub fn run() {
                 use tauri::Manager;
 
                 if let Some(window) = _app.get_webview_window("main") {
+                    let _ = window.with_webview(|platform| unsafe {
+                        macos_webview::install(platform.inner() as *mut objc2::runtime::AnyObject);
+                    });
                     let delayed = window.clone();
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -2262,6 +2322,7 @@ pub fn run() {
             menu::ui_set_text_scale,
             checkpoint::kode_checkpoint_create,
             checkpoint::kode_checkpoint_restore,
+            checkpoint::kode_checkpoint_changes,
             remote_host::kode_keep_awake,
             remote_host::kode_computer_name,
             kode_chat,
@@ -2276,9 +2337,11 @@ pub fn run() {
             kode_create_entry,
             kode_trash_path,
             editor::editor_file_stat,
-            editor::editor_read_text_files,
-            editor::editor_type_packages,
-            editor::editor_type_roots,
+            editor::kode_read_media,
+            editor_fs::editor_fs_token,
+            editor_format::editor_format,
+            project_watch::project_watch,
+            project_watch::project_unwatch,
             mcp_import::kode_mcp_discover,
             kode_run_command,
             kode_repo_profile,
@@ -2313,6 +2376,11 @@ pub fn run() {
             ,kode_hooks::kode_shared_workspace_write
             ,bg_tasks::kode_bg_start
             ,bg_tasks::kode_detect_servers
+            ,bg_tasks::kode_detect_all_servers
+            ,activity::app_activity
+            ,agent_versions::agent_latest_versions
+            ,open_in::open_in_apps
+            ,open_in::open_in_app
             ,bg_tasks::kode_stop_detected_server
             ,bg_tasks::kode_bg_list
             ,bg_tasks::kode_bg_output
@@ -2336,7 +2404,9 @@ pub fn run() {
             ,kontinue_api_post
             ,kontinue_set_base_url
             ,panel::panel_git_status
-            ,panel::panel_pr_list
+            ,panel::panel_pr_list,
+            panel::panel_issue_list,
+            panel::panel_issue_create
             ,panel::panel_pr_view
             ,panel::panel_pr_merge
             ,panel::panel_pr_review
@@ -2348,6 +2418,11 @@ pub fn run() {
             ,panel::panel_git_push
             ,panel::panel_git_ship_info
             ,panel::panel_git_commit
+            ,panel::panel_git_stage
+            ,panel::panel_git_discard
+            ,panel::panel_git_pull
+            ,panel::panel_git_review_diff
+            ,panel::panel_pr_diff
             ,panel::panel_pr_create
             ,panel::panel_git_worktree_add
             ,settings_info::settings_tool_status
@@ -2369,6 +2444,7 @@ pub fn run() {
             ,cli_agents::kode_cli_new_run
             ,cli_agents::kode_cli_run
             ,cli_agents::kode_cli_stop
+            ,cli_agents::kode_cli_steer
             ,cli_agents::kode_cli_update
             ,cli_agents::kode_acp_registry
             ,cli_agents::kode_acp_install
@@ -2383,10 +2459,13 @@ pub fn run() {
             ,browser_view::browser_reload
             ,browser_view::browser_go
             ,browser_view::browser_annotate
+            ,browser_view::browser_picture
             ,plugins::plugin_inspect_source
             ,plugins::plugin_install
             ,plugins::plugin_discard_staging
             ,plugins::plugin_list
+            ,logos::kode_project_icon
+            ,logos::kode_publisher_logo
             ,plugins::plugin_set_enabled
             ,plugins::plugin_remove
             ,plugins::plugin_set_hooks_allowed

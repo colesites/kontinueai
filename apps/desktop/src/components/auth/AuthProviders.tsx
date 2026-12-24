@@ -45,9 +45,9 @@ function MissingAuthConfig() {
 
   return (
     <main className="grid min-h-screen place-items-center bg-background px-6 text-foreground">
-      <div className="glass-strong max-w-lg rounded-2xl p-6">
+      <div className="surface-overlay max-w-lg rounded-2xl p-6">
         <h1 className="text-xl font-semibold">Auth is not configured</h1>
-        <p className="mt-3 text-foreground/62 text-sm leading-6">
+        <p className="mt-3 text-muted-foreground text-sm leading-6">
           Add <code>VITE_CLERK_PUBLISHABLE_KEY</code> and <code>VITE_CONVEX_URL</code> to the Kontinue AI Desktop environment before starting the desktop app.
         </p>
       </div>

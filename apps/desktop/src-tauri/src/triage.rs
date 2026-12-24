@@ -4,7 +4,6 @@
 
 use serde::Serialize;
 use std::path::Path;
-use std::process::Command;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,7 +37,7 @@ fn check(name: &str, args: &[&str]) -> ToolCheck {
     let Some(binary) = path.clone() else {
         return ToolCheck { name: name.into(), path: None, version: None, error: Some("not found on PATH".into()) };
     };
-    match Command::new(&binary).args(args).env("PATH", crate::cli_agents::login_path()).output() {
+    match crate::system::command(&binary).args(args).env("PATH", crate::cli_agents::login_path()).output() {
         Ok(out) if out.status.success() => ToolCheck {
             name: name.into(),
             path: Some(binary.to_string_lossy().into()),
@@ -56,7 +55,7 @@ fn check(name: &str, args: &[&str]) -> ToolCheck {
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
-    Command::new("git")
+    crate::system::command("git")
         .args(args)
         .current_dir(root)
         .output()
@@ -89,7 +88,7 @@ pub fn report(root: Option<&Path>, tools: &[ToolCheck]) -> String {
         std::env::consts::OS,
         std::env::consts::ARCH
     ));
-    if let Ok(version) = Command::new("sw_vers").arg("-productVersion").output() {
+    if let Ok(version) = crate::system::command("sw_vers").arg("-productVersion").output() {
         if version.status.success() {
             out.push_str(&format!("- macOS: {}\n", first_line(&version.stdout)));
         }

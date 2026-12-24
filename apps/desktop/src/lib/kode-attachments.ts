@@ -3,8 +3,10 @@
 // read images that way, and an agent can reuse a file (say, add a screenshot
 // to a PR). Rust side: `kode_save_attachment` in src-tauri/src/lib.rs.
 
+import { NOTES_ONLY } from "./kode-annotations";
 import { invoke } from "@tauri-apps/api/core";
 import type { KodeContentPart } from "./kode-chat";
+import { nameOf } from "@/lib/paths";
 
 export type SavedAttachment = { filename: string; path: string; mediaType: string };
 
@@ -62,12 +64,19 @@ export type MessageImage = { path: string; mediaType: string; root?: string | nu
 
 const IMAGE_BLOCK = /\n*```kode-image\n([\s\S]*?)\n```/g;
 const ATTACHED_LINE = /\n*\[Attached: ([^\]\n]*)\]/;
+const NOTES_BLOCK = /\n*\[Notes\]\n((?:- [^\n]*(?:\n|$))+)/;
+/** How notes were saved before they had their own lines. */
+const OLD_NOTES = /\n*\[\d+ annotations?: ([^\n]*)\](?=\n|$)/;
+const NOTE_PICTURE = /^page-note-(\d+)\.png$/;
+
+/** A note on a page, a file or a reply, as the thread shows it. */
+export type MessageNote = { title: string; note: string; picture?: MessageImage };
 
 /** Split a stored user message into its text and what was attached, so the
  *  attachments can be drawn above the bubble instead of inside it. Images
  *  saved in the project come as kode-image blocks; other files only by name. */
-export function splitUserAttachments(content: string): { text: string; images: MessageImage[]; files: string[] } {
-  const images: MessageImage[] = [];
+export function splitUserAttachments(content: string): { text: string; images: MessageImage[]; files: string[]; notes: MessageNote[] } {
+  let images: MessageImage[] = [];
   let text = content.replace(IMAGE_BLOCK, (block, json: string) => {
     try {
       const data = JSON.parse(json) as MessageImage;
@@ -93,14 +102,39 @@ export function splitUserAttachments(content: string): { text: string; images: M
       .map((name) => name.trim())
       .filter((name) => name && !shown.has(sameNameKey(name)));
   }
-  return { text: text.trim(), images, files };
+
+  let notes: MessageNote[] = [];
+  const block = text.match(NOTES_BLOCK);
+  const old = block ? null : text.match(OLD_NOTES);
+  if (block) {
+    text = text.replace(NOTES_BLOCK, "\n\n");
+    notes = block[1].trim().split("\n").map((line) => {
+      const [title, ...rest] = line.slice(2).split(" :: ");
+      return { title, note: rest.join(" :: ") };
+    });
+  } else if (old) {
+    text = text.replace(OLD_NOTES, "");
+    notes = old[1].split("; ").map((title) => ({ title, note: "" }));
+  }
+  // A note's own picture sits with the note, not among the attachments.
+  images = images.filter((image) => {
+    const note = notes[Number(displayName(image.path).match(NOTE_PICTURE)?.[1]) - 1];
+    if (note) note.picture = image;
+    return !note;
+  });
+  text = text.trim();
+  if (notes.length) {
+    files = files.filter((name) => !NOTE_PICTURE.test(name));
+    if (text === NOTES_ONLY) text = "";
+  }
+  return { text, images, files, notes };
 }
 
 const sameNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** Saved files are prefixed with a timestamp ("1731-shot.png"). */
 export function displayName(path: string): string {
-  return path.split("/").pop()?.replace(/^\d+-/, "") ?? path;
+  return nameOf(path).replace(/^\d+-/, "");
 }
 
 const MAX_INLINE_FILE_CHARS = 60_000;

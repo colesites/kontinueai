@@ -129,7 +129,7 @@ export function TaskInspector({
             aria-label="Delete task"
             title="Delete task"
             onClick={onDelete}
-            className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors kontinue-hover hover:text-[var(--status-danger)]"
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors row-hover hover:text-[var(--status-danger)]"
           >
             <Trash2 size={14} />
           </button>
@@ -138,7 +138,7 @@ export function TaskInspector({
             aria-label="Close details"
             title="Close (Esc)"
             onClick={onClose}
-            className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors kontinue-hover hover:text-foreground"
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors row-hover hover:text-foreground"
           >
             <X size={15} />
           </button>
@@ -165,7 +165,7 @@ export function TaskInspector({
             }
           }}
           className={cn(
-            "w-full resize-none overflow-hidden bg-transparent text-[16px] leading-snug font-semibold outline-none placeholder:text-muted-foreground/60",
+            "w-full resize-none overflow-hidden bg-transparent text-lead leading-snug font-semibold outline-none placeholder:text-faint",
             done && "text-muted-foreground line-through",
           )}
         />
@@ -259,9 +259,9 @@ export function TaskInspector({
           ) : null}
         </div>
 
-        <p className="mt-5 text-caption text-muted-foreground/80">
+        <p className="mt-5 text-caption text-faint">
           Created {formatStamp(task.createdAt)}
-          {task.completedAt ? ` · Completed ${formatStamp(task.completedAt)}` : ""}
+          {task.completedAt ? `, completed ${formatStamp(task.completedAt)}` : ""}
         </p>
       </div>
     </aside>

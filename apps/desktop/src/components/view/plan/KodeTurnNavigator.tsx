@@ -1,25 +1,25 @@
 // Turn navigator for the Kode chat. Lives inside <Conversation> so it can
-// stop the stick-to-bottom behavior before jumping to an older message.
+// stop following the newest message before jumping to an older message.
 
 import { useCallback } from "react";
-import { useStickToBottomContext } from "use-stick-to-bottom";
+import { useConversation } from "@/components/ai-elements/conversation";
 import { type ChatTurn, DesktopChatTurnNavigator } from "@/components/chat/DesktopChatTurnNavigator";
 import { useAppSettings } from "@/lib/app-settings";
 
 export function KodeTurnNavigator({ turns }: { turns: ChatTurn[] }) {
-  const { scrollRef, stopScroll } = useStickToBottomContext();
+  const { scroller, stop } = useConversation();
   const { showTurnNavigator } = useAppSettings();
-  const getScrollElement = useCallback(() => scrollRef.current, [scrollRef]);
+  const getScrollElement = useCallback(() => scroller, [scroller]);
   if (!showTurnNavigator) return null;
   return (
     <DesktopChatTurnNavigator
       turns={turns}
       getScrollElement={getScrollElement}
       onJumpToTurn={(turnId) => {
-        const root = scrollRef.current;
+        const root = scroller;
         const message = document.getElementById(turnId);
         if (!root || !message) return;
-        stopScroll();
+        stop();
         // scrollIntoView also scrolls overflow:hidden ancestors, which slides
         // the whole pane. Only the conversation itself should move.
         let node = message.parentElement;

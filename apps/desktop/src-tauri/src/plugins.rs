@@ -184,7 +184,7 @@ pub async fn plugin_inspect_source(source: String, subdir: Option<String>) -> Re
     std::fs::create_dir_all(staging.parent().unwrap_or(&staging)).map_err(|e| e.to_string())?;
 
     if let Some(url) = git_url(&source) {
-        let output = tokio::process::Command::new(crate::cli_agents::program_path("git"))
+        let output = crate::system::async_command(crate::cli_agents::program_path("git"))
             .args(["clone", "--depth", "1", &url])
             .arg(&staging)
             .env("PATH", crate::cli_agents::login_path())
@@ -594,9 +594,7 @@ pub async fn plugin_run_hook(
         return Err("That command isn't one of the plugin's hooks.".into());
     }
 
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let mut child = tokio::process::Command::new(crate::cli_agents::program_path(&shell))
-        .args(["-c", &command])
+    let mut child = crate::system::hook_line(&command)
         .current_dir(if std::path::Path::new(&cwd).is_dir() { cwd.clone() } else { described.dir.clone() })
         .env("PATH", crate::cli_agents::login_path())
         .env("CLAUDE_PLUGIN_ROOT", &described.dir)
@@ -646,7 +644,7 @@ pub async fn plugin_install_deps(name: String) -> Result<String, String> {
     let run = |program: &'static str, args: Vec<&'static str>| {
         let dir = dir.clone();
         async move {
-            tokio::process::Command::new(crate::cli_agents::program_path(program))
+            crate::system::async_command(crate::cli_agents::program_path(program))
                 .args(&args)
                 .current_dir(&dir)
                 .env("PATH", crate::cli_agents::login_path())

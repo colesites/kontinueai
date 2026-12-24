@@ -100,7 +100,6 @@ export function SnapshotsSection({ onOpenShortcuts }: { onOpenShortcuts: () => v
                 onModeChange={(mode) => updateSettings({ snapshotMode: mode })}
                 side="bottom"
                 align="end"
-                showStyle={false}
                 hint={null}
               />
             </Row>

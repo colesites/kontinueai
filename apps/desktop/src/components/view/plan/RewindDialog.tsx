@@ -57,20 +57,17 @@ export function RewindDialog({
               <ul className="space-y-1">
                 {files.slice(0, MAX_LISTED).map(({ f, kind }) => (
                   <li key={f} className="flex items-center gap-2 text-label">
-                    <span className={kind === "delete" ? "text-rose-500" : "text-muted-foreground"}>
+                    <span className={kind === "delete" ? "text-danger" : "text-muted-foreground"}>
                       {kind === "delete" ? "Delete" : "Restore"}
                     </span>
-                    <code className="truncate font-mono text-foreground/85">{f}</code>
+                    <code className="truncate font-mono">{f}</code>
                   </li>
                 ))}
                 {files.length > MAX_LISTED ? (
                   <li className="text-label text-muted-foreground">and {files.length - MAX_LISTED} more</li>
                 ) : null}
               </ul>
-              <p className="mt-3 text-caption text-muted-foreground">
-                Only files in this project change. Your git staging, branch and commits stay as they are.
-              </p>
-              {failed ? <p className="mt-2 text-label text-rose-500">{failed}</p> : null}
+              {failed ? <p className="mt-2 text-label text-danger">{failed}</p> : null}
             </DialogBody>
           ) : null}
           <DialogFooter>
@@ -81,7 +78,7 @@ export function RewindDialog({
                 onChatOnly(request);
                 onClose();
               }}
-              className="kontinue-3d h-8 cursor-pointer rounded-full px-3.5 text-label font-medium text-foreground/85 hover:text-foreground disabled:opacity-50"
+              className="btn-quiet h-8 rounded-lg px-3 text-label font-medium disabled:opacity-50"
             >
               Chat only
             </button>
@@ -101,7 +98,7 @@ export function RewindDialog({
                     setBusy(false);
                   }
                 }}
-                className="kontinue-3d-primary flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-label font-medium disabled:opacity-50"
+                className="btn-primary flex h-8 items-center gap-1.5 rounded-lg px-3 text-label font-medium disabled:opacity-50"
               >
                 {busy ? <Loader2 size={13} className="animate-spin" /> : null}
                 Chat and code

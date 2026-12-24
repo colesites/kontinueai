@@ -83,7 +83,7 @@ export function TextAnnotator() {
       }}
     >
       {writing ? (
-        <div className="liquid-glass-dropdown w-72 p-2.5">
+        <div className="surface-overlay w-72 p-2.5">
           <p className="mb-1.5 line-clamp-2 text-caption text-muted-foreground">“{pending.quote}”</p>
           <textarea
             autoFocus
@@ -98,14 +98,14 @@ export function TextAnnotator() {
               }
             }}
             placeholder="What should change here?"
-            className="w-full resize-none rounded-[10px] bg-black/[0.04] px-2.5 py-2 text-body outline-none placeholder:text-muted-foreground/60 dark:bg-white/[0.05]"
+            className="w-full resize-none rounded-lg bg-hover px-2.5 py-2 text-body outline-none placeholder:text-faint"
           />
           <div className="mt-1.5 flex items-center justify-between">
             <span className="text-caption text-muted-foreground">Sent with your next message</span>
             <button
               type="button"
               onClick={save}
-              className="kontinue-3d-primary h-7 cursor-pointer rounded-full px-3 text-label font-medium"
+              className="btn-primary h-6 rounded-md px-2.5 text-label font-medium"
             >
               Add note
             </button>
@@ -115,7 +115,7 @@ export function TextAnnotator() {
         <button
           type="button"
           onClick={() => setWriting(true)}
-          className="kontinue-3d-primary flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-label font-medium shadow-lg"
+          className="btn-primary flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-label font-medium shadow-lg"
         >
           <MessageSquarePlus size={13} />
           Annotate

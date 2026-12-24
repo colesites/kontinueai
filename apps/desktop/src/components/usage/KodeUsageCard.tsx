@@ -21,11 +21,11 @@ export function formatReset(resetAt: number) {
 
 export function UsageBar({ pct, className }: { pct: number; className?: string }) {
   return (
-    <div className={cn("h-1.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]", className)}>
+    <div className={cn("h-1.5 overflow-hidden rounded-full bg-hover", className)}>
       <div
         className={cn(
           "h-full rounded-full transition-[width] duration-500",
-          pct >= 100 ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-purple-500",
+          pct >= 100 ? "bg-danger" : pct >= 80 ? "bg-caution" : "bg-foreground",
         )}
         style={{ width: `${pct}%` }}
       />
@@ -54,7 +54,7 @@ export function PlanUsageLimits({
           : formatReset(usage.session.resetAt),
     },
     {
-      label: "Weekly · all models",
+      label: "Weekly limit",
       pct: usagePercent(usage.weekly.used, usage.weekly.limit),
       detail: formatReset(usage.weekly.resetAt),
     },
@@ -64,13 +64,13 @@ export function PlanUsageLimits({
     <div className={cn("space-y-3", className)}>
       <div className="flex items-center justify-between">
         <p className="text-label text-muted-foreground">
-          Plan usage limits · {PLAN_LABEL[usage.plan]}
+          Kontinue plan ({PLAN_LABEL[usage.plan]})
         </p>
         {onSeeAll ? (
           <button
             type="button"
             onClick={onSeeAll}
-            className="flex cursor-pointer items-center gap-1 text-label font-medium text-foreground/85 hover:text-foreground"
+            className="flex items-center gap-1 text-label font-medium text-muted-foreground hover:text-foreground"
           >
             See all <ArrowRight size={11} />
           </button>
@@ -79,10 +79,10 @@ export function PlanUsageLimits({
       {rows.map((row) => (
         <div key={row.label}>
           <div className="mb-1.5 flex items-center justify-between gap-3 text-label">
-            <span className="shrink-0 text-foreground/90">{row.label}</span>
+            <span className="shrink-0">{row.label}</span>
             <span className="truncate text-muted-foreground">
               {row.detail}
-              <span className="ml-2 tabular-nums text-foreground/75">{row.pct}%</span>
+              <span className="ml-2 tabular-nums text-muted-foreground">{row.pct}%</span>
             </span>
           </div>
           <UsageBar pct={row.pct} />

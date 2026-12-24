@@ -14,6 +14,8 @@ export type KodeAnnotation =
       source: string;
       quote: string;
       note: string;
+      /** The diff line it was left on, so the diff can show it there. */
+      at?: { path: string; line: number; removed: boolean };
     }
   | {
       id: string;
@@ -25,6 +27,12 @@ export type KodeAnnotation =
       label: string;
       /** Trimmed outer HTML for context. */
       html: string;
+      /** How it looks now: size, colours, type, spacing. */
+      styles?: string;
+      /** The user asks something instead of wanting a change. */
+      question?: boolean;
+      /** What the page showed there, with anything drawn on it (data URL). */
+      picture?: string;
       note: string;
     };
 
@@ -46,18 +54,21 @@ function commit(next: Scoped[]) {
 
 /** The thread in view (PlanView): new notes belong to it. */
 export function setAnnotationScope(scope: string) {
+  if (scope === currentScope) return;
   currentScope = scope;
+  for (const listener of listeners) listener();
 }
 
-/** The notes waiting in this thread's composer. */
-export function useAnnotations(scope: string = currentScope): KodeAnnotation[] {
-  const all = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => items,
-  );
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+/** The notes waiting in this thread's composer (the thread in view, unless you name one). */
+export function useAnnotations(only?: string): KodeAnnotation[] {
+  const inView = useSyncExternalStore(subscribe, () => currentScope);
+  const scope = only ?? inView;
+  const all = useSyncExternalStore(subscribe, () => items);
   return useMemo(() => all.filter((item) => item.scope === scope).map((item) => item.annotation), [all, scope]);
 }
 
@@ -79,6 +90,18 @@ export function takeAnnotations(scope: string = currentScope): KodeAnnotation[] 
 
 const QUOTE_CHARS = 1_200;
 const HTML_CHARS = 600;
+const STYLE_CHARS = 700;
+
+const pictureName = (index: number) => `page-note-${index + 1}.png`;
+
+/** The pictures these notes carry, as files to send along. */
+export function annotationPictures(annotations: KodeAnnotation[]) {
+  return annotations.flatMap((a, i) =>
+    a.kind === "element" && a.picture
+      ? [{ id: `${a.id}-picture`, type: "file" as const, mediaType: "image/png", filename: pictureName(i), url: a.picture }]
+      : [],
+  );
+}
 
 function clip(text: string, max: number) {
   const trimmed = text.trim();
@@ -97,9 +120,24 @@ export function formatAnnotations(annotations: KodeAnnotation[]): string {
         .join("\n");
       return `${i + 1}. ${a.source}:\n${quote}\nNote: ${note}`;
     }
-    return `${i + 1}. Element on ${a.url}\nSelector: ${a.selector}\nElement: ${a.label}\nHTML: ${clip(a.html, HTML_CHARS)}\nNote: ${note}`;
+    const looks = a.styles ? `\nLooks now: ${clip(a.styles, STYLE_CHARS)}` : "";
+    const picture = a.picture ? `\nPicture: ${pictureName(i)}` : "";
+    return `${i + 1}. Element on ${a.url}\nSelector: ${a.selector}\nElement: ${a.label}\nHTML: ${clip(a.html, HTML_CHARS)}${looks}${picture}\n${a.question ? "Question (answer it, don't change code)" : "Note"}: ${note}`;
   });
   return `\n\n[The user annotated these. Address each note.]\n\n${blocks.join("\n\n")}`;
+}
+
+/** Sent when there are notes and nothing typed. */
+export const NOTES_ONLY = "Please address my notes.";
+
+/** The lines saved with the message, so the thread can show the notes again. */
+export function notesText(annotations: KodeAnnotation[]): string {
+  if (annotations.length === 0) return "";
+  const lines = annotations.map((a) => {
+    const note = a.note.replace(/\s+/g, " ").trim();
+    return `- ${annotationTitle(a)}${note ? ` :: ${note}` : ""}`;
+  });
+  return `\n\n[Notes]\n${lines.join("\n")}`;
 }
 
 /** Short chip label. */

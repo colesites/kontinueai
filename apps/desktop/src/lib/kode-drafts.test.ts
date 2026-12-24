@@ -19,3 +19,16 @@ describe("composer drafts", () => {
     expect(getDraft("kode:c")).toEqual({ text: "", attachments: [] });
   });
 });
+
+test("text from another screen lands in one thread's draft only", async () => {
+  const { getDraft, onDraftReplaced, replaceDraft, setDraft } = await import("./kode-drafts");
+  setDraft("kode:other", "half written", []);
+  const seen: string[] = [];
+  const stop = onDraftReplaced((key) => seen.push(key));
+  replaceDraft("kode:new:p1", "Build the design");
+  stop();
+  replaceDraft("kode:new:p1", "Again");
+  expect(seen).toEqual(["kode:new:p1"]);
+  expect(getDraft("kode:new:p1").text).toBe("Again");
+  expect(getDraft("kode:other").text).toBe("half written");
+});

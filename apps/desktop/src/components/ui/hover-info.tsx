@@ -35,7 +35,7 @@ export function HoverInfo({
           align="center"
           sideOffset={16}
           collisionPadding={12}
-          className="liquid-glass-dropdown z-[60] w-64 px-3.5 py-3 text-foreground animate-in fade-in-0 zoom-in-95"
+          className="surface-overlay z-[60] w-64 px-3.5 py-3 text-foreground animate-in fade-in-0 zoom-in-95"
         >
           <div className="flex items-center gap-2">
             {icon}

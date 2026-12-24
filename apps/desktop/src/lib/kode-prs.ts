@@ -25,6 +25,24 @@ export type PullRequest = {
   statusCheckRollup?: Check[] | null;
   additions: number;
   deletions: number;
+  latestReviews?: { author?: { login?: string } | null; state?: string }[] | null;
+  reviewRequests?: { login?: string; name?: string }[] | null;
+  labels?: Label[] | null;
+};
+
+export type Label = { name: string; color?: string };
+
+export type Issue = {
+  number: number;
+  title: string;
+  url: string;
+  state: "OPEN" | "CLOSED";
+  author?: { login?: string } | null;
+  assignees?: { login: string }[] | null;
+  labels?: Label[] | null;
+  updatedAt: string;
+  comments?: unknown[] | null;
+  body?: string;
 };
 
 export type ChecksSummary = { passed: number; failed: number; pending: number; total: number };
@@ -77,6 +95,24 @@ export function sortByReadiness(prs: PullRequest[]): PullRequest[] {
 
 export const listPullRequests = (root: string, state: "open" | "all") =>
   invoke<PullRequest[]>("panel_pr_list", { root, state });
+
+export const listIssues = (root: string, state: "open" | "all") => invoke<Issue[]>("panel_issue_list", { root, state });
+
+export const createIssue = (root: string, title: string, body: string) => invoke<string>("panel_issue_create", { root, title, body });
+
+/** Who has reviewed and who was asked to, once each. */
+export function reviewersOf(pr: PullRequest): { login: string; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "REQUESTED" }[] {
+  const seen = new Map<string, "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "REQUESTED">();
+  for (const review of pr.latestReviews ?? []) {
+    const login = review.author?.login;
+    if (login) seen.set(login, review.state === "APPROVED" || review.state === "CHANGES_REQUESTED" ? review.state : "COMMENTED");
+  }
+  for (const request of pr.reviewRequests ?? []) {
+    const login = request.login || request.name;
+    if (login) seen.set(login, "REQUESTED");
+  }
+  return [...seen].map(([login, state]) => ({ login, state }));
+}
 
 /** One PR by URL (src-tauri panel_pr_view): found however old it is. */
 export const getPullRequest = (root: string, url: string) =>

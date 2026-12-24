@@ -178,7 +178,7 @@ fn toml_string_array(value: &str) -> Vec<String> {
 
 fn same_path(a: &str, b: &Path) -> bool {
     let a = Path::new(a);
-    a == b || std::fs::canonicalize(a).ok().as_deref() == std::fs::canonicalize(b).ok().as_deref()
+    a == b || crate::system::real_path(a).ok().as_deref() == crate::system::real_path(b).ok().as_deref()
 }
 
 pub fn discover(home: &Path, project_roots: &[PathBuf]) -> Vec<FoundMcpServer> {
@@ -194,7 +194,15 @@ pub fn discover(home: &Path, project_roots: &[PathBuf]) -> Vec<FoundMcpServer> {
             }
         }
     }
-    let desktop = home.join("Library/Application Support/Claude/claude_desktop_config.json");
+    let desktop = home
+        .join(if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else if cfg!(windows) {
+            "AppData/Roaming"
+        } else {
+            ".config"
+        })
+        .join("Claude/claude_desktop_config.json");
     if let Some(config) = read_json(&desktop) {
         from_mcp_servers("Claude Desktop", config.get("mcpServers"), &mut out);
     }

@@ -23,21 +23,21 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt?: string
       role="dialog"
       aria-modal="true"
       aria-label={alt || "Image"}
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/85 p-6 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <img
         src={src}
         alt={alt || "Image"}
         onClick={(event) => event.stopPropagation()}
-        className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"
+        className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
       />
       <button
         type="button"
         aria-label="Close"
         title="Close (Esc)"
         onClick={onClose}
-        className="absolute top-4 right-4 flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+        className="absolute top-4 right-4 flex size-8 items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/10 hover:text-white"
       >
         <X size={16} />
       </button>

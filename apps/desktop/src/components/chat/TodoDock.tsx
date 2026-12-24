@@ -1,53 +1,43 @@
-// The agent's plan, docked right above the chat input (like Claude): always
-// in view while it works, collapsed to one line once everything is done.
+// The agent's plan, right above the composer while it works through it.
 
-import { CheckCircle2, ChevronDown, ListChecks, Loader2, X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { KodeTodo } from "@/lib/kode-tools";
-import { TodoList } from "./TodoList";
 import { cn } from "@/lib/utils";
+import { TodoList, TodoMark } from "./TodoList";
 
 export function TodoDock({ todos, running, planKey, compact = false }: { todos: KodeTodo[]; running: boolean; planKey: string; /** A question or approval is waiting: stay on one line. */ compact?: boolean }) {
   const done = todos.filter((todo) => todo.status === "completed").length;
-  const finished = done === todos.length || todos.every((t) => t.status === "completed" || t.status === "cancelled");
+  const left = todos.some((todo) => todo.status === "in_progress" || todo.status === "pending");
   const current = todos.find((todo) => todo.status === "in_progress") ?? todos.find((todo) => todo.status === "pending");
-  const [open, setOpen] = useState(!finished);
+  const [open, setOpen] = useState(running);
   const [hidden, setHidden] = useState(false);
-  // A new plan (or new run) shows again and opens while work is going on.
-  useEffect(() => {
-    setHidden(false);
-  }, [planKey]);
-  useEffect(() => {
-    setOpen(running && !finished);
-  }, [running, finished]);
-  if (todos.length === 0 || hidden) return null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new plan shows again
+  useEffect(() => setHidden(false), [planKey]);
+  useEffect(() => setOpen(running), [running]);
+  // A finished plan is history; the reply says how it went.
+  if (!current || !left || hidden) return null;
+  const expanded = open && !compact;
   return (
-    <div className="liquid-glass-dropdown pointer-events-auto mx-auto mb-2 w-full overflow-hidden !rounded-[18px] text-foreground">
-      <div className="flex items-center gap-2 px-3.5 py-2">
-        <button type="button" onClick={() => setOpen((v) => !v)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left">
-          {running && !finished ? (
-            <Loader2 size={14} className="shrink-0 animate-spin text-purple-500" />
-          ) : finished ? (
-            <CheckCircle2 size={14} className="shrink-0 text-emerald-500" />
-          ) : (
-            <ListChecks size={14} className="shrink-0 text-purple-500" />
-          )}
-          <span className="shrink-0 text-body font-medium">{finished ? "Plan done" : "Plan"}</span>
-          <span className="shrink-0 text-label text-muted-foreground">
+    <div className="pointer-events-auto mb-2 w-full overflow-hidden rounded-2xl border border-edge bg-raised">
+      <div className="flex h-9 items-center gap-2 pr-2 pl-3.5 text-body">
+        <button type="button" aria-expanded={expanded} onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <TodoMark status={current.status} active={running} />
+          <span className="min-w-0 truncate">{expanded ? "Plan" : current.title}</span>
+          <span className="tnum shrink-0 text-label text-faint">
             {done} of {todos.length}
           </span>
-          {(!open || compact) && current && !finished ? <span className="min-w-0 truncate text-label text-foreground/70">· {current.title}</span> : null}
-          <ChevronDown size={13} className={cn("ml-auto shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
+          <ChevronDown size={13} className={cn("ml-auto shrink-0 text-faint transition-transform", !expanded && "rotate-180")} />
         </button>
         {!running ? (
-          <button type="button" onClick={() => setHidden(true)} aria-label="Hide plan" title="Hide plan" className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground">
+          <button type="button" onClick={() => setHidden(true)} aria-label="Hide plan" title="Hide plan" className="grid size-6 shrink-0 place-items-center rounded-md text-faint row-hover hover:text-foreground">
             <X size={12} />
           </button>
         ) : null}
       </div>
-      {open && !compact ? (
-        <div className="max-h-52 overflow-y-auto border-t border-black/[0.06] px-3.5 pt-2.5 pb-1 dark:border-white/[0.06]">
-          <TodoList todos={todos} hideCount running={running} />
+      {expanded ? (
+        <div className="max-h-52 overflow-y-auto border-t border-edge px-3.5 py-2.5">
+          <TodoList todos={todos} running={running} />
         </div>
       ) : null}
     </div>

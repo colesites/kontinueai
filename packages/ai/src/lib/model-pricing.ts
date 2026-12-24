@@ -3,6 +3,8 @@ export type AiGatewayModel = {
     type?: "language" | "embedding" | "image" | "video" | string;
     tags?: string[];
     pricing?: Record<string, unknown>;
+    /** How thinking is set: on/off ("toggle"), by level ("effort"), or by budget. */
+    reasoning_options?: { type: string; values?: string[]; min?: number }[];
 };
 
 type PricingTier = {

@@ -136,7 +136,7 @@ export function BranchPicker({
         align={align}
         side={side}
         sideOffset={8}
-        className="w-80 p-1.5"
+        className="w-80"
       >
         {branches && !branches.isRepo ? (
           <p className="px-3 py-3 text-label text-muted-foreground">
@@ -161,11 +161,11 @@ export function BranchPicker({
                   "  ",
                   " ",
                 )}
-                className="w-full bg-transparent text-body outline-none placeholder:text-muted-foreground/60"
+                className="w-full bg-transparent text-body outline-none placeholder:text-faint"
               />
             </div>
             <DropdownMenuSeparator />
-            <p className="px-3 pt-1 pb-1 text-caption font-medium text-muted-foreground/70">
+            <p className="px-2.5 pt-1 pb-1.5 text-label text-faint">
               {baseMode ? "New worktree starts from" : "Branches"}
             </p>
             <div className="max-h-64 overflow-y-auto">
@@ -198,7 +198,7 @@ export function BranchPicker({
                         else if (!isCurrent) void switchTo(branch, false);
                       }}
                       title={!baseMode && tree ? `Open in its worktree: ${tree.path}` : undefined}
-                      className="flex items-center gap-2.5 px-3 py-1.5"
+                      className="flex items-center gap-2.5"
                     >
                       {tree && !baseMode ? (
                         <GitFork size={13} className="shrink-0 text-muted-foreground" />
@@ -210,19 +210,19 @@ export function BranchPicker({
                           {branch}
                         </span>
                         {tree && !baseMode ? (
-                          <span className="block truncate text-caption text-muted-foreground">
-                            Open in a worktree · opens that folder
+                          <span className="block truncate text-label text-muted-foreground">
+                            In a worktree, opens that folder
                           </span>
                         ) : null}
                         {isCurrent && branches.uncommitted > 0 ? (
-                          <span className="block text-caption text-muted-foreground">
+                          <span className="block text-label text-muted-foreground">
                             Uncommitted: {branches.uncommitted} file
                             {branches.uncommitted === 1 ? "" : "s"}
                           </span>
                         ) : null}
                       </span>
                       {checked ? (
-                        <Check size={13} className="shrink-0 text-purple-500" />
+                        <Check size={13} className="shrink-0 text-foreground" />
                       ) : null}
                     </DropdownMenuItem>
                   );
@@ -230,7 +230,7 @@ export function BranchPicker({
               )}
             </div>
             {error || actionError ? (
-              <p className="px-3 py-1.5 text-caption text-rose-400">
+              <p className="px-3 py-1.5 text-caption text-danger">
                 {actionError ?? error}
               </p>
             ) : null}
@@ -249,7 +249,7 @@ export function BranchPicker({
                   e.preventDefault();
                   void switchTo(trimmed, true);
                 }}
-                className="flex items-center gap-2.5 px-3 py-1.5"
+                className="flex items-center gap-2.5"
               >
                 <Plus size={13} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-body">
@@ -275,12 +275,12 @@ export function BranchPicker({
                     if (e.key === "Escape") setCreating(false);
                   }}
                   placeholder="new-branch-name"
-                  className="kontinue-3d h-8 min-w-0 flex-1 rounded-full px-3 text-label outline-none placeholder:text-muted-foreground/60"
+                  className="btn-quiet h-7 min-w-0 flex-1 rounded-lg px-2.5 text-label outline-none placeholder:text-faint"
                 />
                 <button
                   type="submit"
                   disabled={busy || !newName.trim()}
-                  className="kontinue-3d-primary flex h-8 shrink-0 cursor-pointer items-center rounded-full px-3 text-label font-medium disabled:opacity-50"
+                  className="btn-primary flex h-7 shrink-0 items-center rounded-lg px-2.5 text-label font-medium disabled:opacity-50"
                 >
                   {busy ? (
                     <Loader2 size={12} className="animate-spin" />
@@ -295,7 +295,7 @@ export function BranchPicker({
                   e.preventDefault();
                   setCreating(true);
                 }}
-                className="flex items-center gap-2.5 px-3 py-1.5"
+                className="flex items-center gap-2.5"
               >
                 <Plus size={13} className="shrink-0" />
                 <span className="text-body">

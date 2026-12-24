@@ -1,10 +1,12 @@
 // Messages typed while Kode is still working. They wait above the composer
-// and go out together as the next message as soon as the current turn ends,
-// like Claude Code's queued messages.
+// and go out together as the next message as soon as the current turn ends.
+// "Send now" adds them to the running turn at its next step instead
+// (lib/kode-steer.ts), without stopping the work.
 
-import { Clock3, Paperclip, Send, X } from "lucide-react";
+import { Clock3, Loader2, Paperclip, Send, X } from "lucide-react";
 import type { StagedAttachment } from "@/components/chat/ChatInput";
 import type { KodeAnnotation } from "@/lib/kode-annotations";
+import type { SteerMessage } from "@/lib/kode-steer";
 
 export type QueuedMessage = {
   id: string;
@@ -32,16 +34,27 @@ export function mergeQueued(items: QueuedMessage[]): QueuedMessage | null {
 
 export function QueuedMessages({
   items,
+  sending = [],
   onRemove,
   onSendNow,
 }: {
   items: QueuedMessage[];
+  /** Sent into the running turn, not read yet. */
+  sending?: SteerMessage[];
   onRemove: (id: string) => void;
   onSendNow: () => void;
 }) {
-  if (items.length === 0) return null;
+  if (items.length === 0 && sending.length === 0) return null;
   return (
     <div className="flex w-full min-w-0 flex-col gap-1">
+      {sending.map((item) => (
+        <div key={item.id} className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+          <Loader2 size={12} className="shrink-0 animate-spin" />
+          <span className="shrink-0">Joining at the next step</span>
+          <span className="min-w-0 truncate">{item.text || "(notes)"}</span>
+        </div>
+      ))}
+      {items.length === 0 ? null : (
       <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
         <Clock3 size={12} className="shrink-0" />
         <span className="flex-1">
@@ -50,16 +63,17 @@ export function QueuedMessages({
         <button
           type="button"
           onClick={onSendNow}
-          title="Stop the current step and send now"
-          className="flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium text-foreground/80 kontinue-hover hover:text-foreground"
+          title="Add this to the work that's running, without stopping it"
+          className="flex items-center gap-1 rounded-md px-2 py-0.5 text-caption font-medium text-muted-foreground row-hover hover:text-foreground"
         >
           <Send size={11} />
           Send now
         </button>
       </div>
+      )}
       {items.map((item) => (
-        <div key={item.id} className="group flex min-w-0 items-center gap-2 rounded-full bg-black/[0.03] py-1 pr-1 pl-3 dark:bg-white/[0.04]">
-          <p className="min-w-0 flex-1 truncate text-label text-foreground/85">{item.text || "(attachments)"}</p>
+        <div key={item.id} className="group flex min-w-0 items-center gap-2 rounded-lg bg-hover py-1 pr-1 pl-3">
+          <p className="min-w-0 flex-1 truncate text-label">{item.text || "(attachments)"}</p>
           {item.attachments?.length ? (
             <span className="flex shrink-0 items-center gap-0.5 text-caption text-muted-foreground">
               <Paperclip size={10} />
@@ -71,7 +85,7 @@ export function QueuedMessages({
             onClick={() => onRemove(item.id)}
             aria-label="Remove queued message"
             title="Remove"
-            className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+            className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
           >
             <X size={11} />
           </button>

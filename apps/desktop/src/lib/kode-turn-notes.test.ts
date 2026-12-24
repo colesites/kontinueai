@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { KodeTodo } from "./kode-tools";
-import { interruptedReply } from "./kode-turn-notes";
+import { interruptedReply, splitInterrupted } from "./kode-turn-notes";
 
 const todo = (title: string, status: KodeTodo["status"]): KodeTodo => ({ id: title, title, status }) as KodeTodo;
 
@@ -26,5 +26,20 @@ describe("interruptedReply", () => {
 
   test("falls back to the first open step when none is in progress", () => {
     expect(interruptedReply("", "x", [todo("Only step", "pending")])).toContain('working on "Only step".');
+  });
+});
+
+describe("splitInterrupted", () => {
+  test("gives back the text and the reason", () => {
+    const todos = [todo("Add the store", "in_progress"), todo("Test", "pending")];
+    expect(splitInterrupted(interruptedReply("Read the files.", "Lost the connection.", todos))).toEqual({
+      text: "Read the files.",
+      stopped: 'Lost the connection. It was working on "Add the store", with 1 more step after it.',
+    });
+    expect(splitInterrupted(interruptedReply("", "", []))).toEqual({ text: "", stopped: "The model connection failed." });
+  });
+
+  test("leaves every other reply alone", () => {
+    expect(splitInterrupted("Done.\n\n> A quote")).toEqual({ text: "Done.\n\n> A quote", stopped: null });
   });
 });

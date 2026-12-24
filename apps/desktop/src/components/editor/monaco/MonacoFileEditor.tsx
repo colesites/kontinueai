@@ -6,6 +6,7 @@ import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState
 import Editor from "@monaco-editor/react";
 import { AlertCircle, AlertTriangle, Check, Info, Loader2, SlidersHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { canPreview, FilePreview } from "../FilePreview";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -17,20 +18,24 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { addAnnotation } from "@/lib/kode-annotations";
 import { registerAnnotationSource } from "@/lib/annotation-sources";
+import { claimEditor } from "@/lib/editor-commands";
+import { onFileFocus } from "@/lib/editor-focus";
+import { fileTab } from "@/lib/kode-panes";
 import { clearEditorContext, publishEditorContext } from "@/lib/editor-context";
 import { isMac } from "@/lib/kode-keybindings";
 import { monaco } from "./monaco";
-import { acquireDocument, onRevealRequest, releaseDocument, requestReveal, takeReveal, type DocumentState, type ProjectDocument } from "./documents";
+import { attachAutoCloseTag } from "./auto-tags";
+import { acquireDocument, onRevealRequest, releaseDocument, saveAllDocuments, requestReveal, takeReveal, type DocumentState, type ProjectDocument } from "./documents";
 import { languageDef } from "./languages";
 import { getEditorPrefs, setEditorPref, useEditorPrefs } from "./prefs";
 import { registerEditorOpener, setupMonaco } from "./setup";
 import { useThemeName } from "./themes";
-import { ensureTypeScriptProject, isScriptLanguage } from "./typescript-project";
+import { organizeImports } from "./typescript-project";
+import { isScriptLanguage } from "./paths";
 
 export type FileEditorProps = {
   root: string;
   path: string;
-  onOpenInTab?: (path: string) => void;
   onDirty: (dirty: boolean) => void;
   /** Open another project file (go to definition, problems in other files). */
   onOpenFile?: (path: string) => void;
@@ -110,7 +115,7 @@ function useProblems(uri: monaco.Uri | null): Problem[] {
 
 export default function MonacoFileEditor(props: FileEditorProps) {
   use(setupMonaco());
-  const { root, path, onOpenInTab, onDirty } = props;
+  const { root, path, onDirty } = props;
   const { doc, state } = useDocument(root, path);
   const prefs = useEditorPrefs();
   const theme = useThemeName();
@@ -139,20 +144,18 @@ export default function MonacoFileEditor(props: FileEditorProps) {
     return () => window.clearTimeout(timer);
   }, [state.reloadedTick]);
 
-  // TypeScript/JavaScript: load the project's config and dependencies.
-  useEffect(() => {
-    if (!doc?.model || state.status !== "ready" || !isScriptLanguage(state.language)) return;
-    void ensureTypeScriptProject(root, path, doc.model.getValue());
-  }, [doc, state.status, state.language, root, path]);
-
-  const save = useCallback(() => {
-    void doc?.save();
+  const save = useCallback(async () => {
+    const editor = editorRef.current;
+    if (getEditorPrefs().formatOnSave) await editor?.getAction("editor.action.formatDocument")?.run();
+    await doc?.save();
   }, [doc]);
+  const saveRef = useRef(save);
+  saveRef.current = save;
 
   const options = useMemo<monaco.editor.IStandaloneEditorConstructionOptions>(
     () => ({
       fontFamily: FONT,
-      fontSize: 12.5,
+      fontSize: prefs.fontSize,
       lineHeight: 1.6,
       fontLigatures: false,
       padding: { top: 8, bottom: 8 },
@@ -170,9 +173,10 @@ export default function MonacoFileEditor(props: FileEditorProps) {
       showFoldingControls: "mouseover",
       foldingHighlight: false,
       stickyScroll: { enabled: true, maxLineCount: 4 },
-      smoothScrolling: true,
-      cursorBlinking: "smooth",
-      cursorSmoothCaretAnimation: "on",
+      // Animated scrolling and carets feel a step behind the keys.
+      smoothScrolling: false,
+      cursorBlinking: "blink",
+      cursorSmoothCaretAnimation: "off",
       scrollBeyondLastLine: false,
       renderLineHighlight: "line",
       occurrencesHighlight: "singleFile",
@@ -185,7 +189,10 @@ export default function MonacoFileEditor(props: FileEditorProps) {
       lightbulb: { enabled: monaco.editor.ShowLightbulbIconMode.OnCode },
       inlayHints: { enabled: "offUnlessPressed" },
       quickSuggestions: { other: true, comments: false, strings: true },
-      suggest: { showWords: true, preview: true },
+      suggest: { showWords: true, preview: true, localityBonus: true, snippetsPreventQuickSuggestions: false },
+      // `rafce` + Tab works even when the list isn't open.
+      tabCompletion: "on",
+      snippetSuggestions: "inline",
       wordBasedSuggestions: "currentDocument",
       "semanticHighlighting.enabled": false,
       largeFileOptimizations: true,
@@ -193,7 +200,7 @@ export default function MonacoFileEditor(props: FileEditorProps) {
       contextmenu: true,
       tabIndex: 0,
     }),
-    [prefs.minimap, prefs.wordWrap, prefs.whitespace],
+    [prefs.fontSize, prefs.minimap, prefs.wordWrap, prefs.whitespace],
   );
 
   const onMount = useCallback(
@@ -207,23 +214,43 @@ export default function MonacoFileEditor(props: FileEditorProps) {
         id: "kontinue.save",
         label: "Save",
         keybindings: [KeyMod.CtrlCmd | KeyCode.KeyS],
-        run: () => void doc.save(),
+        run: () => saveRef.current(),
       });
+      editor.addAction({
+        id: "kontinue.saveAll",
+        label: "Save All",
+        keybindings: [KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyS],
+        run: () => saveAllDocuments(root),
+      });
+      editor.addAction({
+        id: "kontinue.commands",
+        label: "Show All Commands",
+        keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyP],
+        run: (ed) => ed.getAction("editor.action.quickCommand")?.run(),
+      });
+      editor.addAction({
+        id: "kontinue.problems",
+        label: "Toggle Problems",
+        keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyM],
+        run: () => setEditorPref("problems", !getEditorPrefs().problems),
+      });
+      if (isScriptLanguage(doc.state.language)) {
+        editor.addAction({
+          id: "kontinue.organizeImports",
+          label: "Organize Imports",
+          keybindings: [KeyMod.Shift | KeyMod.Alt | KeyCode.KeyO],
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 9,
+          run: () => organizeImports(editor),
+        });
+      }
+      disposables.push(attachAutoCloseTag(editor));
       editor.addAction({
         id: "kontinue.quickOpen",
         label: "Go to File…",
         keybindings: [KeyMod.CtrlCmd | KeyCode.KeyP],
         run: () => propsRef.current.onQuickOpen?.(),
       });
-      if (isMac) {
-        // Replace is ⌘H here, like in most Mac editors (Monaco's default is ⌥⌘F).
-        editor.addAction({
-          id: "kontinue.replace",
-          label: "Replace",
-          keybindings: [KeyMod.CtrlCmd | KeyCode.KeyH],
-          run: (ed) => void ed.getAction("editor.action.startFindReplaceAction")?.run(),
-        });
-      }
       editor.addAction({
         id: "kontinue.toggleWordWrap",
         label: "Toggle Word Wrap",
@@ -256,6 +283,7 @@ export default function MonacoFileEditor(props: FileEditorProps) {
       };
       reveal(takeReveal(doc));
       disposables.push(onRevealRequest((target) => target === doc && reveal(takeReveal(doc))));
+      disposables.push(onFileFocus(fileTab(root, path), () => editor.focus()));
       disposables.push(editor.onDidChangeCursorPosition(() => (doc.viewState = editor.saveViewState())));
       disposables.push(editor.onDidScrollChange(() => (doc.viewState = editor.saveViewState())));
 
@@ -348,6 +376,22 @@ export default function MonacoFileEditor(props: FileEditorProps) {
     wasActive.current = active;
   }, [active]);
 
+  // The menu bar acts on the editor in front: the last one shown or clicked.
+  const menuTarget = useMemo(
+    () => ({
+      run: (action: string) => {
+        const editor = editorRef.current;
+        if (!editor) return false;
+        editor.focus();
+        // `trigger` also reaches what isn't an editor action, like Go to Definition.
+        editor.trigger("menu", action, null);
+        return true;
+      },
+    }),
+    [],
+  );
+  useEffect(() => (active ? claimEditor(menuTarget) : undefined), [active, menuTarget]);
+
   const revealProblem = (problem: Problem) => {
     const editor = editorRef.current;
     if (!editor) return;
@@ -356,57 +400,77 @@ export default function MonacoFileEditor(props: FileEditorProps) {
     editor.focus();
   };
 
-  const runAction = (id: string) => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.focus();
-    void editor.getAction(id)?.run();
-  };
-
   const errors = problems.filter((p) => p.severity === monaco.MarkerSeverity.Error).length;
   const warnings = problems.filter((p) => p.severity === monaco.MarkerSeverity.Warning).length;
   const label = languageDef(state.language)?.label ?? state.language;
   const saveLabel = state.saving ? "Saving" : savedFlash ? "Saved" : "Save";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    // biome-ignore lint/a11y/noStaticElementInteractions: a shortcut for the switch in the bar
+    <div
+      onFocus={() => claimEditor(menuTarget)}
+      onKeyDown={(event) => {
+        if (!canPreview(path) || event.code !== "KeyV" || !event.shiftKey || !(isMac ? event.metaKey : event.ctrlKey)) return;
+        event.preventDefault();
+        setEditorPref("preview", !prefs.preview);
+      }}
+      className="flex min-h-0 flex-1 flex-col bg-background"
+    >
       <div className="flex h-8 shrink-0 items-center gap-1 px-2">
         <span className="min-w-0 flex-1 truncate font-mono text-caption text-muted-foreground" title={path}>
           {path}
-          {diskFlash ? <span className="ml-2 font-sans text-purple-500/90">Updated from disk</span> : null}
+          {diskFlash ? <span className="ml-2 font-sans text-muted-foreground">Updated from disk</span> : null}
         </span>
         {state.status === "ready" && (errors || warnings) ? (
           <button
             type="button"
             title="Show problems"
             onClick={() => setEditorPref("problems", !prefs.problems)}
-            className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2 text-caption text-muted-foreground kontinue-hover hover:text-foreground"
+            className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground row-hover hover:text-foreground"
           >
             {errors ? (
-              <span className="flex items-center gap-0.5 text-rose-500">
+              <span className="flex items-center gap-0.5 text-danger">
                 <AlertCircle size={11} /> {errors}
               </span>
             ) : null}
             {warnings ? (
-              <span className="flex items-center gap-0.5 text-amber-500">
+              <span className="flex items-center gap-0.5 text-caution">
                 <AlertTriangle size={11} /> {warnings}
               </span>
             ) : null}
           </button>
         ) : null}
-        <span className="shrink-0 px-1.5 text-caption text-muted-foreground/80">{label}</span>
+        {canPreview(path) ? (
+          (["Code", "Preview"] as const).map((name) => {
+            const on = prefs.preview === (name === "Preview");
+            return (
+              <button key={name} type="button" aria-pressed={on} title={on ? undefined : `${name} (${shift}${mod}V)`} onClick={() => setEditorPref("preview", name === "Preview")} className={cn("h-6 shrink-0 rounded-md px-2 text-caption transition-colors", on ? "bg-selected text-foreground" : "text-muted-foreground row-hover hover:text-foreground")}>
+                {name}
+              </button>
+            );
+          })
+        ) : (
+          <span className="shrink-0 px-1.5 text-caption text-faint">{label}</span>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               title="Editor options"
               aria-label="Editor options"
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground data-[state=open]:text-foreground"
+              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground row-hover hover:text-foreground data-[state=open]:text-foreground"
             >
               <SlidersHorizontal size={12} />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuContent
+            align="end"
+            className="w-60"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              editorRef.current?.focus();
+            }}
+          >
             <DropdownMenuCheckboxItem checked={prefs.wordWrap} onCheckedChange={(v) => setEditorPref("wordWrap", v === true)}>
               Word wrap <DropdownMenuShortcut>{alt}Z</DropdownMenuShortcut>
             </DropdownMenuCheckboxItem>
@@ -417,49 +481,50 @@ export default function MonacoFileEditor(props: FileEditorProps) {
               Show whitespace
             </DropdownMenuCheckboxItem>
             <DropdownMenuCheckboxItem checked={prefs.problems} onCheckedChange={(v) => setEditorPref("problems", v === true)}>
-              Problems panel
+              Problems panel <DropdownMenuShortcut>{shift}{mod}M</DropdownMenuShortcut>
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={prefs.formatOnSave} onCheckedChange={(v) => setEditorPref("formatOnSave", v === true)}>
+              Format on save
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={prefs.autoCloseTags} onCheckedChange={(v) => setEditorPref("autoCloseTags", v === true)}>
+              Close tags as you type
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => runAction("editor.action.formatDocument")}>
+            <DropdownMenuItem onSelect={() => menuTarget.run("editor.action.formatDocument")}>
               Format document <DropdownMenuShortcut>{shift}{alt}F</DropdownMenuShortcut>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => runAction("actions.find")}>
+            {isScriptLanguage(state.language) ? (
+              <DropdownMenuItem onSelect={() => menuTarget.run("kontinue.organizeImports")}>
+                Organize imports <DropdownMenuShortcut>{shift}{alt}O</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem onSelect={() => menuTarget.run("actions.find")}>
               Find <DropdownMenuShortcut>{mod}F</DropdownMenuShortcut>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => runAction("editor.action.startFindReplaceAction")}>
-              Replace <DropdownMenuShortcut>{isMac ? "⌘H" : "Ctrl+H"}</DropdownMenuShortcut>
+            <DropdownMenuItem onSelect={() => menuTarget.run("editor.action.startFindReplaceAction")}>
+              Replace <DropdownMenuShortcut>{isMac ? "⌥⌘F" : "Ctrl+H"}</DropdownMenuShortcut>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => runAction("editor.action.gotoLine")}>
+            <DropdownMenuItem onSelect={() => menuTarget.run("editor.action.gotoLine")}>
               Go to line <DropdownMenuShortcut>{isMac ? "⌃G" : "Ctrl+G"}</DropdownMenuShortcut>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => runAction("editor.action.quickCommand")}>
-              All editor commands <DropdownMenuShortcut>F1</DropdownMenuShortcut>
+            <DropdownMenuItem onSelect={() => menuTarget.run("editor.action.quickCommand")}>
+              All editor commands <DropdownMenuShortcut>{shift}{mod}P</DropdownMenuShortcut>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        {onOpenInTab ? (
-          <button
-            type="button"
-            title="Open this file in a full tab"
-            onClick={() => onOpenInTab?.(path)}
-            className="flex h-6 shrink-0 cursor-pointer items-center rounded-full px-2 text-caption text-muted-foreground kontinue-hover hover:text-foreground"
-          >
-            Open in a full tab
-          </button>
-        ) : null}
         <button
           type="button"
           title={`Save (${mod}S)`}
           disabled={(!state.dirty && !state.deleted) || state.saving}
-          onClick={save}
-          className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-caption text-foreground/75 hover:text-foreground disabled:cursor-default disabled:text-muted-foreground/40"
+          onClick={() => void save()}
+          className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-caption text-muted-foreground hover:text-foreground disabled:cursor-default disabled:text-faint"
         >
-          {state.saving ? <Loader2 size={10} className="animate-spin" /> : savedFlash ? <Check size={11} className="text-emerald-500" /> : null}
+          {state.saving ? <Loader2 size={10} className="animate-spin" /> : savedFlash ? <Check size={11} className="text-success" /> : null}
           {saveLabel}
         </button>
       </div>
 
-      {state.saveError ? <p className="px-3 pb-1.5 text-label text-rose-400">Couldn't save: {state.saveError}</p> : null}
+      {state.saveError ? <p className="px-3 pb-1.5 text-label text-danger">Couldn't save: {state.saveError}</p> : null}
       {state.conflict ? (
         <Notice tone="warn" message="This file changed on disk while you had unsaved changes.">
           <NoticeButton onClick={() => void doc?.reloadFromDisk()}>Load disk version</NoticeButton>
@@ -467,13 +532,13 @@ export default function MonacoFileEditor(props: FileEditorProps) {
         </Notice>
       ) : state.deleted && state.status === "ready" ? (
         <Notice tone="warn" message="This file was deleted on disk. Saving writes it again.">
-          <NoticeButton onClick={save}>Save again</NoticeButton>
+          <NoticeButton onClick={() => void save()}>Save again</NoticeButton>
         </Notice>
       ) : null}
 
       {state.status === "error" ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center">
-          <AlertCircle size={18} strokeWidth={1.5} className="text-foreground/30" />
+          <AlertCircle size={18} strokeWidth={1.5} className="text-faint" />
           <p className="max-w-[18rem] text-label text-muted-foreground">{state.error}</p>
         </div>
       ) : state.status === "loading" || !doc ? (
@@ -491,6 +556,7 @@ export default function MonacoFileEditor(props: FileEditorProps) {
             onMount={onMount}
             loading={<Loader2 className="size-4 animate-spin text-muted-foreground" />}
           />
+          {prefs.preview && canPreview(path) && doc.model ? <FilePreview root={root} path={path} model={doc.model} onOpenFile={props.onOpenFile} /> : null}
         </div>
       )}
 
@@ -512,7 +578,7 @@ function Notice({ tone, message, children }: { tone: "warn"; message: string; ch
     <div
       className={cn(
         "mx-2 mb-1.5 flex shrink-0 items-center gap-2 rounded-xl px-3 py-1.5 text-label",
-        tone === "warn" && "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+        tone === "warn" && "bg-caution/10 text-caution",
       )}
     >
       <AlertTriangle size={12} className="shrink-0" />
@@ -527,7 +593,7 @@ function NoticeButton({ onClick, children }: { onClick: () => void; children: Re
     <button
       type="button"
       onClick={onClick}
-      className="h-6 shrink-0 cursor-pointer rounded-full px-2.5 font-medium kontinue-hover"
+      className="h-6 shrink-0 cursor-pointer rounded-md px-2.5 font-medium row-hover"
     >
       {children}
     </button>
@@ -538,7 +604,7 @@ function ProblemsPanel({ problems, onSelect, onClose }: { problems: Problem[]; o
   return (
     <div className="flex max-h-[34%] min-h-[64px] shrink-0 flex-col border-t border-black/[0.06] dark:border-white/[0.06]">
       <div className="flex h-7 shrink-0 items-center px-3">
-        <span className="text-caption font-medium text-foreground/80">Problems</span>
+        <span className="text-caption font-medium">Problems</span>
         <span className="ml-1.5 text-caption text-muted-foreground">{problems.length}</span>
         <button type="button" onClick={onClose} className="ml-auto cursor-pointer text-caption text-muted-foreground hover:text-foreground">
           Hide
@@ -553,16 +619,16 @@ function ProblemsPanel({ problems, onSelect, onClose }: { problems: Problem[]; o
               key={`${problem.line}:${problem.column}:${problem.source}:${problem.message}`}
               type="button"
               onClick={() => onSelect(problem)}
-              className="flex w-full cursor-pointer items-start gap-2 px-3 py-1 text-left text-label kontinue-hover"
+              className="flex w-full cursor-pointer items-start gap-2 px-3 py-1 text-left text-label row-hover"
             >
               {problem.severity === monaco.MarkerSeverity.Error ? (
-                <AlertCircle size={12} className="mt-0.5 shrink-0 text-rose-500" />
+                <AlertCircle size={12} className="mt-0.5 shrink-0 text-danger" />
               ) : problem.severity === monaco.MarkerSeverity.Warning ? (
-                <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-500" />
+                <AlertTriangle size={12} className="mt-0.5 shrink-0 text-caution" />
               ) : (
-                <Info size={12} className="mt-0.5 shrink-0 text-sky-500" />
+                <Info size={12} className="mt-0.5 shrink-0 text-faint" />
               )}
-              <span className="min-w-0 flex-1 whitespace-pre-wrap text-foreground/85">{problem.message}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap">{problem.message}</span>
               <span className="shrink-0 font-mono text-caption text-muted-foreground">
                 {problem.source} {problem.line}:{problem.column}
               </span>

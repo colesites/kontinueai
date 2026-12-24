@@ -8,7 +8,11 @@
 //   `account/rateLimits/read`.
 // When a CLI can't be reached, the last numbers it saved are shown instead
 // (Claude's cache, or the `rate_limits` snapshot in Codex session logs).
-// Cursor and Gemini keep no usage locally; their dashboards have it.
+// - Cursor (only when turned on in the app): cursor.com is asked with the
+//   sign-in the Cursor app saved on this Mac. That is what its own dashboard
+//   uses; it isn't a documented API, so any change there just hides the number.
+//   The sign-in is read when asked for, sent only to cursor.com, never stored.
+// Gemini keeps no usage locally; its dashboard has it.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,7 +25,7 @@ pub struct UsageAccount {
     /// Provider instance id and label, as in Settings → Providers.
     pub id: String,
     pub label: String,
-    /// "claude" or "codex".
+    /// "claude", "codex", "cursor" or "opencode".
     pub kind: String,
     /// The account's own config folder (CLAUDE_CONFIG_DIR / CODEX_HOME), if any.
     pub home_dir: String,
@@ -40,6 +44,17 @@ pub struct UsageLimit {
     pub resets_at: Option<i64>,
 }
 
+/// What an agent used lately, for agents that keep count but have no limit.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Spent {
+    /// 0 is today, 7 the last 7 days.
+    pub days: u32,
+    pub messages: u64,
+    pub tokens: u64,
+    pub cost: f64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsage {
@@ -53,6 +68,7 @@ pub struct AgentUsage {
     /// True when the numbers came straight from the CLI just now.
     pub live: bool,
     pub limits: Vec<UsageLimit>,
+    pub spent: Vec<Spent>,
     /// When the CLI last recorded these numbers (Unix ms).
     pub as_of: Option<i64>,
     /// Why there is nothing to show, when there isn't.
@@ -115,7 +131,7 @@ fn claude_usage(account: &UsageAccount) -> AgentUsage {
         plan: None,
         email: None,
         live: false,
-        limits: Vec::new(),
+        limits: Vec::new(), spent: Vec::new(),
         as_of: None,
         note: None,
     };
@@ -126,7 +142,7 @@ fn claude_usage(account: &UsageAccount) -> AgentUsage {
         None => Path::new(&home()).join(".claude.json"),
     };
     let Some(json) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
-        out.note = Some("Claude Code hasn't been set up on this Mac yet.".into());
+        out.note = Some("Claude Code hasn't been set up on this computer yet.".into());
         return out;
     };
     out.email = json.pointer("/oauthAccount/emailAddress").and_then(Value::as_str).map(str::to_string);
@@ -302,7 +318,7 @@ fn codex_usage(account: &UsageAccount) -> AgentUsage {
         plan: None,
         email: None,
         live: false,
-        limits: Vec::new(),
+        limits: Vec::new(), spent: Vec::new(),
         as_of: None,
         note: None,
     };
@@ -344,7 +360,7 @@ fn codex_usage(account: &UsageAccount) -> AgentUsage {
 
 fn account_command(account: &UsageAccount, default_binary: &str, home_var: &str) -> tokio::process::Command {
     let binary = if account.binary_path.trim().is_empty() { default_binary } else { account.binary_path.trim() };
-    let mut cmd = tokio::process::Command::new(crate::cli_agents::program_path(&expand(binary).to_string_lossy()));
+    let mut cmd = crate::system::async_command(crate::cli_agents::program_path(&expand(binary).to_string_lossy()));
     cmd.env("PATH", crate::cli_agents::login_path());
     for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
         if let Some(value) = crate::cli_agents::login_var(name) {
@@ -446,7 +462,7 @@ async fn codex_usage_live(account: &UsageAccount) -> AgentUsage {
         plan: None,
         email,
         live: true,
-        limits: Vec::new(),
+        limits: Vec::new(), spent: Vec::new(),
         as_of: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)),
         note: None,
     };
@@ -472,6 +488,134 @@ async fn codex_usage_live(account: &UsageAccount) -> AgentUsage {
     out
 }
 
+/// `cursorAuth/accessToken` in the Cursor app's own settings database.
+fn cursor_access_token() -> Option<String> {
+    let db = crate::kode_import::more::cursor_user_dir(Path::new(&home())).join("globalStorage/state.vscdb");
+    if !db.is_file() {
+        return None;
+    }
+    let rows = crate::kode_import::more::sqlite_rows(&db, "SELECT CAST(value AS TEXT) AS value FROM ItemTable WHERE key = 'cursorAuth/accessToken'");
+    let token = rows.first()?.get("value")?.as_str()?.trim().trim_matches('"').to_string();
+    (!token.is_empty()).then_some(token)
+}
+
+/// The dashboard's session cookie: "<user id>::<token>". The user id is in the
+/// token itself ("sub": "auth0|user_…").
+fn cursor_cookie(token: &str) -> Option<String> {
+    use base64::Engine;
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    let claims: Value = serde_json::from_slice(&bytes).ok()?;
+    let user = claims.get("sub")?.as_str()?.rsplit('|').next()?.to_string();
+    let plain = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if !plain(&user) || !plain(token) {
+        return None;
+    }
+    Some(format!("WorkosCursorSessionToken={user}%3A%3A{token}"))
+}
+
+fn read_cursor_summary(out: &mut AgentUsage, body: &Value) {
+    out.plan = body.get("membershipType").and_then(Value::as_str).map(str::to_string);
+    let resets_at = body.get("billingCycleEnd").and_then(iso_ms);
+    let individual = body.get("individualUsage").unwrap_or(&Value::Null);
+    let percent = |usage: &Value, field: &str| {
+        usage.get(field).and_then(Value::as_f64).or_else(|| {
+            let used = usage.get("used").and_then(Value::as_f64)?;
+            let limit = usage.get("limit").and_then(Value::as_f64).filter(|limit| *limit > 0.0)?;
+            Some(used / limit * 100.0)
+        })
+    };
+    if let Some(plan) = individual.get("plan").filter(|p| p.is_object()) {
+        if let Some(percent) = percent(plan, "totalPercentUsed") {
+            out.limits.push(UsageLimit { label: "Included this month".into(), percent, resets_at });
+        }
+    }
+    if let Some(extra) = individual.get("onDemand").filter(|o| o.get("enabled").and_then(Value::as_bool) == Some(true)) {
+        if let Some(percent) = percent(extra, "percentUsed") {
+            out.limits.push(UsageLimit { label: "On-demand".into(), percent, resets_at });
+        }
+    }
+}
+
+async fn cursor_live(account: &UsageAccount) -> AgentUsage {
+    let mut out = AgentUsage {
+        id: account.id.clone(),
+        label: account.label.clone(),
+        kind: "cursor".into(),
+        plan: None,
+        email: None,
+        live: false,
+        limits: Vec::new(), spent: Vec::new(),
+        as_of: None,
+        note: None,
+    };
+    let cookie = tokio::task::spawn_blocking(|| cursor_access_token().as_deref().and_then(cursor_cookie)).await.ok().flatten();
+    let Some(cookie) = cookie else {
+        out.note = Some("Sign in to the Cursor app on this computer to see its usage here.".into());
+        return out;
+    };
+    let ask = async {
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().ok()?;
+        let response = client
+            .get("https://cursor.com/api/usage-summary")
+            .header("cookie", cookie)
+            .header("accept", "application/json")
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json::<Value>().await.ok()
+    };
+    if let Some(body) = ask.await {
+        read_cursor_summary(&mut out, &body);
+    }
+    if out.limits.is_empty() {
+        out.note = Some("Cursor didn't report any usage. Open the Cursor app once to refresh its sign-in.".into());
+    } else {
+        out.live = true;
+        out.as_of = Some(now_ms());
+    }
+    out
+}
+
+fn read_opencode_stats(days: u32, body: &Value) -> Option<Spent> {
+    let tokens = body.get("tokens")?;
+    let count = |value: Option<&Value>| value.and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as u64;
+    Some(Spent {
+        days,
+        messages: count(body.get("prompts")),
+        // Text it only read again from the cache would drown out the rest.
+        tokens: ["input", "output", "reasoning"].iter().map(|key| count(tokens.get(key))).sum(),
+        cost: body.get("cost").and_then(Value::as_f64).unwrap_or(0.0).max(0.0),
+    })
+}
+
+/// OpenCode works with whichever providers you set up in it, so there is no
+/// plan to be a percentage of. Its own statistics cover all its sessions here.
+async fn opencode_live(account: &UsageAccount) -> AgentUsage {
+    let ask = |days: u32| async move {
+        let mut cmd = account_command(account, "opencode", "XDG_DATA_HOME");
+        cmd.args(["stats", "--json", "--days", &days.to_string()]);
+        let out = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output()).await.ok()?.ok()?;
+        read_opencode_stats(days, &serde_json::from_slice(&out.stdout).ok()?)
+    };
+    let (today, week, month) = futures_util::future::join3(ask(0), ask(7), ask(30)).await;
+    AgentUsage {
+        id: account.id.clone(),
+        label: account.label.clone(),
+        kind: account.kind.clone(),
+        plan: None,
+        email: None,
+        live: true,
+        limits: Vec::new(),
+        spent: [today, week, month].into_iter().flatten().collect(),
+        as_of: Some(now_ms()),
+        note: None,
+    }
+}
+
 #[tauri::command]
 pub async fn settings_agent_usage(accounts: Vec<UsageAccount>) -> Vec<AgentUsage> {
     // Every account at once; each CLI answers in a second or two.
@@ -479,6 +623,8 @@ pub async fn settings_agent_usage(accounts: Vec<UsageAccount>) -> Vec<AgentUsage
         match account.kind.as_str() {
             "claude" => Some(claude_live(account).await),
             "codex" => Some(codex_usage_live(account).await),
+            "cursor" => Some(cursor_live(account).await),
+            "opencode" => Some(opencode_live(account).await),
             _ => None,
         }
     });
@@ -494,11 +640,55 @@ mod tests {
         assert_eq!(super::parse_rfc3339("2026-11-11T16:40:00+00:00"), super::parse_rfc3339("2026-11-11T17:40:00+01:00"));
     }
 
-    /// Reads this Mac's real data: `cargo test --lib agent_usage -- --ignored --nocapture`.
+    #[test]
+    fn builds_cursor_cookie_from_token() {
+        use base64::Engine;
+        let part = |text: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text);
+        let token = format!("{}.{}.sig", part("{}"), part(r#"{"sub":"auth0|user_01ABC"}"#));
+        assert_eq!(super::cursor_cookie(&token), Some(format!("WorkosCursorSessionToken=user_01ABC%3A%3A{token}")));
+        // Nothing that could add another header or cookie gets through.
+        assert_eq!(super::cursor_cookie(&format!("{token};x=1")), None);
+        assert_eq!(super::cursor_cookie("not a token"), None);
+    }
+
+    #[test]
+    fn reads_cursor_usage_summary() {
+        let read = |body: serde_json::Value| {
+            let mut out = super::AgentUsage {
+                id: "cursor".into(), label: "Cursor".into(), kind: "cursor".into(), plan: None, email: None,
+                live: false, limits: Vec::new(), spent: Vec::new(), as_of: None, note: None,
+            };
+            super::read_cursor_summary(&mut out, &body);
+            out
+        };
+        let usage = read(serde_json::json!({
+            "billingCycleEnd": "1970-01-02T00:00:00Z",
+            "membershipType": "pro",
+            "individualUsage": { "plan": { "used": 140, "limit": 2000 }, "onDemand": { "enabled": false, "used": 0, "limit": null } }
+        }));
+        assert_eq!(usage.plan.as_deref(), Some("pro"));
+        assert_eq!(usage.limits.len(), 1);
+        assert!((usage.limits[0].percent - 7.0).abs() < 1e-9);
+        assert_eq!(usage.limits[0].resets_at, Some(86_400_000));
+        let direct = read(serde_json::json!({ "individualUsage": { "plan": { "totalPercentUsed": 41.5, "used": 1, "limit": 0 } } }));
+        assert_eq!(direct.limits[0].percent, 41.5);
+        assert!(read(serde_json::json!({ "error": "not_authenticated" })).limits.is_empty());
+    }
+
+    #[test]
+    fn reads_opencode_stats() {
+        let body = serde_json::json!({ "prompts": 12, "sessions": 3, "cost": 0.5, "tokens": { "input": 1000, "output": 200, "reasoning": 30, "cache": { "read": 900000, "write": 0 } } });
+        assert_eq!(super::read_opencode_stats(7, &body), Some(super::Spent { days: 7, messages: 12, tokens: 1230, cost: 0.5 }));
+        // An older OpenCode prints a table instead.
+        assert_eq!(super::read_opencode_stats(7, &serde_json::json!({ "error": "x" })), None);
+    }
+
+    /// Leaves Claude out: reading its sign-in makes macOS ask the person at the
+    /// computer. Reads this Mac's real data: `cargo test --lib agent_usage -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
     async fn reads_local_agent_usage() {
-        let accounts = ["claude", "codex"]
+        let accounts = ["opencode"]
             .iter()
             .map(|kind| super::UsageAccount {
                 id: kind.to_string(),

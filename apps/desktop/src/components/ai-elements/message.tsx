@@ -325,7 +325,7 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 function MarkdownImage(props: { src?: unknown; alt?: unknown }) {
   const { src, alt } = props;
   if (typeof src !== "string" || !src) return null;
-  return <ExpandableImage src={src} alt={typeof alt === "string" ? alt : undefined} wrapperClassName="my-2 block" className="max-h-96 rounded-2xl border border-black/[0.07] object-contain dark:border-white/[0.08]" />;
+  return <ExpandableImage src={src} alt={typeof alt === "string" ? alt : undefined} wrapperClassName="my-2 block" className="max-h-96 rounded-2xl border border-edge object-contain" />;
 }
 
 export const MessageResponse = memo(
@@ -363,7 +363,8 @@ export const MessageResponse = memo(
     nextProps.isAnimating === prevProps.isAnimating
 );
 
-const MarkdownResponse = memo(
+/** Markdown alone: no live views or tool cards from code blocks. */
+export const MarkdownResponse = memo(
   ({ className, children, ...props }: MessageResponseProps) => {
     const [mermaid, setMermaid] = useState<typeof import("@streamdown/mermaid")["mermaid"]>();
     const needsMermaid = typeof children === "string" && /```\s*mermaid\b/i.test(children);

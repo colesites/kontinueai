@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { branchSlug, changedFiles, fallbackDraft, isDefaultBranch, parseDraft } from "./kode-ship";
+import { branchSlug, changedFiles, fallbackDraft, isDefaultBranch, parseDraft, stagedStatus, unstagedCount } from "./kode-ship";
 
 describe("kode-ship", () => {
   test("branch names from a title", () => {
@@ -34,4 +34,11 @@ describe("kode-ship", () => {
     expect(isDefaultBranch("kontinue/x", "main")).toBe(false);
     expect(isDefaultBranch(null, "main")).toBe(true);
   });
+});
+
+test("staged and unstaged files are told apart", () => {
+  const status = ["M  a.ts", "MM b.ts", " M c.ts", "?? d.ts", "R  old.ts -> new.ts"].join("\n");
+  expect(changedFiles(stagedStatus(status))).toEqual(["a.ts", "b.ts", "new.ts"]);
+  expect(unstagedCount(status)).toBe(3);
+  expect(unstagedCount("M  a.ts\n")).toBe(0);
 });

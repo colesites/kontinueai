@@ -53,6 +53,50 @@ export function useToasts(): Toast[] {
 
 const focused = () => (typeof document !== "undefined" ? document.hasFocus() : true);
 
+// Everything threads reported, newest first, for the Notifications screen.
+export type Notice = { id: string; chatId: string | null; title: string; body: string; kind: RunEventKind; at: number; read: boolean };
+const NOTICES_KEY = "kontinue.notices";
+const MAX_NOTICES = 200;
+
+let notices: Notice[] = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(NOTICES_KEY) ?? "[]") as Notice[];
+    return Array.isArray(saved) ? saved.filter((item) => typeof item?.id === "string" && item.kind in KIND_TEXT) : [];
+  } catch {
+    return [];
+  }
+})();
+const noticeListeners = new Set<() => void>();
+function setNotices(next: Notice[]) {
+  notices = next.slice(0, MAX_NOTICES);
+  try {
+    localStorage.setItem(NOTICES_KEY, JSON.stringify(notices));
+  } catch {
+    // Kept for this session.
+  }
+  for (const listener of noticeListeners) listener();
+}
+export function useNotices(): Notice[] {
+  return useSyncExternalStore(
+    (listener) => {
+      noticeListeners.add(listener);
+      return () => {
+        noticeListeners.delete(listener);
+      };
+    },
+    () => notices,
+  );
+}
+/** Mark notices read: one, every one of a thread, or all of them. */
+export function readNotices(which: { id?: string; chatId?: string } = {}) {
+  const matches = (item: Notice) => (which.id ? item.id === which.id : which.chatId ? item.chatId === which.chatId : true);
+  if (!notices.some((item) => !item.read && matches(item))) return;
+  setNotices(notices.map((item) => (matches(item) ? { ...item, read: true } : item)));
+}
+export function clearNotices() {
+  setNotices([]);
+}
+
 export function notifyRunEvent(event: RunEvent) {
   const { chatId, kind } = event;
   if (chatId && (kind === "failed" || kind === "limit")) recentFailure.set(chatId, Date.now());
@@ -67,6 +111,13 @@ export function notifyRunEvent(event: RunEvent) {
   const title = (chatId && chatTitles[chatId]) || "Kode";
   const body = event.detail ? `${KIND_TEXT[kind]}: ${event.detail}` : KIND_TEXT[kind];
   const isFocused = focused();
+  // Something you watched happen is already read. A newer notice replaces the
+  // thread's older ones of the same kind, so a busy thread is one line.
+  const seen = isFocused && chatId !== null && chatId === viewedChatId;
+  setNotices([
+    { id: crypto.randomUUID(), chatId, title, body, kind, at: Date.now(), read: seen },
+    ...notices.filter((item) => !(chatId && item.chatId === chatId && item.kind === kind)),
+  ]);
 
   const system =
     settings.threadNotifications === "always" ||

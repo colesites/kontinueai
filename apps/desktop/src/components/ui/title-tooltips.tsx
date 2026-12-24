@@ -12,7 +12,7 @@ const WARM_MS = 600;
 const GAP = 6;
 const EDGE = 8;
 
-type Tip = { text: string; rect: DOMRect };
+type Tip = { text: string; rect: DOMRect; beside: boolean };
 
 function claimTitle(el: HTMLElement): string {
   const title = el.getAttribute("title");
@@ -52,7 +52,7 @@ export function TitleTooltips() {
         return;
       }
       const open = () => {
-        if (current === el && el.isConnected) setTip({ text, rect: el.getBoundingClientRect() });
+        if (current === el && el.isConnected) setTip({ text, rect: el.getBoundingClientRect(), beside: el.dataset.tooltipSide === "right" });
       };
       if (Date.now() - lastHidden < WARM_MS) open();
       else timer = window.setTimeout(open, SHOW_DELAY_MS);
@@ -104,6 +104,11 @@ export function TitleTooltips() {
     const viewW = window.innerWidth;
     const viewH = window.innerHeight;
     const rect = tip.rect;
+    // Down the rail a tip under one button would cover the next.
+    if (tip.beside) {
+      setPosition({ left: rect.right + GAP, top: Math.max(EDGE, (rect.top + rect.bottom) / 2 - h / 2), forTip: tip });
+      return;
+    }
     const left = Math.min(Math.max((rect.left + rect.right) / 2 - w / 2, EDGE), viewW - w - EDGE);
     const below = rect.bottom + GAP;
     const top = below + h + EDGE > viewH ? rect.top - GAP - h : below;

@@ -27,7 +27,7 @@ const TONE: Record<PrStanding["tone"], string> = {
   wait: "text-caution",
   bad: "text-danger",
   muted: "text-muted-foreground",
-  merged: "text-brand",
+  merged: "text-muted-foreground",
 };
 
 const METHODS: { value: MergeMethod; label: string }[] = [
@@ -38,7 +38,7 @@ const METHODS: { value: MergeMethod; label: string }[] = [
 type MergeMethod = "squash" | "merge" | "rebase";
 
 const quietButton =
-  "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground disabled:opacity-50";
+  "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground row-hover hover:text-foreground disabled:opacity-50";
 
 /** PR URLs this chat shows a bar for: open ones, and merged ones not yet answered. */
 export function useVisiblePrUrls(chatId: string | null): string[] {
@@ -145,27 +145,27 @@ function PrRow({
   const dismiss = () => updatePrWatch(url, chatId, { mergeHandled: true });
 
   return (
-    <div className="liquid-glass-dropdown !rounded-[18px] px-3.5 py-2 text-label text-foreground">
+    <div className="rounded-2xl border border-edge bg-raised py-1.5 pr-1.5 pl-4 text-label">
       <div className="flex min-h-7 items-center gap-2">
         {merged ? (
-          <GitMerge size={14} className="shrink-0 text-brand" />
+          <GitMerge size={14} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />
         ) : (
-          <GitPullRequest size={14} className={cn("shrink-0", TONE[standing.tone])} />
+          <GitPullRequest size={14} strokeWidth={1.7} className={cn("shrink-0", TONE[standing.tone])} />
         )}
         <button
           type="button"
           onClick={() => void openUrl(url).catch(() => window.open(url, "_blank"))}
-          className="min-w-0 truncate text-left font-medium hover:underline"
+          className="min-w-0 truncate text-left text-body hover:underline"
           title={`Open ${watch?.title ?? "the pull request"} on GitHub`}
         >
           {label}
-          {watch?.title ? <span className="font-normal text-muted-foreground"> {watch.title}</span> : null}
+          {watch?.title ? <span className="text-muted-foreground"> {watch.title}</span> : null}
         </button>
         <span
-          className={cn("shrink-0 font-medium", TONE[standing.tone])}
+          className={cn("shrink-0", TONE[standing.tone])}
           title={watch?.lastError && !watch.state ? watch.lastError : undefined}
         >
-          · {standing.label}
+          {standing.label}
         </span>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -194,11 +194,11 @@ function PrRow({
                   type="button"
                   disabled={busy !== null || !projectRoot || !watch?.head}
                   onClick={() => void cleanUp()}
-                  className="kontinue-3d-primary flex h-7 items-center gap-1.5 rounded-full px-3 font-medium disabled:opacity-50"
+                  className="btn-primary flex h-7 items-center gap-1.5 rounded-lg px-2.5 font-medium disabled:opacity-50"
                   title={`Switch to ${watch?.base ?? "the base branch"}, pull, and delete the merged branch`}
                 >
                   {busy === "cleanup" ? <Loader2 size={12} className="animate-spin" /> : null}
-                  Check out {watch?.base ?? "base"}
+                  Go back to {watch?.base ?? "base"}
                 </button>
               </>
             )
@@ -206,7 +206,7 @@ function PrRow({
             <>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" disabled={busy !== null} className={cn(quietButton, "kontinue-3d text-foreground/85")}>
+                  <button type="button" disabled={busy !== null} className={cn(quietButton, "btn-quiet text-foreground")}>
                     {METHODS.find((m) => m.value === method)?.label}
                     <ChevronDown size={11} />
                   </button>
@@ -227,16 +227,16 @@ function PrRow({
                 type="button"
                 disabled={busy !== null}
                 onClick={() => void merge()}
-                className="kontinue-3d-primary flex h-7 items-center gap-1.5 rounded-full px-3 font-medium disabled:opacity-50"
+                className="btn-primary flex h-7 items-center gap-1.5 rounded-lg px-2.5 font-medium disabled:opacity-50"
               >
                 {busy === "merge" ? <Loader2 size={12} className="animate-spin" /> : <GitMerge size={12} />}
-                Confirm merge
+                Merge now
               </button>
             </>
           ) : (
             <>
               <label
-                className="flex h-7 cursor-pointer items-center gap-2 px-1 text-muted-foreground"
+                className="flex h-7 items-center gap-2 px-1 text-muted-foreground"
                 title="Send new CI failures, merge conflicts and review comments to this chat so Kode fixes them"
               >
                 Auto-fix
@@ -251,7 +251,7 @@ function PrRow({
                   type="button"
                   disabled={busy !== null}
                   onClick={() => void checkOut()}
-                  className={cn(quietButton, "kontinue-3d text-foreground/85")}
+                  className={cn(quietButton, "btn-quiet text-foreground")}
                   title={`Switch this checkout to ${watch.head}`}
                 >
                   {busy === "checkout" ? <Loader2 size={12} className="animate-spin" /> : <GitBranch size={12} />}
@@ -267,10 +267,10 @@ function PrRow({
                     setConfirming(true);
                   }}
                   className={cn(
-                    "flex h-7 items-center gap-1.5 rounded-full px-3 font-medium",
+                    "flex h-7 items-center gap-1.5 rounded-lg px-2.5 font-medium",
                     standing.stage === "ready" || standing.stage === "open"
-                      ? "kontinue-3d-primary"
-                      : "kontinue-3d text-foreground/85",
+                      ? "btn-primary"
+                      : "btn-quiet text-foreground",
                   )}
                 >
                   <GitMerge size={12} />
@@ -289,15 +289,12 @@ function PrRow({
             : standing.stage === "running"
               ? "Checks are still running. "
               : ""}
-          Merges <span className="font-mono">{watch?.head}</span> into <span className="font-mono">{watch?.base}</span> on
-          GitHub.
+          Merges {watch?.head} into {watch?.base} on GitHub.
         </p>
       ) : null}
       {merged && !result && !error ? (
         <p className="mt-0.5 pb-0.5 pl-6 leading-relaxed text-muted-foreground">
-          Merged into <span className="font-mono">{watch?.base}</span>. Checking it out switches this checkout to it,
-          pulls, and deletes <span className="font-mono">{watch?.head}</span> (or its worktree). Uncommitted work is never
-          touched.
+          Merged into {watch?.base}. Going back to it pulls and deletes {watch?.head}. Uncommitted work stays.
         </p>
       ) : null}
       {error ? <p className="mt-1 pl-6 text-danger">{error}</p> : null}
@@ -318,7 +315,7 @@ function PrRow({
         </ul>
       ) : null}
       {!merged && watch?.lastError ? (
-        <p className="mt-1 pl-6 text-danger">Couldn't check this PR: {watch.lastError}</p>
+        <p className="mt-1 pl-6 text-danger">Couldn't check it: {watch.lastError}</p>
       ) : null}
     </div>
   );
@@ -334,21 +331,19 @@ export function useChatPr(chatId: string): { watch: PrWatch | undefined; standin
   return { watch, standing: prStanding(watch) };
 }
 
-export function ChatPrIcon({ chatId }: { chatId: string }) {
+/** A thread's pull request in one line, for its sidebar card. */
+export function ChatPrLine({ chatId }: { chatId: string }) {
   const pr = useChatPr(chatId);
   if (!pr) return null;
   const { watch, standing } = pr;
   const Icon = standing.stage === "merged" ? GitMerge : GitPullRequest;
-  const name = watch?.number ? `PR #${watch.number}` : "Pull request";
   return (
-    <span
-      className={cn("relative flex shrink-0 items-center", TONE[standing.tone])}
-      title={`${name}: ${standing.label}${watch?.autoFix ? " · Auto-fix on" : ""}`}
-    >
-      <Icon size={14} strokeWidth={1.75} />
-      {standing.stage === "ready" ? (
-        <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-success ring-2 ring-[var(--sidebar)]" />
-      ) : null}
+    <span className="flex min-w-0 items-center gap-1" title={watch?.autoFix ? "Auto-fix is on" : undefined}>
+      <Icon size={12} strokeWidth={1.75} className={cn("shrink-0", TONE[standing.tone])} />
+      <span className="truncate">
+        {watch?.number ? `#${watch.number} ` : ""}
+        {standing.label}
+      </span>
     </span>
   );
 }

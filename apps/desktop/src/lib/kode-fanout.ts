@@ -8,6 +8,7 @@
 // Any number of models can be asked; at most MAX_PARALLEL run at once (each is
 // a full agent with its own worktree and process) and the rest wait queued.
 
+import { finishSetup } from "./kode-worktree-setup";
 import { useSyncExternalStore } from "react";
 import { gitStatus } from "@/components/panel/panel-api";
 import { runKodeAgent, type KodeExtraTool, type KodeToolStep } from "./kode-agent";
@@ -279,6 +280,9 @@ async function runOne(
       patchRun(fanOutId, run.id, { steps: [...steps] });
     };
 
+    const setupNote = readOnly ? "" : await finishSetup(worktree, onStep, controller.signal);
+    const task = `${setupNote}${prompt}`;
+
     const onText = (delta: string) => {
       text += delta;
       patchRun(fanOutId, run.id, { preview: previewOf(text) });
@@ -288,11 +292,11 @@ async function runOne(
     let stopped = false;
     if (cli) {
       const instance = getProvider(cli.instanceId);
-      if (!instance) throw new Error("This provider was removed in Settings → Providers.");
+      if (!instance) throw new Error("This provider was removed in Settings, Agents.");
       const result = await runCliTurn({
         instance,
         root: worktree,
-        prompt,
+        prompt: task,
         sessionId: null,
         model: cli.model,
         mode,
@@ -301,7 +305,7 @@ async function runOne(
           if (event.type === "text") onText(event.delta);
           if (event.type === "session") cliSession = { instanceId: instance.id, sessionId: event.sessionId };
           if (event.type === "toolStart" || event.type === "toolEnd") {
-            onStep(cliToolStep(event, steps.find((item) => item.id === event.id)));
+            onStep(cliToolStep(event, steps.find((item) => item.id === event.id), worktree));
           }
         },
       });
@@ -313,7 +317,7 @@ async function runOne(
       const result = await runKodeAgent({
         modelId: run.modelId,
         history: [],
-        userText: prompt,
+        userText: task,
         mode,
         projectRoot: worktree,
         onText,

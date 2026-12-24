@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tauri::Manager;
 
-mod more;
+pub(crate) mod more;
 
 const CLAUDE_PROVIDER: &str = "claude_code";
 const CODEX_PROVIDER: &str = "codex";
@@ -157,7 +157,7 @@ fn provider_history_root(home: &Path, provider: &str) -> Result<PathBuf, String>
 }
 
 pub(crate) fn canonical_or_original(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    crate::system::real_path(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn paths_match(session: &Path, filter: &Path) -> bool {
@@ -2380,7 +2380,7 @@ fn read_session(
     }
     let root = provider_history_root(home, provider)?;
     let root = canonical_or_original(&root);
-    let path = std::fs::canonicalize(session_path)
+    let path = crate::system::real_path(session_path)
         .map_err(|error| format!("Could not open the session transcript: {error}"))?;
 
     if !path.starts_with(&root) {
@@ -2419,7 +2419,7 @@ fn session_updated_at(
         return result;
     }
     let root = canonical_or_original(&provider_history_root(home, provider)?);
-    let path = std::fs::canonicalize(session_path)
+    let path = crate::system::real_path(session_path)
         .map_err(|error| format!("Could not open the session transcript: {error}"))?;
     if !path.starts_with(&root) {
         return Err("The session transcript is outside the local history folder.".to_string());
@@ -2433,7 +2433,7 @@ fn session_updated_at(
 // ---------------------------------------------------------------------------
 
 async fn git_output(root: &Path, args: &[&str]) -> Option<String> {
-    let mut command = tokio::process::Command::new("git");
+    let mut command = crate::system::async_command("git");
     command.args(args).current_dir(root);
     let output = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
         .await
@@ -2513,7 +2513,7 @@ fn read_package_scripts(root: &Path) -> Vec<String> {
 
 #[tauri::command]
 pub async fn kode_project_state(root: String) -> Result<CodingProjectState, String> {
-    let root_path = std::fs::canonicalize(&root)
+    let root_path = crate::system::real_path(&root)
         .map_err(|error| format!("Project folder not found: {error}"))?;
     if !root_path.is_dir() {
         return Err("Project folder not found.".to_string());

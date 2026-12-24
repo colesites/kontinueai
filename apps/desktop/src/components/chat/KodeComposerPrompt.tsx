@@ -1,15 +1,16 @@
-import { Check, FilePen, FilePlus, Terminal, Wrench } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { canRemember } from "@/lib/kode-permissions";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { KodeToolStep } from "@/lib/kode-agent";
+import { useKodeWorkspace } from "@/lib/kode-workspace";
+import { cn, isOnScreen } from "@/lib/utils";
 
 type OptionItem = { value: string; label: string; description?: string };
 type QuestionItem = {
   question: string;
   kind?: string;
   options?: OptionItem[];
-  allowOther?: boolean;
   placeholder?: string;
 };
 
@@ -41,32 +42,16 @@ function asQuestions(raw: unknown): QuestionItem[] {
       question: record.question,
       kind: typeof record.kind === "string" ? record.kind : undefined,
       options: asOptions(record.options),
-      allowOther: Boolean(record.allowOther),
       placeholder: typeof record.placeholder === "string" ? record.placeholder : undefined,
     });
   }
   return items;
 }
 
-// Shared 3D control styles — the same "sleek metallic" language as the rest of
-// the app (.kontinue-3d / .kontinue-3d-primary), sized up so these prompts read
-// as clear actions instead of tiny inline labels.
-const primary =
-  "kontinue-3d-primary flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 text-body font-medium disabled:cursor-default disabled:opacity-50";
-const secondary =
-  "kontinue-3d flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 text-body text-foreground/85 hover:text-foreground";
-const chip =
-  "kontinue-3d flex h-8 shrink-0 cursor-pointer items-center rounded-full px-3.5 text-body text-foreground/85 hover:text-foreground";
-const chipPicked =
-  "kontinue-3d-primary flex h-8 shrink-0 cursor-pointer items-center rounded-full px-3.5 text-body font-medium";
-
-function OptionButton({ option, selected, onClick }: { option: OptionItem; selected?: boolean; onClick: () => void }) {
-  return (
-    <button type="button" title={option.description} onClick={onClick} className={selected ? chipPicked : chip}>
-      {option.label}
-    </button>
-  );
-}
+const primary = "btn-primary flex h-7 shrink-0 items-center rounded-lg px-3 text-label font-medium disabled:opacity-50";
+const secondary = "btn-quiet flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-3 text-label font-medium";
+const text = "flex h-7 shrink-0 items-center rounded-lg px-2.5 text-label text-muted-foreground row-hover hover:text-foreground";
+const field = "h-8 min-w-0 flex-1 rounded-lg border border-edge-strong bg-pane px-3 text-body outline-none placeholder:text-faint focus:border-ring";
 
 export function KodeComposerPrompt({
   step,
@@ -107,7 +92,6 @@ export function KodeComposerPrompt({
   const options = asOptions(step.args.options);
   const kind = typeof step.args.kind === "string" ? step.args.kind : "";
   const multiple = Boolean(step.args.multiple) || kind === "multi";
-  const allowOther = Boolean(step.args.allowOther);
   const placeholder = typeof step.args.placeholder === "string" ? step.args.placeholder : "Type your answer";
   const textOnly = kind === "text" || (options.length === 0 && kind !== "confirm");
   const confirm = kind === "confirm" || (options.length === 0 && kind === "confirm");
@@ -115,7 +99,7 @@ export function KodeComposerPrompt({
   if (confirm) {
     return (
       <PromptShell question={question}>
-        <button type="button" onClick={() => onOptions(step.id, ["no"])} className={secondary}>
+        <button type="button" onClick={() => onOptions(step.id, ["no"])} className={text}>
           No
         </button>
         <button type="button" onClick={() => onOptions(step.id, ["yes"])} className={primary}>
@@ -135,7 +119,6 @@ export function KodeComposerPrompt({
       question={question}
       options={options}
       multiple={multiple}
-      allowOther={allowOther}
       onOptions={onOptions}
     />
   );
@@ -146,35 +129,23 @@ export const CHAT_APPROVABLE_TOOLS = new Set(["edit_file", "write_file"]);
 
 /** What an edit would change: removed lines, then added lines. */
 function EditPreview({ step }: { step: KodeToolStep }) {
-  const oldText = typeof step.args.old_string === "string" ? step.args.old_string : null;
-  const newText = typeof step.args.new_string === "string" ? step.args.new_string : null;
-  const content = typeof step.args.content === "string" ? step.args.content : null;
-  const lines: { kind: "add" | "remove"; text: string }[] = [];
-  if (oldText !== null) for (const line of oldText.split("\n")) lines.push({ kind: "remove", text: line });
-  if (newText !== null) for (const line of newText.split("\n")) lines.push({ kind: "add", text: line });
-  if (oldText === null && content !== null) for (const line of content.split("\n").slice(0, 200)) lines.push({ kind: "add", text: line });
-  if (lines.length === 0) return null;
+  const read = (key: string) => (typeof step.args[key] === "string" ? (step.args[key] as string).split("\n") : []);
+  const removed = read("old_string");
+  const added = removed.length ? read("new_string") : read("content").slice(0, 200);
+  const lines = [...removed.map((line) => ({ sign: "-", line })), ...added.map((line) => ({ sign: "+", line }))];
+  if (!lines.length) return null;
   return (
-    <pre className="max-h-48 overflow-auto rounded-lg bg-black/[0.04] py-1.5 font-mono text-label leading-5 dark:bg-white/[0.05]">
-      {lines.map((line, index) => (
-        <div
-          key={index}
-          className={
-            line.kind === "add"
-              ? "bg-emerald-500/10 px-2.5 text-emerald-700 dark:text-emerald-300"
-              : "bg-red-500/10 px-2.5 text-red-700 dark:text-red-300"
-          }
-        >
-          {line.kind === "add" ? "+ " : "- "}
-          {line.text || " "}
+    <pre className="max-h-52 overflow-auto rounded-xl border border-edge py-2 font-mono text-label leading-5">
+      {lines.map(({ sign, line }, index) => (
+        <div key={index} className={sign === "+" ? "bg-success/10 px-3" : "bg-danger/10 px-3"}>
+          <span className={sign === "+" ? "text-success" : "text-danger"}>{sign}</span> {line || " "}
         </div>
       ))}
     </pre>
   );
 }
 
-/** Claude-style approval: one line saying what Kode wants to do, the command
- *  or change one click away (not dumped inline), and three clear answers. */
+/** What the agent wants to do in one line, opened for the rest, and the answers. */
 function ApprovalPrompt({
   step,
   onApprove,
@@ -189,57 +160,30 @@ function ApprovalPrompt({
   onAlwaysAllow?: (id: string, prefix: string) => void;
 }) {
   const command = typeof step.args.command === "string" ? step.args.command.trim() : "";
-  const rememberPrefix = onAlwaysAllow ? canRemember(step.name, step.args) : null;
+  const prefix = onAlwaysAllow ? canRemember(step.name, step.args) : null;
   const path = typeof step.args.path === "string" ? step.args.path : "";
+  const fileName = path.split(/[\\/]/).pop() || path;
   const isEdit = step.name === "edit_file";
   const isWrite = step.name === "write_file";
-  const fileName = path.split(/[\\/]/).pop() || path;
-  const [showDetail, setShowDetail] = useState(false);
+  const [open, setOpen] = useState(false);
   const [denying, setDenying] = useState(false);
   const [note, setNote] = useState("");
-  const title = command
-    ? "Kode wants to run a command"
-    : isEdit
-      ? `Kode wants to edit ${fileName}`
-      : isWrite
-        ? `Kode wants to create ${fileName}`
-        : "Kode wants to take an action";
-  const Icon = command ? Terminal : isEdit ? FilePen : isWrite ? FilePlus : Wrench;
-  const hasDetail = Boolean(command) || isEdit || isWrite;
-  const detailLabel = command ? "command" : "changes";
+  const title = command ? "Run this command?" : isEdit ? `Edit ${fileName}?` : isWrite ? `Create ${fileName}?` : "Allow this?";
+  const line = command ? command.split("\n")[0] : path || step.description;
+  const hasMore = isEdit || isWrite || command.includes("\n") || command.length > 60;
 
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span className="kontinue-3d flex size-7 shrink-0 items-center justify-center rounded-full">
-          <Icon className="size-3.5 text-purple-500" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-body font-medium text-foreground">{title}</p>
-          <p className="mt-0.5 truncate text-label text-foreground/60">
-            {command ? step.description : path || step.description}
-            {hasDetail ? (
-              <button
-                type="button"
-                onClick={() => setShowDetail((current) => !current)}
-                className="ml-2 cursor-pointer text-purple-600 hover:underline dark:text-purple-400"
-              >
-                {showDetail ? `Hide ${detailLabel}` : `View ${detailLabel}`}
-              </button>
-            ) : null}
-          </p>
-        </div>
+      <div className="flex min-w-0 items-baseline gap-2">
+        <span className="shrink-0 text-body font-medium">{title}</span>
+        {command && step.description && step.description !== command ? <span className="truncate text-label text-muted-foreground">{step.description}</span> : null}
       </div>
 
-      {showDetail ? (
-        command ? (
-          <pre className="max-h-32 overflow-auto rounded-xl bg-black/[0.04] px-3 py-2 font-mono text-label leading-5 text-foreground/75 dark:bg-white/[0.05]">
-            {command}
-          </pre>
-        ) : (
-          <EditPreview step={step} />
-        )
-      ) : null}
+      <button type="button" disabled={!hasMore} aria-expanded={hasMore ? open : undefined} onClick={() => setOpen((current) => !current)} className="flex min-w-0 items-center gap-2 text-left font-mono text-label text-muted-foreground enabled:hover:text-foreground">
+        {hasMore ? <ChevronRight size={12} className={cn("shrink-0 text-faint transition-transform", open && "rotate-90")} /> : null}
+        <span className="truncate">{line}</span>
+      </button>
+      {open ? command ? <pre className="max-h-40 overflow-auto rounded-xl border border-edge px-3 py-2 font-mono text-label leading-5 whitespace-pre-wrap">{command}</pre> : <EditPreview step={step} /> : null}
 
       {denying ? (
         <form
@@ -250,17 +194,24 @@ function ApprovalPrompt({
           }}
         >
           <input
+            // biome-ignore lint/a11y/noAutofocus: opened by a click to type the reason
             autoFocus
             value={note}
             onChange={(event) => setNote(event.target.value)}
-            placeholder="Tell Kode what to do instead (optional)"
-            className="kontinue-3d h-8 min-w-0 flex-1 rounded-full bg-transparent px-3.5 text-body text-foreground outline-none placeholder:text-muted-foreground/60"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              setDenying(false);
+            }}
+            aria-label="What to do instead"
+            placeholder="What should it do instead? (optional)"
+            className={field}
           />
+          <button type="button" onClick={() => setDenying(false)} className={text}>
+            Back
+          </button>
           <button type="submit" className={primary}>
             Deny
-          </button>
-          <button type="button" onClick={() => setDenying(false)} className={secondary}>
-            Back
           </button>
         </form>
       ) : (
@@ -269,21 +220,16 @@ function ApprovalPrompt({
             Allow
           </button>
           {onApproveAll && CHAT_APPROVABLE_TOOLS.has(step.name) ? (
-            <button type="button" onClick={() => onApproveAll(step.id)} className={secondary} title="Don't ask again for file edits in this chat">
-              Allow edits in this chat
+            <button type="button" onClick={() => onApproveAll(step.id)} className={secondary} title="Don't ask again for file edits in this thread">
+              Allow every edit in this thread
             </button>
           ) : null}
-          {rememberPrefix ? (
-            <button
-              type="button"
-              onClick={() => onAlwaysAllow?.(step.id, rememberPrefix)}
-              className={secondary}
-              title={`Run commands starting with "${rememberPrefix}" in this project without asking. Remove it in Settings → Personalization.`}
-            >
-              Always allow <code className="font-mono">{rememberPrefix}</code>
+          {prefix ? (
+            <button type="button" onClick={() => onAlwaysAllow?.(step.id, prefix)} className={secondary} title={`Commands that start with "${prefix}" run in this project without asking. Change it in Settings, Personalization.`}>
+              Always allow <code className="font-mono font-normal text-muted-foreground">{prefix}</code>
             </button>
           ) : null}
-          <button type="button" onClick={() => setDenying(true)} className={secondary}>
+          <button type="button" onClick={() => setDenying(true)} className={text}>
             Deny
           </button>
         </div>
@@ -292,11 +238,11 @@ function ApprovalPrompt({
   );
 }
 
-function QuestionText({ text }: { text: string }) {
+function QuestionText({ text: question }: { text: string }) {
   // Questions often name code (`addTodo`): render inline Markdown.
   return (
-    <div className="text-body font-medium leading-snug text-foreground [&_p]:m-0 [&_p]:leading-snug">
-      <MessageResponse>{text}</MessageResponse>
+    <div className="text-body leading-snug font-medium [&_p]:m-0 [&_p]:leading-snug">
+      <MessageResponse>{question}</MessageResponse>
     </div>
   );
 }
@@ -310,34 +256,18 @@ function PromptShell({ question, children }: { question: string; children: React
   );
 }
 
-function TextPrompt({
-  stepId,
-  question,
-  placeholder,
-  onOptions,
-}: {
-  stepId: string;
-  question: string;
-  placeholder: string;
-  onOptions: (id: string, values: string[]) => void;
-}) {
+function TextPrompt({ stepId, question, placeholder, onOptions }: { stepId: string; question: string; placeholder: string; onOptions: (id: string, values: string[]) => void }) {
   const [value, setValue] = useState("");
   return (
     <PromptShell question={question}>
       <form
-        className="flex w-full items-center gap-2"
+        className="flex w-full items-center gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          const text = value.trim();
-          if (text) onOptions(stepId, [text]);
+          if (value.trim()) onOptions(stepId, [value.trim()]);
         }}
       >
-        <input
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder={placeholder}
-          className="kontinue-3d h-8 min-w-0 flex-1 rounded-full bg-transparent px-3.5 text-body text-foreground outline-none placeholder:text-muted-foreground/50"
-        />
+        <input value={value} onChange={(event) => setValue(event.target.value)} aria-label="Your answer" placeholder={placeholder} className={field} />
         <button type="submit" disabled={!value.trim()} className={primary}>
           Send
         </button>
@@ -346,93 +276,75 @@ function TextPrompt({
   );
 }
 
-function ChoicePrompt({
-  stepId,
-  question,
-  options,
-  multiple,
-  allowOther,
-  onOptions,
-}: {
-  stepId: string;
-  question: string;
-  options: OptionItem[];
-  multiple: boolean;
-  allowOther: boolean;
-  onOptions: (id: string, values: string[]) => void;
-}) {
+/** One numbered answer; the number key picks it too. */
+function Choice({ option, index, selected, onClick }: { option: OptionItem; index: number; selected: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={selected} onClick={onClick} className={cn("flex w-full items-start gap-3 rounded-lg px-2.5 py-1.5 text-left", selected ? "bg-selected" : "row-hover")}>
+      <span className="tnum grid h-5 w-3 shrink-0 place-items-center text-label text-faint">{selected ? <Check size={12} className="text-foreground" /> : index + 1}</span>
+      <span className="min-w-0 flex-1 text-body">
+        {option.label}
+        {option.description ? <span className="block text-label leading-snug text-muted-foreground">{option.description}</span> : null}
+      </span>
+    </button>
+  );
+}
+
+function ChoicePrompt({ stepId, question, options, multiple, onOptions }: { stepId: string; question: string; options: OptionItem[]; multiple: boolean; onOptions: (id: string, values: string[]) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [other, setOther] = useState("");
 
   const submit = (values: string[]) => {
-    const extra = other.trim();
-    const next = extra ? [...values, extra] : values;
+    const next = other.trim() ? [...values, other.trim()] : values;
     if (next.length > 0) onOptions(stepId, next);
   };
-
-  // Claude-style: always a numbered list, then a row for your own answer.
-  const detailed = true;
   const pick = (option: OptionItem) => {
-    if (!multiple) {
-      setPicked([option.value]);
-      if (!other.trim()) onOptions(stepId, [option.value]);
-      return;
-    }
-    setPicked((current) => (current.includes(option.value) ? current.filter((value) => value !== option.value) : [...current, option.value]));
+    if (multiple) return setPicked((current) => (current.includes(option.value) ? current.filter((value) => value !== option.value) : [...current, option.value]));
+    setPicked([option.value]);
+    if (!other.trim()) onOptions(stepId, [option.value]);
   };
-  // Your own answer is always possible (options rarely cover everything).
-  const showOther = true;
-  void allowOther;
+
+  // Only the thread you're looking at: others can ask in the background, or
+  // behind a file in the same pane.
+  const { inFront } = useKodeWorkspace();
+  const list = useRef<HTMLDivElement>(null);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  useEffect(() => {
+    if (!inFront) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isOnScreen(list.current)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
+      // A number typed into a message that already has text belongs to it.
+      const target = event.target as HTMLElement | null;
+      if (target?.matches("input, select, .monaco-editor *, .xterm *") || target?.isContentEditable || (target instanceof HTMLTextAreaElement && target.value)) return;
+      const option = options[Number(event.key) - 1];
+      if (!option) return;
+      event.preventDefault();
+      pickRef.current(option);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [options, inFront]);
 
   return (
     <PromptShell question={question}>
-      {detailed ? (
-        <div className="flex w-full flex-col gap-1">
-          {options.map((option, index) => {
-            const selected = picked.includes(option.value);
-            return (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => pick(option)}
-                className={`flex w-full cursor-pointer items-start gap-2.5 rounded-2xl px-3 py-2 text-left transition-colors ${selected ? "bg-purple-500/15 ring-1 ring-purple-500/40" : "bg-black/[0.03] kontinue-hover dark:bg-white/[0.04]"}`}
-              >
-                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-caption font-medium text-foreground/70 dark:bg-white/[0.08]">
-                  {selected ? <Check size={11} /> : index + 1}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-body font-medium text-foreground">{option.label}</span>
-                  {option.description ? <span className="mt-0.5 block text-label leading-snug text-foreground/60">{option.description}</span> : null}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {options.map((option) => (
-            <OptionButton key={option.value} option={option} selected={picked.includes(option.value)} onClick={() => pick(option)} />
-          ))}
-        </div>
-      )}
-      {showOther ? (
-        <input
-          value={other}
-          onChange={(event) => setOther(event.target.value)}
-          placeholder="Or type your own answer"
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && other.trim()) submit(picked);
-          }}
-          className="kontinue-3d h-8 min-w-[8rem] flex-1 rounded-full bg-transparent px-3.5 text-body text-foreground outline-none placeholder:text-muted-foreground/50"
-        />
-      ) : null}
+      <div ref={list} className="-mx-2.5 w-[calc(100%+1.25rem)]">
+        {options.map((option, index) => (
+          <Choice key={option.value} option={option} index={index} selected={picked.includes(option.value)} onClick={() => pick(option)} />
+        ))}
+      </div>
+      <input
+        value={other}
+        onChange={(event) => setOther(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && other.trim()) submit(picked);
+        }}
+        aria-label="Another answer"
+        placeholder="Something else"
+        className={field}
+      />
       {multiple || other.trim() ? (
-        <button
-          type="button"
-          onClick={() => submit(picked)}
-          disabled={picked.length === 0 && !other.trim()}
-          className={primary}
-        >
+        <button type="button" onClick={() => submit(picked)} disabled={picked.length === 0 && !other.trim()} className={primary}>
           Continue
         </button>
       ) : null}
@@ -440,62 +352,28 @@ function ChoicePrompt({
   );
 }
 
-function FormPrompt({
-  stepId,
-  questions,
-  onOptions,
-}: {
-  stepId: string;
-  questions: QuestionItem[];
-  onOptions: (id: string, values: string[]) => void;
-}) {
+function FormPrompt({ stepId, questions, onOptions }: { stepId: string; questions: QuestionItem[]; onOptions: (id: string, values: string[]) => void }) {
   const [answers, setAnswers] = useState<Record<number, string>>({});
+  const answer = (index: number, value: string) => setAnswers((current) => ({ ...current, [index]: value }));
+  const values = questions.map((_, index) => answers[index]?.trim() ?? "").filter(Boolean);
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-3 py-1">
-      {questions.map((item, index) => {
-        const inputId = `kode-question-${stepId}-${index}`;
-        const choices = item.options && item.options.length > 0 && item.kind !== "text" ? item.options : null;
-        if (choices) {
-          return (
-            <div key={item.question}>
-              <QuestionText text={item.question} />
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {choices.map((option) => (
-                  <OptionButton
-                    key={option.value}
-                    option={option}
-                    selected={answers[index] === option.value}
-                    onClick={() => setAnswers((current) => ({ ...current, [index]: option.value }))}
-                  />
-                ))}
-              </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      {questions.map((item, index) => (
+        <div key={item.question} className="space-y-1.5">
+          <QuestionText text={item.question} />
+          {item.options?.length && item.kind !== "text" ? (
+            <div className="-mx-2.5">
+              {item.options.map((option, at) => (
+                <Choice key={option.value} option={option} index={at} selected={answers[index] === option.value} onClick={() => answer(index, option.value)} />
+              ))}
             </div>
-          );
-        }
-        return (
-          <div key={item.question}>
-            <label htmlFor={inputId} className="text-body font-medium text-foreground">
-              {item.question}
-            </label>
-            <input
-              id={inputId}
-              value={answers[index] ?? ""}
-              onChange={(event) => setAnswers((current) => ({ ...current, [index]: event.target.value }))}
-              placeholder={item.placeholder ?? "Your answer"}
-              className="kontinue-3d mt-1.5 h-8 w-full rounded-full bg-transparent px-3.5 text-body text-foreground outline-none placeholder:text-muted-foreground/50"
-            />
-          </div>
-        );
-      })}
-      <button
-        type="button"
-        onClick={() => {
-          const values = questions.map((_, index) => answers[index]?.trim() ?? "").filter(Boolean);
-          if (values.length > 0) onOptions(stepId, values);
-        }}
-        className={`${primary} self-start`}
-      >
+          ) : (
+            <input value={answers[index] ?? ""} onChange={(event) => answer(index, event.target.value)} aria-label={item.question} placeholder={item.placeholder ?? "Your answer"} className={cn(field, "w-full")} />
+          )}
+        </div>
+      ))}
+      <button type="button" disabled={values.length === 0} onClick={() => onOptions(stepId, values)} className={cn(primary, "self-start")}>
         Continue
       </button>
     </div>

@@ -2,6 +2,21 @@ import type { ModelOption } from "./models";
 
 export const OPENAI_MODELS: ModelOption[] = [
 	{
+		id: "openai/gpt-live-1.2",
+		name: "GPT-Live 1.2",
+		provider: "openai",
+		description:
+			"OpenAI's newest voice model, which can listen while it speaks",
+		modality: "realtime",
+	},
+	{
+		id: "openai/gpt-live-1.1",
+		name: "GPT-Live 1.1",
+		provider: "openai",
+		description: "Full-duplex voice model for natural conversation",
+		modality: "realtime",
+	},
+	{
 		id: "openai/gpt-live-1",
 		name: "GPT-Live 1",
 		provider: "openai",
@@ -33,11 +48,24 @@ export const OPENAI_MODELS: ModelOption[] = [
 		modality: "realtime",
 	},
 	{
+		id: "openai/gpt-6.3-astra",
+		name: "GPT-6.3 Astra",
+		provider: "openai",
+		description:
+			"OpenAI's newest flagship for complex coding, visual design, and research",
+	},
+	{
+		id: "openai/gpt-6.3-astra-fast",
+		name: "GPT-6.3 Astra Fast",
+		provider: "openai",
+		description: "High-speed edition of GPT-6.3 Astra",
+	},
+	{
 		id: "openai/gpt-6.2-sol",
 		name: "GPT-6.2 Sol",
 		provider: "openai",
 		description:
-			"OpenAI's newest flagship, near-Astra quality at a fraction of the cost",
+			"Near-Astra quality at a fraction of the cost",
 	},
 	{
 		id: "openai/gpt-6.2-sol-fast",
@@ -51,13 +79,25 @@ export const OPENAI_MODELS: ModelOption[] = [
 		name: "GPT 6.1 Sol",
 		provider: "openai",
 		description:
-			"OpenAI's latest flagship model with cutting-edge reasoning and agentic problem solving",
+			"Strong reasoning and agentic problem solving",
 	},
 	{
 		id: "openai/gpt-6.1-sol-fast",
 		name: "GPT 6.1 Sol Fast",
 		provider: "openai",
 		description: "High-speed edition of GPT 6.1 Sol with about 2x faster output",
+	},
+	{
+		id: "openai/gpt-6.1-terra",
+		name: "GPT-6.1 Terra",
+		provider: "openai",
+		description: "Balanced intelligence and cost for everyday work",
+	},
+	{
+		id: "openai/gpt-6.1-terra-fast",
+		name: "GPT-6.1 Terra Fast",
+		provider: "openai",
+		description: "High-speed edition of GPT-6.1 Terra with about 2x faster output",
 	},
 	{
 		id: "openai/gpt-6-sol",
@@ -90,7 +130,7 @@ export const OPENAI_MODELS: ModelOption[] = [
 		name: "GPT-6.2 Astra",
 		provider: "openai",
 		description:
-			"OpenAI's most powerful model for deep reasoning, coding, and research",
+			"Powerful model for deep reasoning, coding, and research",
 	},
 	{
 		id: "openai/gpt-6.2-astra-fast",
@@ -270,11 +310,23 @@ export const OPENAI_MODELS: ModelOption[] = [
 			"Next-generation compact reasoning model optimized for speed and coding",
 	},
 	{
+		id: "openai/gpt-image-2.6-flare",
+		name: "GPT Image 2.6 Flare",
+		provider: "openai",
+		description: "OpenAI's newest image model for quick generation and editing",
+	},
+	{
+		id: "openai/gpt-image-2.6-sunburst",
+		name: "GPT Image 2.6 Sunburst",
+		provider: "openai",
+		description: "OpenAI's newest image model for detailed, creative work",
+	},
+	{
 		id: "openai/gpt-image-2.5-flare",
 		name: "GPT Image 2.5 Flare",
 		provider: "openai",
 		description:
-			"Latest high-fidelity photorealistic image generation model",
+			"High-fidelity photorealistic image generation model",
 	},
 	{
 		id: "openai/gpt-image-2.5-sunburst",

@@ -1,414 +1,425 @@
-// Tasks: the same tasks as the web and mobile apps (convex/tasks.ts), laid
-// out for a desktop window. A list, board or calendar on the left, the
-// selected task's details on the right, and a quick-add line that takes
-// focus with N.
+// Tasks: pull requests and issues from your projects, and your own tasks.
+// Any of them can start a thread that works on it.
 
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import { Bell, BellOff, CalendarDays, Columns3, List, ListChecks, Search, X } from "lucide-react";
+import { withoutWorktrees } from "@/lib/kode-worktree-home";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Check, ChevronDown, CircleDot, FolderGit2, GitPullRequest, GitPullRequestDraft, Loader2, Plus, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import FloatingSidebarButtonGroup from "@/components/layout/sidebar/FloatingSidebarButtonGroup";
-import { Keys, PillButton, Segmented } from "@/components/settings/settings-ui";
-import { TaskBoard } from "@/components/tasks/TaskBoard";
-import { TaskCalendar } from "@/components/tasks/TaskCalendar";
-import { type NewTask, TaskComposer, type TaskComposerHandle } from "@/components/tasks/TaskComposer";
-import { type TaskChange, TaskInspector } from "@/components/tasks/TaskInspector";
-import { TaskList } from "@/components/tasks/TaskList";
-import { useSidebar } from "@/components/ui/sidebar";
-import { useIsFullscreen } from "@/hooks/use-is-fullscreen";
-import { updateSettings, useAppSettings } from "@/lib/app-settings";
-import { tasksApi } from "@/lib/convex-api";
-import { groupByBucket, matchesQuery, type Task, taskSnapshot, type TaskStatus, type TaskViewMode } from "@/lib/tasks";
+import { Page, PageTab } from "@/components/layout/ViewHeader";
+import { ProjectIcon } from "@/components/kode/Logo";
+import { PillButton, TextField } from "@/components/settings/settings-ui";
+import { MyTasks } from "@/components/tasks/MyTasks";
+import { formatWhen } from "@/components/layout/sidebar/SidebarChatRow";
+import { Dialog, DialogBody, DialogContent, DialogFooter, fieldClassName } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { errorText } from "@/components/panel/panel-api";
+import { composeThread } from "@/lib/kode-compose";
+import { createIssue, type Issue, type Label, listIssues, listPullRequests, prReadiness, prThreadFor, type PullRequest, reviewersOf, summarizeChecks, usePrThreads } from "@/lib/kode-prs";
+import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { cn } from "@/lib/utils";
+import { keyText } from "@/lib/kode-keybindings";
 
-const VIEW_KEY = "kontinue.tasks.view";
-const UNDO_MS = 6_000;
+type Tab = "prs" | "issues" | "mine";
+type Project = { id: string; name: string; path: string };
+type Row<T> = T & { project: Project };
+type Loaded = { prs: Row<PullRequest>[]; issues: Row<Issue>[]; problems: Record<string, string> };
 
-const VIEW_OPTIONS: { value: TaskViewMode; label: string; icon: React.ReactNode }[] = [
-  { value: "list", label: "List", icon: <List size={13} /> },
-  { value: "board", label: "Board", icon: <Columns3 size={13} /> },
-  { value: "calendar", label: "Calendar", icon: <CalendarDays size={13} /> },
-];
+const TAB_KEY = "kontinue.tasks.tab";
+const COLUMNS = "grid grid-cols-[72px_minmax(0,1fr)_112px_112px_128px_64px_84px] items-center gap-4 px-5";
+const TONE = { good: "text-success", wait: "text-caution", bad: "text-danger", muted: "text-muted-foreground" } as const;
 
-const CONTENT_WIDTH: Record<TaskViewMode, string> = {
-  list: "max-w-[720px]",
-  board: "max-w-[1080px]",
-  calendar: "max-w-[1180px]",
+// Kept between visits, so coming back shows the list at once and then refreshes it.
+let cache: Loaded | null = null;
+
+function matches(query: string, item: { number: number; title: string; author?: { login?: string } | null; labels?: Label[] | null }, extra = "") {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const text = `#${item.number} ${item.title} ${item.author?.login ?? ""} ${(item.labels ?? []).map((label) => label.name).join(" ")} ${extra}`.toLowerCase();
+  return needle.split(/\s+/).every((word) => text.includes(word));
+}
+
+function Labels({ labels }: { labels?: Label[] | null }) {
+  return (labels ?? []).slice(0, 3).map((label) => (
+    <span key={label.name} className="flex shrink-0 items-center gap-1 rounded-md border border-edge-strong px-1.5 text-micro leading-4 text-muted-foreground">
+      <span className="size-1.5 rounded-full" style={{ backgroundColor: label.color ? `#${label.color}` : "currentColor" }} />
+      {label.name}
+    </span>
+  ));
+}
+
+function ItemTitle({ icon, title, labels, context, url }: { icon: React.ReactNode; title: string; labels?: Label[] | null; context: React.ReactNode; url: string }) {
+  return (
+    <button type="button" onClick={() => void openUrl(url)} title={title} className="group/title flex min-w-0 items-start gap-2.5 text-left">
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <span className="min-w-0">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-body font-medium group-hover/title:underline">{title}</span>
+          <Labels labels={labels} />
+        </span>
+        <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-label text-muted-foreground">{context}</span>
+      </span>
+    </button>
+  );
+}
+
+function StartButton({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <button type="button" onClick={onClick} className="btn-quiet flex h-7 items-center justify-center gap-1.5 rounded-lg px-2.5 text-label font-medium">
+      {label}
+    </button>
+  );
+}
+
+const issuePrompt = (issue: Issue) =>
+  `Work on issue #${issue.number}: ${issue.title}\n${issue.url}\n\n${(issue.body ?? "").trim().slice(0, 6000)}`.trim();
+
+const prPrompt = (pr: PullRequest) => {
+  const checks = summarizeChecks(pr.statusCheckRollup);
+  const todo =
+    pr.mergeable === "CONFLICTING"
+      ? "Resolve its merge conflicts with the base branch."
+      : checks.failed > 0
+        ? "Find out why its checks fail and fix them."
+        : pr.reviewDecision === "CHANGES_REQUESTED"
+          ? "Address the changes its reviewers asked for."
+          : "Review it: read the diff, run what makes sense, and tell me what to change before it merges.";
+  return `Pull request #${pr.number}: ${pr.title}\n${pr.url}\nBranch ${pr.headRefName} into ${pr.baseRefName}.\n\n${todo}`;
 };
 
-function loadView(): TaskViewMode {
-  try {
-    const saved = localStorage.getItem(VIEW_KEY);
-    return saved === "board" || saved === "calendar" ? saved : "list";
-  } catch {
-    return "list";
-  }
+function PullRequests({ rows, onStart }: { rows: Row<PullRequest>[]; onStart: (project: Project, text: string) => void }) {
+  const threads = usePrThreads();
+  const { selectChat } = useKodeWorkspace();
+  return (
+    <>
+      <div className={cn(COLUMNS, "h-8 border-b border-edge text-label text-faint")}>
+        <span>ID</span>
+        <span>Title</span>
+        <span>Reviewers</span>
+        <span>Checks</span>
+        <span>Merge</span>
+        <span>Updated</span>
+        <span />
+      </div>
+      {rows.map((pr) => {
+        const checks = summarizeChecks(pr.statusCheckRollup);
+        const ready = prReadiness(pr);
+        const thread = prThreadFor(threads, pr.url);
+        const reviewers = reviewersOf(pr);
+        const Icon = pr.isDraft ? GitPullRequestDraft : GitPullRequest;
+        return (
+          <div key={pr.url} className={cn(COLUMNS, "min-h-[58px] border-b border-edge py-2 text-label row-hover")}>
+            <span className="tnum text-muted-foreground">#{pr.number}</span>
+            <ItemTitle
+              icon={<Icon size={15} strokeWidth={1.7} className={pr.isDraft ? "text-faint" : "text-success"} />}
+              title={pr.title}
+              labels={pr.labels}
+              url={pr.url}
+              context={
+                <>
+                  <span className="shrink-0">{pr.project.name}</span>
+                  <span className="truncate font-mono text-caption">{pr.headRefName}</span>
+                  <span className="tnum shrink-0 font-mono text-caption">
+                    <span className="text-success">+{pr.additions}</span> <span className="text-danger">−{pr.deletions}</span>
+                  </span>
+                </>
+              }
+            />
+            <span className="truncate" title={reviewers.map((reviewer) => `${reviewer.login}: ${reviewer.state.toLowerCase().replace("_", " ")}`).join("\n")}>
+              {reviewers.length === 0 ? (
+                <span className="text-faint">None</span>
+              ) : (
+                reviewers.map((reviewer, index) => (
+                  <span key={reviewer.login} className={reviewer.state === "APPROVED" ? "text-success" : reviewer.state === "CHANGES_REQUESTED" ? "text-danger" : "text-muted-foreground"}>
+                    {index ? ", " : ""}
+                    {reviewer.login}
+                  </span>
+                ))
+              )}
+            </span>
+            <span className={checks.failed ? "text-danger" : checks.pending ? "text-caution" : checks.total ? "text-success" : "text-faint"}>
+              {checks.failed ? `${checks.failed} failing` : checks.pending ? `${checks.pending} running` : checks.total ? `${checks.passed} passed` : "None"}
+            </span>
+            <span className={TONE[ready.tone]}>{ready.label}</span>
+            <span className="tnum text-muted-foreground">{formatWhen(Date.parse(pr.updatedAt))}</span>
+            {thread ? <StartButton label="Open thread" onClick={() => selectChat(thread.chatId)} /> : <StartButton label="Start" onClick={() => onStart(pr.project, prPrompt(pr))} />}
+          </div>
+        );
+      })}
+    </>
+  );
 }
 
-function errorText(cause: unknown, fallback: string): string {
-  // ConvexError carries the readable message in `data`.
-  const data = (cause as { data?: { message?: string } } | null)?.data;
-  if (data?.message) return data.message;
-  return fallback;
+const ISSUE_COLUMNS = "grid grid-cols-[72px_minmax(0,1fr)_150px_96px_64px_84px] items-center gap-4 px-5";
+
+function Issues({ rows, onStart }: { rows: Row<Issue>[]; onStart: (project: Project, text: string) => void }) {
+  return (
+    <>
+      <div className={cn(ISSUE_COLUMNS, "h-8 border-b border-edge text-label text-faint")}>
+        <span>ID</span>
+        <span>Title</span>
+        <span>Assigned to</span>
+        <span>Comments</span>
+        <span>Updated</span>
+        <span />
+      </div>
+      {rows.map((issue) => (
+        <div key={issue.url} className={cn(ISSUE_COLUMNS, "min-h-[58px] border-b border-edge py-2 text-label row-hover")}>
+          <span className="tnum text-muted-foreground">#{issue.number}</span>
+          <ItemTitle
+            icon={<CircleDot size={15} strokeWidth={1.7} className="text-success" />}
+            title={issue.title}
+            labels={issue.labels}
+            url={issue.url}
+            context={
+              <>
+                <span className="shrink-0">{issue.project.name}</span>
+                {issue.author?.login ? <span className="truncate">opened by {issue.author.login}</span> : null}
+              </>
+            }
+          />
+          <span className="truncate text-muted-foreground">
+            {(issue.assignees ?? []).map((person) => person.login).join(", ") || <span className="text-faint">Nobody</span>}
+          </span>
+          <span className="tnum text-muted-foreground">{issue.comments?.length ?? 0}</span>
+          <span className="tnum text-muted-foreground">{formatWhen(Date.parse(issue.updatedAt))}</span>
+          <StartButton label="Start" onClick={() => onStart(issue.project, issuePrompt(issue))} />
+        </div>
+      ))}
+    </>
+  );
 }
 
-function isTyping(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+function NewIssue({ projects, initial, onClose, onCreated }: { projects: Project[]; initial: Project; onClose: () => void; onCreated: () => void }) {
+  const [project, setProject] = useState(initial);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const create = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await createIssue(project.path, title, body);
+      onCreated();
+      onClose();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent size="sm" title="New issue" description={`Opens on GitHub in ${project.name}.`}>
+        <DialogBody className="space-y-3 pb-4">
+          <ProjectSelect projects={projects} value={project.id} onChange={(id) => setProject(projects.find((item) => item.id === id) ?? project)} />
+          <TextField value={title} onChange={setTitle} placeholder="Title" className="w-full" autoFocus />
+          <textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder="What is wrong, or what should exist?" aria-label="Description" className={fieldClassName("h-32 resize-none py-2")} />
+          {error ? <p className="text-label text-danger">{error}</p> : null}
+        </DialogBody>
+        <DialogFooter>
+          <PillButton onClick={onClose}>Cancel</PillButton>
+          <PillButton tone="primary" disabled={busy || !title.trim()} onClick={() => void create()}>
+            {busy ? "Creating" : "Create issue"}
+          </PillButton>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProjectSelect({ projects, value, onChange, all }: { projects: Project[]; value: string | null; onChange: (id: string | null) => void; all?: boolean }) {
+  const current = projects.find((project) => project.id === value);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="btn-quiet flex h-8 max-w-56 items-center gap-2 rounded-lg px-2.5 text-label">
+          {current ? <ProjectIcon path={current.path} /> : <FolderGit2 size={13} strokeWidth={1.7} className="text-muted-foreground" />}
+          <span className="truncate">{current?.name ?? "All projects"}</span>
+          <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={6} className="max-h-80 w-56 overflow-y-auto">
+        {all ? (
+          <>
+            <DropdownMenuItem onSelect={() => onChange(null)}>
+              <FolderGit2 />
+              <span className="flex-1">All projects</span>
+              {value === null ? <Check /> : null}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        {projects.map((project) => (
+          <DropdownMenuItem key={project.id} onSelect={() => onChange(project.id)}>
+            <ProjectIcon path={project.path} />
+            <span className="min-w-0 flex-1 truncate">{project.name}</span>
+            {project.id === value ? <Check /> : null}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function savedTab(): Tab {
+  const saved = localStorage.getItem(TAB_KEY);
+  return saved === "issues" || saved === "mine" ? saved : "prs";
 }
 
 export default function TasksView() {
-  const { state } = useSidebar();
-  const sidebarCollapsed = state === "collapsed";
-  const isFullscreen = useIsFullscreen();
-  const { taskReminders } = useAppSettings();
-  const { isAuthenticated, isLoading: authLoading } = useConvexAuth();
+  const { folders, newChat } = useKodeWorkspace();
+  const [tab, setTab] = useState<Tab>(savedTab);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [data, setData] = useState<Loaded | null>(cache);
+  const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const projects = useMemo<Project[]>(() => withoutWorktrees(folders).filter((folder) => folder.path).map(({ id, name, path }) => ({ id, name, path })), [folders]);
 
-  const tasks = useQuery(tasksApi.tasks.listTasks, {});
-  const createTask = useMutation(tasksApi.tasks.createTask);
-  // The list re-renders from the local store first, so a click answers at once
-  // and the server result replaces it a moment later.
-  const toggleTask = useMutation(tasksApi.tasks.toggleTaskComplete).withOptimisticUpdate((store, { taskId }) => {
-    const list = store.getQuery(tasksApi.tasks.listTasks, {});
-    if (!list) return;
-    store.setQuery(
-      tasksApi.tasks.listTasks,
-      {},
-      list.map((task) =>
-        task._id === taskId
-          ? {
-              ...task,
-              status: task.status === "done" ? ("todo" as const) : ("done" as const),
-              completedAt: task.status === "done" ? undefined : Date.now(),
-            }
-          : task,
-      ),
-    );
-  });
-  const updateTask = useMutation(tasksApi.tasks.updateTask).withOptimisticUpdate((store, { taskId, ...patch }) => {
-    const list = store.getQuery(tasksApi.tasks.listTasks, {});
-    if (!list) return;
-    store.setQuery(
-      tasksApi.tasks.listTasks,
-      {},
-      list.map((task) => {
-        if (task._id !== taskId) return task;
-        const next: Record<string, unknown> = { ...task };
-        for (const [key, value] of Object.entries(patch)) {
-          if (value !== undefined) next[key] = value === null ? undefined : value;
-        }
-        if (patch.status) next.completedAt = patch.status === "done" ? (task.completedAt ?? Date.now()) : undefined;
-        return next as Task;
+  const load = useCallback(async () => {
+    setLoading(true);
+    const next: Loaded = { prs: [], issues: [], problems: {} };
+    await Promise.all(
+      projects.map(async (project) => {
+        const [prs, issues] = await Promise.allSettled([listPullRequests(project.path, "open"), listIssues(project.path, "open")]);
+        if (prs.status === "fulfilled") next.prs.push(...prs.value.map((pr) => ({ ...pr, project })));
+        else next.problems[project.id] = errorText(prs.reason);
+        if (issues.status === "fulfilled") next.issues.push(...issues.value.map((issue) => ({ ...issue, project })));
       }),
     );
-  });
-  const deleteTask = useMutation(tasksApi.tasks.deleteTask).withOptimisticUpdate((store, { taskId }) => {
-    const list = store.getQuery(tasksApi.tasks.listTasks, {});
-    if (list) store.setQuery(tasksApi.tasks.listTasks, {}, list.filter((task) => task._id !== taskId));
-  });
+    const newest = (a: { updatedAt: string }, b: { updatedAt: string }) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    next.prs.sort(newest);
+    next.issues.sort(newest);
+    cache = next;
+    setData(next);
+    setLoading(false);
+  }, [projects]);
 
-  const [view, setView] = useState<TaskViewMode>(loadView);
-  const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [undo, setUndo] = useState<{ title: string; restore: () => void } | null>(null);
-  const composerRef = useRef<TaskComposerHandle>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const undoTimer = useRef<number | undefined>(undefined);
-
-  const changeView = (next: TaskViewMode) => {
-    setView(next);
-    try {
-      localStorage.setItem(VIEW_KEY, next);
-    } catch {
-      // The choice still holds for this session.
-    }
-  };
-
-  const visible = useMemo(() => (tasks ?? []).filter((task) => matchesQuery(task, query)), [tasks, query]);
-  const groups = useMemo(() => groupByBucket(visible), [visible]);
-  const selected = useMemo(() => tasks?.find((task) => task._id === selectedId) ?? null, [tasks, selectedId]);
-
-  const openCount = (tasks ?? []).filter((task) => task.status !== "done").length;
-  const overdueCount = useMemo(() => groupByBucket(tasks ?? []).overdue.length, [tasks]);
-
-  // The open task went away (deleted here or on another device).
   useEffect(() => {
-    if (selectedId && tasks && !selected) setSelectedId(null);
-  }, [selectedId, tasks, selected]);
+    void load();
+  }, [load]);
 
-  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
-
-  const run = useCallback(async (action: () => Promise<unknown>, fallback: string) => {
-    try {
-      await action();
-      setProblem(null);
-    } catch (cause) {
-      setProblem(errorText(cause, fallback));
-    }
-  }, []);
-
-  const handleCreate = async (task: NewTask) => {
-    try {
-      await createTask(task);
-      setProblem(null);
-    } catch (cause) {
-      // The composer shows this next to the field and keeps what was typed.
-      throw new Error(errorText(cause, "The task could not be added."));
-    }
-  };
-
-  const handleToggle = (task: Task) => void run(() => toggleTask({ taskId: task._id }), "The task could not be updated.");
-
-  const handleChange = (task: Task, change: TaskChange) =>
-    void run(() => updateTask({ taskId: task._id, ...change }), "The change could not be saved.");
-
-  const handleDelete = (task: Task) => {
-    const snapshot = taskSnapshot(task);
-    void run(() => deleteTask({ taskId: task._id }), "The task could not be deleted.");
-    window.clearTimeout(undoTimer.current);
-    setUndo({
-      title: task.title,
-      restore: () => {
-        setUndo(null);
-        void run(() => createTask(snapshot), "The task could not be restored.");
-      },
-    });
-    undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_MS);
-  };
-
-  // Screen shortcuts: N new task, / search, Esc close details, ⌘Z undo delete.
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      // An open dialog, menu or popover owns the keyboard.
-      if (document.querySelector('[role="dialog"][data-state="open"], [data-radix-popper-content-wrapper]')) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && undo && !isTyping(event.target)) {
-        event.preventDefault();
-        undo.restore();
-        return;
-      }
-      if (event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
-      if (event.key === "n" || event.key === "N") {
-        event.preventDefault();
-        composerRef.current?.focus();
-      } else if (event.key === "/") {
+    if (tab === "mine") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
         event.preventDefault();
         searchRef.current?.focus();
-      } else if (event.key === "Escape" && selectedId) {
-        setSelectedId(null);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedId, undo]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tab]);
 
-  const loading = tasks === undefined || (authLoading && tasks.length === 0);
-  const empty = !loading && (tasks?.length ?? 0) === 0;
-  const noMatches = !loading && !empty && visible.length === 0;
-  const allDone = !loading && !empty && !query && openCount === 0;
+  const show = (next: Tab) => {
+    setTab(next);
+    localStorage.setItem(TAB_KEY, next);
+  };
+  const start = (project: Project, text: string) => {
+    newChat(project.id);
+    composeThread(text);
+  };
 
-  const summary = loading
-    ? "Loading"
-    : !isAuthenticated
-      ? "Sign in to see your tasks"
-      : openCount === 0
-        ? "Nothing open"
-        : `${openCount} open${overdueCount ? ` · ${overdueCount} overdue` : ""}`;
+  const mine = (item: { project: Project }) => projectId === null || item.project.id === projectId;
+  const prs = (data?.prs ?? []).filter((pr) => mine(pr) && matches(query, pr, `${pr.project.name} ${pr.headRefName}`));
+  const issues = (data?.issues ?? []).filter((issue) => mine(issue) && matches(query, issue, issue.project.name));
+  const rows = tab === "prs" ? prs : issues;
+  const problems = Object.entries(data?.problems ?? {}).filter(([id, text]) => (projectId === null || id === projectId) && !/no GitHub remote/i.test(text));
+  const noun = tab === "prs" ? "pull requests" : "issues";
 
   return (
-    <div className="relative flex h-full w-full bg-transparent text-foreground dark:bg-background">
-      {sidebarCollapsed ? <FloatingSidebarButtonGroup /> : null}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          data-tauri-drag-region
-          className={cn(
-            "flex h-13 shrink-0 items-center justify-between gap-4 px-6",
-            sidebarCollapsed && (isFullscreen ? "pl-[120px]" : "pl-[214px]"),
-          )}
-        >
-          <div data-tauri-drag-region className="flex min-w-0 items-baseline gap-2.5">
-            <h1 className="text-lead font-semibold">Tasks</h1>
-            <p className="truncate text-label text-muted-foreground" aria-live="polite">
-              {summary}
-            </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="kontinue-3d flex h-8 w-[190px] items-center gap-2 rounded-full pr-1.5 pl-3 focus-within:border-[var(--brand)]">
-              <Search size={13} className="shrink-0 text-muted-foreground" />
+    <Page
+      title="Tasks"
+      className="flex flex-col"
+      controls={tab === "mine" ? null : <ProjectSelect all projects={projects} value={projectId} onChange={setProjectId} />}
+      actions={
+        tab === "mine" ? null : (
+          <>
+            <button
+              type="button"
+              title="Refresh"
+              aria-label="Refresh"
+              disabled={loading}
+              onClick={() => void load()}
+              className="grid size-8 place-items-center rounded-lg text-muted-foreground row-hover hover:text-foreground"
+            >
+              <RefreshCw size={14} strokeWidth={1.7} className={loading ? "animate-spin" : undefined} />
+            </button>
+            <PillButton disabled={projects.length === 0} onClick={() => setCreating(true)}>
+              <Plus size={13} /> New issue
+            </PillButton>
+          </>
+        )
+      }
+      tabs={
+        <>
+          <PageTab active={tab === "prs"} onClick={() => show("prs")} count={data?.prs.filter(mine).length}>
+            Pull requests
+          </PageTab>
+          <PageTab active={tab === "issues"} onClick={() => show("issues")} count={data?.issues.filter(mine).length}>
+            Issues
+          </PageTab>
+          <PageTab active={tab === "mine"} onClick={() => show("mine")}>
+            My tasks
+          </PageTab>
+        </>
+      }
+    >
+      {tab === "mine" ? (
+        <MyTasks />
+      ) : (
+        <>
+          <div className="sticky top-0 z-10 flex h-12 shrink-0 items-center border-b border-edge bg-pane px-5">
+            <div className="flex h-8 w-full items-center gap-2.5 rounded-lg border border-edge-strong px-3 focus-within:border-ring">
+              <Search size={13} strokeWidth={1.7} className="text-muted-foreground" />
               <input
                 ref={searchRef}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.stopPropagation();
-                    if (query) setQuery("");
-                    else e.currentTarget.blur();
-                  }
-                }}
-                placeholder="Search tasks"
-                aria-label="Search tasks"
-                className="min-w-0 flex-1 bg-transparent text-label outline-none placeholder:text-muted-foreground/70"
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => event.key === "Escape" && setQuery("")}
+                placeholder={`Search open ${noun}`}
+                aria-label={`Search ${noun}`}
+                className="min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-faint"
               />
-              {query ? (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setQuery("");
-                    searchRef.current?.focus();
-                  }}
-                  className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <X size={12} />
-                </button>
-              ) : (
-                <Keys keys={["/"]} size="sm" />
-              )}
-            </div>
-
-            <Segmented<TaskViewMode> value={view} options={VIEW_OPTIONS} onChange={changeView} />
-
-            <button
-              type="button"
-              aria-pressed={taskReminders}
-              aria-label={taskReminders ? "Reminders on this Mac are on" : "Reminders on this Mac are off"}
-              title={
-                taskReminders
-                  ? "Reminders on: this Mac shows a notification when one is due. Click to turn off."
-                  : "Reminders off on this Mac. Email and other devices are not affected. Click to turn on."
-              }
-              onClick={() => updateSettings({ taskReminders: !taskReminders })}
-              className={cn(
-                "flex size-8 items-center justify-center rounded-full transition-colors",
-                taskReminders
-                  ? "kontinue-capsule text-purple-900 dark:text-purple-100"
-                  : "kontinue-3d text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {taskReminders ? <Bell size={14} /> : <BellOff size={14} />}
-            </button>
-          </div>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className={cn("mx-auto flex min-h-full w-full flex-col px-6 pt-3 pb-10", CONTENT_WIDTH[view])}>
-            <div className="mx-auto w-full max-w-[720px]">
-              <TaskComposer ref={composerRef} onCreate={handleCreate} />
-              {problem ? (
-                <div
-                  role="alert"
-                  className="mt-3 flex items-center justify-between gap-3 rounded-[14px] border px-3.5 py-2 text-label"
-                  style={{ borderColor: "var(--status-danger)", color: "var(--status-danger)" }}
-                >
-                  <span>{problem}</span>
-                  <button type="button" aria-label="Dismiss" onClick={() => setProblem(null)} className="shrink-0 opacity-80 hover:opacity-100">
-                    <X size={13} />
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="mt-6 flex flex-1 flex-col">
-              {loading ? (
-                <div aria-busy="true" aria-label="Loading tasks" className="mx-auto flex w-full max-w-[720px] flex-col gap-1">
-                  {[72, 54, 63, 41].map((width) => (
-                    <div key={width} className="flex items-center gap-3 px-3 py-2.5">
-                      <span className="size-[18px] shrink-0 animate-pulse rounded-full bg-foreground/10" />
-                      <span className="h-3 animate-pulse rounded-full bg-foreground/10" style={{ width: `${width}%` }} />
-                    </div>
-                  ))}
-                </div>
-              ) : empty ? (
-                <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
-                  <span className="mb-4 flex size-11 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--brand)]">
-                    <ListChecks size={20} />
-                  </span>
-                  <h2 className="text-lead font-semibold">No tasks yet</h2>
-                  <p className="mt-1 max-w-[340px] text-body leading-relaxed text-muted-foreground">
-                    Add one above. Give it a due date to get a reminder, or let K-AI carry it out for you at that time.
-                  </p>
-                  <div className="mt-4">
-                    <PillButton tone="primary" onClick={() => composerRef.current?.focus()}>
-                      New task
-                      <span className="opacity-70">N</span>
-                    </PillButton>
-                  </div>
-                </div>
-              ) : noMatches ? (
-                <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
-                  <h2 className="text-lead font-semibold">No tasks match "{query.trim()}"</h2>
-                  <p className="mt-1 text-body text-muted-foreground">Search looks at titles, notes and K-AI instructions.</p>
-                  <div className="mt-4">
-                    <PillButton onClick={() => setQuery("")}>Clear search</PillButton>
-                  </div>
-                </div>
-              ) : view === "board" ? (
-                <TaskBoard
-                  tasks={visible}
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                  onToggle={handleToggle}
-                  onMove={(task, status: TaskStatus) => handleChange(task, { status })}
-                />
-              ) : view === "calendar" ? (
-                <TaskCalendar
-                  tasks={visible}
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                  onReschedule={(task, dueDate) => handleChange(task, { dueDate })}
-                  onCreateOn={(dueDate) => composerRef.current?.focus(dueDate)}
-                />
-              ) : (
-                <>
-                  {allDone ? (
-                    <p className="mb-5 px-3 text-body text-muted-foreground">Everything is done. Nothing open right now.</p>
-                  ) : null}
-                  <TaskList
-                    groups={groups}
-                    selectedId={selectedId}
-                    onSelect={setSelectedId}
-                    onToggle={handleToggle}
-                    onDelete={handleDelete}
-                  />
-                </>
-              )}
+              <span className="text-caption text-faint">{keyText("⌘F")}</span>
             </div>
           </div>
-        </div>
-      </div>
-
-      {selected ? (
-        <TaskInspector
-          key={selected._id}
-          task={selected}
-          onChange={(change) => handleChange(selected, change)}
-          onDelete={() => handleDelete(selected)}
-          onClose={() => setSelectedId(null)}
+          {problems.map(([id, text]) => (
+            <p key={id} className="border-b border-edge px-5 py-2 text-label text-caution">
+              {projects.find((project) => project.id === id)?.name}: {text}
+            </p>
+          ))}
+          <div className="min-w-[920px]">
+            {tab === "prs" ? prs.length > 0 && <PullRequests rows={prs} onStart={start} /> : issues.length > 0 && <Issues rows={issues} onStart={start} />}
+          </div>
+          {rows.length === 0 ? (
+            <div className="grid flex-1 place-items-center py-24 text-body text-muted-foreground">
+              {!data && projects.length ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : projects.length === 0 ? (
+                "Add a project folder to see its pull requests and issues."
+              ) : query ? (
+                `No open ${noun} match "${query}".`
+              ) : (
+                `No open ${noun}.`
+              )}
+            </div>
+          ) : null}
+        </>
+      )}
+      {creating && projects.length ? (
+        <NewIssue
+          projects={projects}
+          initial={projects.find((project) => project.id === projectId) ?? projects[0]}
+          onClose={() => setCreating(false)}
+          onCreated={() => {
+            show("issues");
+            void load();
+          }}
         />
       ) : null}
-
-      {undo ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center px-6">
-          <div
-            role="status"
-            className="liquid-glass-dropdown pointer-events-auto flex h-10 max-w-full items-center gap-3 !rounded-full pr-1.5 pl-4 text-label animate-in fade-in-0 slide-in-from-bottom-2 duration-200"
-          >
-            <span className="truncate">
-              Deleted "<span className="font-medium">{undo.title}</span>"
-            </span>
-            <button
-              type="button"
-              onClick={undo.restore}
-              className="kontinue-3d flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 font-medium text-foreground"
-            >
-              Undo
-              <Keys keys={["⌘", "Z"]} size="sm" />
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </div>
+    </Page>
   );
 }

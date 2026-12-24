@@ -38,9 +38,9 @@ export function SystemNotice({
 
   return (
     <div
-      className={`flex items-start justify-center gap-2 py-1 text-center text-label leading-snug ${warning ? "text-amber-600 dark:text-amber-400/90" : "text-foreground/60"}`}
+      className={`flex items-start justify-center gap-2 py-1 text-center text-label leading-snug ${warning ? "text-caution" : "text-muted-foreground"}`}
     >
-      <span className="mt-2 h-px w-8 shrink-0 bg-black/10 dark:bg-white/10" />
+      <span className="mt-2 h-px w-8 shrink-0 bg-edge-strong" />
       {warning ? (
         <AlertTriangle size={12} className="mt-0.5 shrink-0" />
       ) : (
@@ -49,11 +49,11 @@ export function SystemNotice({
       {/* Notices wrap: they often say what to do next. */}
       <span className="max-w-lg text-left">{normalized}</span>
       {createdAt ? (
-        <span className="shrink-0 text-foreground/25">
+        <span className="shrink-0 text-faint">
           {formatRelativeTime(createdAt)}
         </span>
       ) : null}
-      <span className="h-px w-8 bg-white/10" />
+      <span className="mt-2 h-px w-8 shrink-0 bg-edge-strong" />
     </div>
   );
 }

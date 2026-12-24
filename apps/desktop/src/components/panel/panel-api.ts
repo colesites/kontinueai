@@ -33,6 +33,20 @@ export type GitFileChange = {
   status: GitFileStatus;
   additions: number;
   deletions: number;
+  /** In the index, in the working tree, or (partly staged) both. */
+  staged: boolean;
+  unstaged: boolean;
+  /** Where a renamed file was. */
+  oldPath?: string;
+};
+
+/** The letter and color a changed file carries. */
+export const GIT_MARK: Record<GitFileStatus, { letter: string; tone: string }> = {
+  modified: { letter: "M", tone: "text-caution" },
+  added: { letter: "A", tone: "text-success" },
+  untracked: { letter: "U", tone: "text-success" },
+  deleted: { letter: "D", tone: "text-danger" },
+  renamed: { letter: "R", tone: "text-live" },
 };
 
 export type GitStatus = {
@@ -59,6 +73,13 @@ export type FileEntry = { name: string; path: string; is_dir: boolean };
 export function gitPush(root: string): Promise<void> {
   return invoke<void>("panel_git_push", { root });
 }
+
+export const gitPull = (root: string) => invoke<void>("panel_git_pull", { root });
+
+export const gitStage = (root: string, paths: string[], staged: boolean) => invoke<void>("panel_git_stage", { root, paths, staged });
+
+/** Back to the last commit. The thrown-away version goes to the Trash. */
+export const gitDiscard = (root: string, file: GitFileChange) => invoke<void>("panel_git_discard", { root, path: file.path, oldPath: file.oldPath ?? null });
 
 export function gitStatus(root: string): Promise<GitStatus> {
   return invoke<GitStatus>("panel_git_status", { root });

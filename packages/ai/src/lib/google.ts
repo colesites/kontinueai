@@ -2,6 +2,20 @@ import type { ModelOption } from "./models";
 
 export const GOOGLE_MODELS: ModelOption[] = [
   {
+    id: "google/gemini-live-1",
+    name: "Gemini Live 1",
+    provider: "google",
+    description: "Google's newest realtime voice model, with background reasoning and tools",
+    modality: "realtime",
+  },
+  {
+    id: "google/gemini-live-duplex-1",
+    name: "Gemini Live Duplex 1",
+    provider: "google",
+    description: "Realtime voice that listens and speaks at the same time (research preview)",
+    modality: "realtime",
+  },
+  {
     id: "google/gemini-3.8-live",
     name: "Gemini 3.8 Live",
     provider: "google",
@@ -14,6 +28,12 @@ export const GOOGLE_MODELS: ModelOption[] = [
     provider: "google",
     description: "Live realtime voice model with on-the-fly deep reasoning",
     modality: "realtime",
+  },
+  {
+    id: "google/gemini-helium",
+    name: "Gemini Helium",
+    provider: "google",
+    description: "Google's newest fast model for reasoning, coding and agent work",
   },
   {
     id: "google/gemini-4-argon",
@@ -38,6 +58,12 @@ export const GOOGLE_MODELS: ModelOption[] = [
     name: "Gemini 4 Neon",
     provider: "google",
     description: "Google's faster Gemini 4, close to the larger models on coding and agent work",
+  },
+  {
+    id: "google/gemini-4-neon-fast",
+    name: "Gemini 4 Neon Fast",
+    provider: "google",
+    description: "High-speed edition of Gemini 4 Neon",
   },
   {
     id: "google/gemini-3.8-flash",
@@ -80,6 +106,12 @@ export const GOOGLE_MODELS: ModelOption[] = [
     name: "Gemini 3.1 Flash Lite",
     provider: "google",
     description: "Fast, cost-efficient model for high-volume workloads",
+  },
+  {
+    id: "google/gemini-nano-banana-3",
+    name: "Nano Banana 3",
+    provider: "google",
+    description: "Google's newest image model, up to 4K, with selectable thinking",
   },
   {
     id: "google/gemini-nano-banana-2.1",

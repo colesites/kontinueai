@@ -38,11 +38,24 @@ describe("splitUserAttachments", () => {
   });
 
   test("leaves a plain message alone", () => {
-    expect(splitUserAttachments("Just text [not attached]")).toEqual({ text: "Just text [not attached]", images: [], files: [] });
+    expect(splitUserAttachments("Just text [not attached]")).toEqual({ text: "Just text [not attached]", images: [], files: [], notes: [] });
   });
 
   test("an attachment-only message has no text", () => {
     expect(splitUserAttachments(`\n\n[Attached: shot.png]\n\n${image}`).text).toBe("");
+  });
+
+  test("notes come back with their pictures", () => {
+    const picture = '```kode-image\n{"path":".kode/attachments/1731-page-note-2.png","mediaType":"image/png","root":"/p"}\n```';
+    const out = splitUserAttachments(`Please address my notes.\n\n[Attached: page-note-2.png]\n\n[Notes]\n- Reply "a: b"\n- input.zip :: Validate :: strictly\n\n${picture}`);
+    expect(out).toMatchObject({ text: "", images: [], files: [] });
+    expect(out.notes).toMatchObject([{ title: 'Reply "a: b"', note: "" }, { title: "input.zip", note: "Validate :: strictly", picture: { path: ".kode/attachments/1731-page-note-2.png" } }]);
+  });
+
+  test("notes saved the old way still read as notes", () => {
+    const out = splitUserAttachments("Fix it\n\n[2 annotations: wrong colour; button.cta]");
+    expect(out.text).toBe("Fix it");
+    expect(out.notes.map((note) => note.title)).toEqual(["wrong colour", "button.cta"]);
   });
 
   test("keeps a malformed image block in the text", () => {

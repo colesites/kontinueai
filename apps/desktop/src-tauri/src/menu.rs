@@ -3,7 +3,8 @@
 // Items that have a keyboard shortcut in Settings → Keyboard shortcuts use the
 // command id ("cmd:app.sidebar"); the web side runs the same handler the
 // shortcut does, and keeps the menu's shortcuts in step with the user's own
-// (`menu_set_accelerators`). Menu-only actions use "app:…". Zoom and full
+// (`menu_set_accelerators`). Menu-only actions use "app:…", screens "go:…" and
+// actions of the file being edited "edit:<Monaco action id>". Zoom and full
 // screen are handled here; everything else is sent to the web side as a
 // `menu-action` event.
 
@@ -12,6 +13,19 @@ use std::sync::Mutex;
 
 use tauri::menu::{AboutMetadata, Menu, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Manager, Runtime, Wry};
+
+/// Screens in the Go menu: the web side's tab id and its name on the rail.
+const SCREENS: [(&str, &str); 9] = [
+    ("kode", "Workspaces"),
+    ("home", "Chat"),
+    ("notifications", "Notifications"),
+    ("tasks", "Tasks"),
+    ("automations", "Automations"),
+    ("plugins", "Plugins"),
+    ("design", "Design"),
+    ("assistant", "Assistant"),
+    ("canvas", "Canvas"),
+];
 
 const ZOOM_STEPS: [f64; 9] = [0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
 
@@ -118,6 +132,12 @@ fn shortcut_item(app: &AppHandle<Wry>, state: &MenuState, command: &Command) -> 
     Ok(item)
 }
 
+/// An action of the file being edited. No shortcut shown: the editor has its
+/// own keys for these, and a menu shortcut would take them away from it.
+fn edit_action<R: Runtime>(app: &AppHandle<R>, id: &str, label: &str) -> tauri::Result<MenuItem<R>> {
+    MenuItemBuilder::with_id(format!("edit:{id}"), label).build(app)
+}
+
 fn action<R: Runtime>(app: &AppHandle<R>, id: &str, label: &str, accelerator: Option<&str>) -> tauri::Result<MenuItem<R>> {
     let mut builder = MenuItemBuilder::with_id(format!("app:{id}"), label);
     if let Some(accelerator) = accelerator {
@@ -155,6 +175,7 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
                 .item(&check_updates)
                 .item(&separator()?)
                 .item(&settings)
+                .item(&action(app, "agents", "Agents and Accounts…", None)?)
                 .item(&separator()?)
                 .item(&PredefinedMenuItem::services(app, None)?)
                 .item(&separator()?)
@@ -169,19 +190,32 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         None
     };
 
+    // Snapshots read the screen through macOS, so only a Mac offers them.
+    let snapshot = mac.then(|| shortcut_item(app, &state, &cmd("kode.snapshot", "Snapshot the Screen…", Some("mod+shift+2")))).transpose()?;
     let mut file = SubmenuBuilder::new(app, "File")
         .item(&action(app, "new-chat", "New Chat", Some("CmdOrCtrl+N"))?)
-        .item(&shortcut_item(app, &state, &cmd("kode.newChat", "New Kode Chat", Some("mod+shift+o")))?)
+        .item(&shortcut_item(app, &state, &cmd("kode.newChat", "New Thread", Some("mod+shift+o")))?)
+        .item(&shortcut_item(app, &state, &cmd("pane.terminal", "New Terminal Tab", Some(if mac { "ctrl+shift+`" } else { "mod+shift+`" })))?)
+        .item(&shortcut_item(app, &state, &cmd("pane.browser", "New Browser Tab", Some("mod+shift+b")))?)
         .item(&separator()?)
         .item(&action(app, "open-project", "Open Project…", Some("CmdOrCtrl+O"))?)
-        .item(&shortcut_item(app, &state, &cmd("kode.importSession", "Import Coding Session…", Some("mod+shift+i")))?)
+        .item(&shortcut_item(app, &state, &cmd("kode.importSession", "Import Session or Chat…", Some("mod+shift+i")))?);
+    if let Some(snapshot) = &snapshot {
+        file = file.item(snapshot);
+    }
+    file = file
+        .item(&separator()?)
+        .item(&action(app, "save", "Save", if mac { Some("CmdOrCtrl+S") } else { None })?)
+        .item(&edit_action(app, "kontinue.saveAll", "Save All")?)
         .item(&separator()?)
         .item(&shortcut_item(app, &state, &cmd("kode.reopenTab", "Reopen Closed Tab", Some("mod+shift+t")))?)
-        .item(&PredefinedMenuItem::close_window(app, Some("Close Window"))?);
+        .item(&shortcut_item(app, &state, &cmd("kode.closeTab", "Close Tab", Some("mod+w")))?)
+        .item(&action(app, "close-window", "Close Window", Some("CmdOrCtrl+Shift+W"))?);
     if !mac {
         file = file
             .item(&separator()?)
             .item(&settings)
+            .item(&action(app, "agents", "Agents and Accounts…", None)?)
             .item(&separator()?)
             .item(&PredefinedMenuItem::quit(app, Some(if cfg!(windows) { "Exit" } else { "Quit" }))?);
     }
@@ -205,6 +239,36 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         None
     };
 
+    let code = SubmenuBuilder::new(app, "Code")
+        .item(&shortcut_item(app, &state, &cmd("file.goTo", "Go to File…", Some("mod+p")))?)
+        .item(&edit_action(app, "editor.action.quickOutline", "Go to Symbol…")?)
+        .item(&edit_action(app, "editor.action.gotoLine", "Go to Line…")?)
+        .item(&edit_action(app, "editor.action.revealDefinition", "Go to Definition")?)
+        .item(&edit_action(app, "editor.action.goToReferences", "Find All References")?)
+        .item(&separator()?)
+        .item(&edit_action(app, "actions.find", "Find…")?)
+        .item(&edit_action(app, "editor.action.startFindReplaceAction", "Replace…")?)
+        .item(&separator()?)
+        .item(&edit_action(app, "editor.action.formatDocument", "Format File")?)
+        .item(&edit_action(app, "kontinue.organizeImports", "Organize Imports")?)
+        .item(&edit_action(app, "editor.action.rename", "Rename Symbol…")?)
+        .item(&edit_action(app, "editor.action.commentLine", "Comment or Uncomment")?)
+        .item(&separator()?)
+        .item(&edit_action(app, "editor.action.marker.next", "Next Problem")?)
+        .item(&edit_action(app, "kontinue.problems", "Show or Hide Problems")?)
+        .item(&edit_action(app, "kontinue.toggleWordWrap", "Wrap Long Lines")?)
+        .build()?;
+
+    let mut go = SubmenuBuilder::new(app, "Go")
+        .item(&shortcut_item(app, &state, &cmd("nav.back", "Back", None))?)
+        .item(&shortcut_item(app, &state, &cmd("nav.forward", "Forward", None))?)
+        .item(&separator()?);
+    // The screens on the rail, in its order.
+    for (id, label) in SCREENS {
+        go = go.item(&MenuItemBuilder::with_id(format!("go:{id}"), label).build(app)?);
+    }
+    let go = go.build()?;
+
     let theme = SubmenuBuilder::new(app, "Theme")
         .item(&action(app, "theme-system", "System", None)?)
         .item(&action(app, "theme-light", "Light", None)?)
@@ -217,9 +281,10 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         .item(&separator()?)
         .item(&shortcut_item(app, &state, &cmd("app.sidebar", "Toggle Sidebar", Some("mod+b")))?)
         .item(&shortcut_item(app, &state, &cmd("app.panel", "Toggle Workspace Panel", Some("mod+j")))?)
+        .item(&shortcut_item(app, &state, &cmd("app.terminal", "Toggle Terminal", Some(if mac { "ctrl+`" } else { "mod+`" })))?)
         .item(&separator()?)
-        .item(&shortcut_item(app, &state, &cmd("nav.back", "Back", None))?)
-        .item(&shortcut_item(app, &state, &cmd("nav.forward", "Forward", None))?)
+        .item(&shortcut_item(app, &state, &cmd("pane.splitRight", "Split Right", Some("mod+\\")))?)
+        .item(&shortcut_item(app, &state, &cmd("pane.splitDown", "Split Down", Some("mod+shift+\\")))?)
         .item(&separator()?)
         .item(&theme)
         .item(&separator()?)
@@ -241,12 +306,22 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         .item(&shortcut_item(app, &state, &cmd("thread.pin", "Pin or Unpin Thread", Some("mod+shift+p")))?)
         .item(&separator()?)
         .item(&shortcut_item(app, &state, &cmd("composer.modelPicker", "Choose Model…", Some("mod+shift+m")))?)
+        .item(&shortcut_item(app, &state, &cmd("composer.dictate", "Dictate a Message", Some("mod+shift+d")))?)
+        .item(&separator()?)
+        .item(&action(app, "changes", "See Changes", None)?)
+        .item(&action(app, "review", "Review Changes", None)?)
+        .item(&separator()?)
         .item(&shortcut_item(app, &state, &cmd("usage.open", "Usage", Some("mod+u")))?)
         .build()?;
 
     let mut window = SubmenuBuilder::new(app, "Window")
         .item(&PredefinedMenuItem::minimize(app, None)?)
-        .item(&PredefinedMenuItem::maximize(app, Some(if mac { "Zoom" } else { "Maximize" }))?);
+        .item(&PredefinedMenuItem::maximize(app, Some(if mac { "Zoom" } else { "Maximize" }))?)
+        .item(&separator()?)
+        .item(&shortcut_item(app, &state, &cmd("tab.next", "Next Tab", None))?)
+        .item(&shortcut_item(app, &state, &cmd("tab.previous", "Previous Tab", None))?)
+        .item(&shortcut_item(app, &state, &cmd("pane.next", "Next Pane", None))?)
+        .item(&shortcut_item(app, &state, &cmd("pane.previous", "Previous Pane", None))?);
     if mac {
         window = window.item(&separator()?).item(&PredefinedMenuItem::bring_all_to_front(app, None)?);
     }
@@ -271,7 +346,7 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
     if let Some(edit) = &edit {
         menu = menu.item(edit);
     }
-    menu.item(&view).item(&threads).item(&window).item(&help).build()
+    menu.item(&view).item(&go).item(&threads).item(&code).item(&window).item(&help).build()
 }
 
 fn set_zoom(app: &AppHandle, next: impl FnOnce(f64) -> f64) {
@@ -289,13 +364,18 @@ pub fn handle_event(app: &AppHandle, id: &str) {
         "app:zoom-in" => set_zoom(app, |z| ZOOM_STEPS.iter().copied().find(|s| *s > z + 0.001).unwrap_or(z)),
         "app:zoom-out" => set_zoom(app, |z| ZOOM_STEPS.iter().rev().copied().find(|s| *s < z - 0.001).unwrap_or(z)),
         "app:zoom-reset" => set_zoom(app, |_| 1.0),
+        "app:close-window" => {
+            if let Some(window) = app.get_window("main") {
+                let _ = window.close();
+            }
+        }
         "app:fullscreen" => {
             if let Some(window) = app.get_webview_window("main") {
                 let full = window.is_fullscreen().unwrap_or(false);
                 let _ = window.set_fullscreen(!full);
             }
         }
-        _ if id.starts_with("cmd:") || id.starts_with("app:") => {
+        _ if ["cmd:", "app:", "go:", "edit:"].iter().any(|kind| id.starts_with(kind)) => {
             let _ = app.emit("menu-action", id.to_string());
         }
         _ => {}
@@ -324,6 +404,8 @@ mod tests {
     fn converts_bindings() {
         assert_eq!(to_accelerator("mod+shift+k").as_deref(), Some("CmdOrCtrl+Shift+K"));
         assert_eq!(to_accelerator("mod+,").as_deref(), Some("CmdOrCtrl+,"));
+        assert_eq!(to_accelerator("ctrl+shift+`").as_deref(), Some("Control+Shift+`"));
+        assert_eq!(to_accelerator(r"mod+shift+\").as_deref(), Some(r"CmdOrCtrl+Shift+\"));
         assert_eq!(to_accelerator("mod+shift+]").as_deref(), Some("CmdOrCtrl+Shift+]"));
         assert_eq!(to_accelerator("ctrl+alt+space").as_deref(), Some("Control+Alt+Space"));
         assert_eq!(to_accelerator(""), None);

@@ -9,6 +9,7 @@
 // - Memory (kode-memory.ts). Every model and agent; not in temporary chats.
 import { invoke } from "@tauri-apps/api/core";
 import { getSettings, type AppSettings } from "@/lib/app-settings";
+import { botPrompt } from "@/lib/kode-bots";
 import { memoryPrompt } from "@/lib/kode-memory";
 
 export type ResponseStyle = "default" | "concise" | "explanatory" | "learning" | "formal";
@@ -110,6 +111,8 @@ export function personalizationPrompt(settings: AppSettings = getSettings()): st
 
 export type PersonalContextOptions = {
   root: string | null;
+  /** The thread it is for: a bot's thread says who the bot is. */
+  chatId: string | null;
   /** Temporary chat: no memory, nothing saved. */
   temporary?: boolean;
   /** Kode's own models read project instruction files; agents read their own. */
@@ -121,7 +124,7 @@ export type PersonalContextOptions = {
 /** Everything above, as one block for the system prompt ("" when empty). */
 export async function buildPersonalContext(options: PersonalContextOptions): Promise<string> {
   const settings = getSettings();
-  const blocks: string[] = [];
+  const blocks: string[] = [botPrompt(options.chatId)];
   if (options.includeProjectInstructions && settings.kodeProjectInstructions && options.root) {
     blocks.push(await loadProjectInstructions(options.root));
   }

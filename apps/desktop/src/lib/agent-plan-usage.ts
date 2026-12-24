@@ -3,21 +3,29 @@
 //
 // Claude Code and Codex are asked on this Mac (agent_usage.rs: a local
 // `claude -p /usage` / `codex app-server`, which uses none of the plan).
-// Cursor, Gemini CLI and Antigravity keep usage on their websites only.
+// Cursor keeps it on cursor.com; once you turn it on (status bar or Usage),
+// that is asked with the sign-in the Cursor app saved on this Mac. OpenCode has
+// no plan of its own, but counts what it used. Every other agent only shows its
+// limits on its website, so for those Kontinue counts what it sent them itself
+// (agent-ledger.ts).
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { ProviderInstance } from "@/lib/app-settings";
+import { getSettings, type ProviderInstance } from "@/lib/app-settings";
 
 export type UsageLimit = { label: string; percent: number; resetsAt: number | null };
+/** What an agent used lately: today (0), the last 7 days, the last 30. */
+export type Spent = { days: number; messages: number; tokens: number; cost: number };
+type UsageKind = "claude" | "codex" | "cursor" | "opencode";
 export type AgentUsage = {
   id: string;
   label: string;
-  kind: "claude" | "codex";
+  kind: UsageKind;
   plan: string | null;
   email: string | null;
   live: boolean;
   limits: UsageLimit[];
+  spent: Spent[];
   asOf: number | null;
   note: string | null;
 };
@@ -26,7 +34,7 @@ export type AgentUsage = {
 export type UsageAccount = {
   id: string;
   label: string;
-  kind: "claude" | "codex";
+  kind: UsageKind;
   homeDir: string;
   binaryPath: string;
 };
@@ -36,11 +44,20 @@ export const AGENT_DASHBOARDS: Record<string, { name: string; url: string }> = {
   cursor: { name: "Cursor", url: "https://cursor.com/dashboard?tab=usage" },
   gemini: { name: "Gemini CLI", url: "https://aistudio.google.com/usage" },
   antigravity: { name: "Antigravity", url: "https://antigravity.google/docs/plans" },
+  opencode: { name: "OpenCode", url: "https://opencode.ai/auth" },
+  copilot: { name: "GitHub Copilot", url: "https://github.com/settings/copilot" },
+  amp: { name: "Amp", url: "https://ampcode.com/settings" },
 };
 
 /** The account to ask for an instance, or null when it can't be asked here. */
 export function usageAccount(instance: ProviderInstance): UsageAccount | null {
-  if (instance.kind !== "claude" && instance.kind !== "codex") return null;
+  if (instance.kind === "cursor" && !getSettings().cursorUsage) return null;
+  if (instance.kind === "acp") {
+    if (instance.preset !== "opencode") return null;
+    // The program from its start command ("opencode acp"), if that's still it.
+    const program = instance.config.command.trim().split(/\s+/)[0] ?? "";
+    return { id: instance.id, label: instance.label, kind: "opencode", homeDir: instance.config.homeDir.trim(), binaryPath: /(^|\/)opencode$/.test(program) ? program : "" };
+  }
   return {
     id: instance.id,
     label: instance.label,
@@ -65,6 +82,48 @@ export function cachedAgentUsage(id: string): AgentUsage | null | undefined {
   return cache.get(id)?.usage;
 }
 
+// The status bar shows the last known numbers right after launch, so the
+// percentages (never the account's email) are also kept on disk.
+const SAVED_KEY = "kontinue.agent-usage";
+export type SavedUsage = { id: string; label: string; kind: AgentUsage["kind"]; plan: string | null; limits: UsageLimit[]; spent?: Spent[]; at: number };
+
+let saved: SavedUsage[] = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]") as SavedUsage[];
+    return Array.isArray(raw) ? raw.filter((item) => Array.isArray(item?.limits)) : [];
+  } catch {
+    return [];
+  }
+})();
+const savedListeners = new Set<() => void>();
+
+function saveUsage(list: AgentUsage[], at: number) {
+  const fresh = list
+    .filter((item) => item.limits.length > 0 || item.spent.length > 0)
+    .map(({ id, label, kind, plan, limits, spent }) => ({ id, label, kind, plan, limits, spent, at }));
+  if (fresh.length === 0) return;
+  saved = [...saved.filter((item) => !fresh.some((next) => next.id === item.id)), ...fresh];
+  try {
+    localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
+  } catch {
+    // Shown for this session only.
+  }
+  for (const listener of savedListeners) listener();
+}
+
+/** Last known plan usage of each agent account, updated whenever it is read. */
+export function useSavedUsage(): SavedUsage[] {
+  return useSyncExternalStore(
+    (listener) => {
+      savedListeners.add(listener);
+      return () => {
+        savedListeners.delete(listener);
+      };
+    },
+    () => saved,
+  );
+}
+
 /** Ask the given accounts for their usage and remember the answers. */
 export async function readAgentUsage(accounts: UsageAccount[]): Promise<AgentUsage[]> {
   const usage = await invoke<AgentUsage[]>("settings_agent_usage", { accounts });
@@ -72,6 +131,7 @@ export async function readAgentUsage(accounts: UsageAccount[]): Promise<AgentUsa
   for (const account of accounts) {
     cache.set(account.id, { usage: usage.find((u) => u.id === account.id) ?? null, at });
   }
+  saveUsage(usage, at);
   return usage;
 }
 

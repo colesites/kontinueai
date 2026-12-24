@@ -1,393 +1,350 @@
-import { useMemo, useState } from "react";
-import {
-  ChevronRight,
-  FileText,
-  Plus,
-  Sparkles,
-  Trash2,
-  X,
-} from "lucide-react";
+// Skills, laid out like Plugins: browse a collection or search all of
+// skills.sh, and turn the installed ones on and off.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BookText, Check, ExternalLink, FileArchive, Folder, GitBranch, Loader2, MoreHorizontal, PenLine, Plus, Search, Trash2 } from "lucide-react";
+
+import { InstallSkill, NewSkill, SkillDetails } from "@/components/settings/SkillDialogs";
+import { openExternal, PillButton, Segmented, TextField } from "@/components/settings/settings-ui";
+import { PublisherLogo } from "@/components/kode/Logo";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { useSkills } from "@/hooks/use-skills";
-import { useKodeWorkspace } from "@/lib/kode-workspace";
 import {
-  createUserSkill,
-  deleteUserSkill,
-  getDisabledSkills,
-  listSkillFiles,
-  readSkillFile,
-  setSkillDisabled,
-  type KodeSkill,
-  type SkillFile,
-} from "@/lib/kode-skills";
-import { readInstalledRegistry, type InstalledSkillMeta } from "@/lib/kode-marketplace";
+  analyzeSkill,
+  commitSkillInstall,
+  CURATED_REPOS,
+  fetchGithubSkillFiles,
+  fetchLocalSkill,
+  fetchZipSkill,
+  findSkillDir,
+  forgetInstall,
+  listRepoSkills,
+  parseRepoRef,
+  readInstalledRegistry,
+  searchSkillsSh,
+  type SkillAnalysis,
+  type SkillBundle,
+} from "@/lib/kode-marketplace";
+import { ownerOf } from "@/lib/logos";
+import { deleteUserSkill, getDisabledSkills, type KodeSkill, setSkillDisabled } from "@/lib/kode-skills";
+import { useKodeWorkspace } from "@/lib/kode-workspace";
+import { confirm } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
-import { DiscoverSkills } from "./DiscoverSkills";
 
-function scopeBadge(scope: KodeSkill["scope"]) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded-full border px-1.5 py-px text-micro",
-        scope === "project"
-          ? "border-purple-500/30 text-purple-500"
-          : "border-black/10 text-muted-foreground dark:border-white/10",
-      )}
-    >
-      {scope}
-    </span>
-  );
+/** A skill that can be installed, from a repository or a search. */
+type Offer = { key: string; name: string; description?: string; from: string; detail?: string; load: () => Promise<SkillBundle> };
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const count = (n: number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
+
+const repoName = (repo: { owner: string; repo: string }) => `${repo.owner}/${repo.repo}`;
+
+/** What each repository holds, kept while the app runs. */
+const opened = new Map<string, Offer[]>();
+
+async function offersIn(source: string): Promise<Offer[]> {
+  const known = opened.get(source);
+  if (known) return known;
+  const ref = parseRepoRef(source);
+  if (!ref) throw new Error("Enter a GitHub repository, like owner/repo.");
+  const found = (await listRepoSkills(ref.owner, ref.repo)).map((skill) => ({
+    key: `${source}:${skill.path}`,
+    name: skill.name,
+    description: skill.description,
+    from: ref.owner,
+    detail: skill.license,
+    load: () => fetchGithubSkillFiles(ref.owner, ref.repo, skill.path),
+  }));
+  opened.set(source, found);
+  return found;
 }
 
 export function SkillsSection() {
   const { projects, chats, activeChatId, draftProjectId } = useKodeWorkspace();
   const projectRoot = useMemo(() => {
-    const activeProjectId =
-      (activeChatId ? chats.find((chat) => chat.id === activeChatId)?.projectId : draftProjectId) ?? null;
-    return projects.find((project) => project.id === activeProjectId)?.path ?? null;
+    const id = (activeChatId ? chats.find((chat) => chat.id === activeChatId)?.projectId : draftProjectId) ?? null;
+    return projects.find((project) => project.id === id)?.path ?? null;
   }, [projects, chats, activeChatId, draftProjectId]);
+  const { skills, reload, loading: loadingInstalled } = useSkills(projectRoot);
 
-  const { skills, reload, loading } = useSkills(projectRoot);
-  const [disabled, setDisabled] = useState<Set<string>>(() => new Set(getDisabledSkills()));
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [files, setFiles] = useState<Record<string, SkillFile[]>>({});
-  const [fileContent, setFileContent] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [draft, setDraft] = useState({ name: "", description: "", body: "" });
+  const [show, setShow] = useState<"all" | "installed">("all");
+  const [source, setSource] = useState(repoName(CURATED_REPOS[0]));
+  const [offers, setOffers] = useState<Offer[] | null>(opened.get(source) ?? null);
+  const [query, setQuery] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [repoInput, setRepoInput] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ bundle: SkillBundle; analysis: SkillAnalysis } | null>(null);
+  const [reading, setReading] = useState<KodeSkill | null>(null);
+  const [writing, setWriting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [disabled, setDisabled] = useState(() => new Set(getDisabledSkills()));
+  const asked = useRef(0);
 
-  const toggle = (name: string) => {
-    setDisabled((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
+  const needle = query.trim();
+  const searching = show === "all" && needle.length >= 2;
+
+  // The open collection, or all of skills.sh once something is typed.
+  useEffect(() => {
+    if (show !== "all") return;
+    const id = ++asked.current;
+    const current = () => id === asked.current;
+    setError(null);
+    setOffers(searching ? null : (opened.get(source) ?? null));
+    const load = async () => {
+      try {
+        const found = searching
+          ? (await searchSkillsSh(needle)).map((skill): Offer => {
+              const ref = parseRepoRef(skill.source);
+              return {
+                key: skill.id,
+                name: skill.name,
+                from: skill.source,
+                detail: `${count(skill.installs)} installs`,
+                load: async () => {
+                  if (!ref) throw new Error("That skill isn't on GitHub.");
+                  return fetchGithubSkillFiles(ref.owner, ref.repo, await findSkillDir(ref.owner, ref.repo, skill.skillId));
+                },
+              };
+            })
+          : await offersIn(source);
+        if (current()) setOffers(found);
+      } catch (caught) {
+        if (!current()) return;
+        setOffers([]);
+        setError(errorText(caught));
+      }
+    };
+    const timer = window.setTimeout(() => void load(), searching ? 300 : 0);
+    return () => window.clearTimeout(timer);
+  }, [show, source, needle, searching]);
+
+  const inspect = useCallback(async (key: string, load: () => Promise<SkillBundle>) => {
+    setBusy(key);
+    setError(null);
+    try {
+      const bundle = await load();
+      setPending({ bundle, analysis: analyzeSkill(bundle) });
+    } catch (caught) {
+      if (errorText(caught) !== "Import cancelled") setError(errorText(caught));
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  const openRepo = () => {
+    const ref = parseRepoRef(repoInput);
+    if (!ref) return setError("Enter a GitHub repository, like owner/repo.");
+    setAsking(false);
+    setRepoInput("");
+    setQuery("");
+    setShow("all");
+    setSource(repoName(ref));
+    const { skill } = ref;
+    if (skill) void inspect(skill, async () => fetchGithubSkillFiles(ref.owner, ref.repo, await findSkillDir(ref.owner, ref.repo, skill)));
+  };
+
+  const install = async () => {
+    if (!pending) return;
+    setBusy("install");
+    setError(null);
+    try {
+      await commitSkillInstall(pending.bundle);
+      setPending(null);
+      await reload();
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggle = (name: string, on: boolean) => {
+    setSkillDisabled(name, !on);
+    setDisabled((current) => {
+      const next = new Set(current);
+      if (on) next.delete(name);
       else next.add(name);
-      setSkillDisabled(name, next.has(name));
       return next;
     });
   };
 
-  const toggleExpand = async (skill: KodeSkill) => {
-    if (expanded === skill.name) {
-      setExpanded(null);
-      return;
-    }
-    setExpanded(skill.name);
-    setFileContent(null);
-    if (!files[skill.name]) {
-      const list = await listSkillFiles(skill, projectRoot);
-      setFiles((prev) => ({ ...prev, [skill.name]: list }));
-    }
-  };
-
-  const viewFile = async (skill: KodeSkill, path: string) => {
-    try {
-      setFileContent(await readSkillFile(skill, projectRoot, path));
-    } catch (err) {
-      setFileContent(`Could not read ${path}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const removeSkill = async (skill: KodeSkill) => {
-    if (skill.scope !== "user") return;
-    if (!confirm(`Delete the skill "${skill.name}"?`)) return;
+  const remove = async (skill: KodeSkill) => {
+    if (!(await confirm({ title: `Delete ${skill.name}?`, body: "Its folder is removed from this computer.", action: "Delete", danger: true }))) return;
     try {
       await deleteUserSkill(skill.dir);
-      setFiles((prev) => {
-        const next = { ...prev };
-        delete next[skill.name];
-        return next;
-      });
+      forgetInstall(skill.name);
       await reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch (caught) {
+      setError(errorText(caught));
     }
   };
 
-  const submitCreate = async () => {
-    setError(null);
-    const name = draft.name.trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-      setError("Name must be lowercase letters, digits, and dashes.");
-      return;
-    }
-    if (!draft.description.trim() || !draft.body.trim()) {
-      setError("Description and instructions are required.");
-      return;
-    }
-    try {
-      await createUserSkill({ name, description: draft.description, body: draft.body });
-      setDraft({ name: "", description: "", body: "" });
-      setCreating(false);
-      await reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const userSkills = skills.filter((s) => s.scope === "user");
-  const projectSkills = skills.filter((s) => s.scope === "project");
-  const [view, setView] = useState<"installed" | "discover">("installed");
-  const installedNames = useMemo(() => new Set(skills.map((s) => s.name)), [skills]);
+  const names = useMemo(() => new Set(skills.map((skill) => skill.name)), [skills]);
   const registry = readInstalledRegistry();
+  const installed = needle ? skills.filter((skill) => `${skill.name} ${skill.description}`.toLowerCase().includes(needle.toLowerCase())) : skills;
+  const collections = CURATED_REPOS.some((repo) => repoName(repo) === source) ? CURATED_REPOS : [...CURATED_REPOS, { ...(parseRepoRef(source) ?? { owner: source, repo: "" }), label: source }];
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
-        <div className="kontinue-3d flex items-center gap-0.5 rounded-full p-0.5">
-          <button
-            type="button"
-            onClick={() => setView("installed")}
-            className={cn("flex h-7 cursor-pointer items-center rounded-full px-3 text-label transition-colors", view === "installed" ? "kontinue-capsule font-semibold text-purple-900 dark:text-purple-100" : "text-muted-foreground hover:text-foreground")}
-          >
-            Installed
-          </button>
-          <button
-            type="button"
-            onClick={() => setView("discover")}
-            className={cn("flex h-7 cursor-pointer items-center rounded-full px-3 text-label transition-colors", view === "discover" ? "kontinue-capsule font-semibold text-purple-900 dark:text-purple-100" : "text-muted-foreground hover:text-foreground")}
-          >
-            Discover
-          </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented<"all" | "installed">
+          value={show}
+          options={[
+            { value: "all", label: "All" },
+            { value: "installed", label: skills.length ? `Installed ${skills.length}` : "Installed" },
+          ]}
+          onChange={setShow}
+        />
+        <div className="flex h-8 min-w-48 flex-1 items-center gap-2.5 rounded-lg border border-edge-strong px-3 focus-within:border-ring">
+          <Search size={13} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search skills" aria-label="Search skills" spellCheck={false} className="min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-faint" />
+          {searching ? (
+            <button type="button" onClick={() => openExternal(`https://skills.sh/?q=${encodeURIComponent(needle)}`)} className="flex shrink-0 items-center gap-1 text-label text-muted-foreground hover:text-foreground">
+              skills.sh <ExternalLink size={11} />
+            </button>
+          ) : null}
         </div>
-        {view === "installed" ? (
-          <button
-            type="button"
-            onClick={() => setCreating((v) => !v)}
-            className="kontinue-3d-primary flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-label font-medium"
-          >
-            {creating ? <X size={13} /> : <Plus size={13} />}
-            {creating ? "Cancel" : "New skill"}
-          </button>
-        ) : (
-          <span className="px-1 text-label text-muted-foreground">
-            {skills.length} skill{skills.length === 1 ? "" : "s"} installed
-          </span>
-        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="btn-primary flex h-7 items-center gap-1.5 rounded-lg px-3 text-label font-medium">
+              {busy && busy !== "install" ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />} Add skill
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem onClick={() => setWriting(true)}>
+              <PenLine size={13} /> Write one
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setAsking(true)}>
+              <GitBranch size={13} /> From GitHub
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => void inspect("folder", fetchLocalSkill)}>
+              <Folder size={13} /> From a folder
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void inspect("zip", fetchZipSkill)}>
+              <FileArchive size={13} /> From a ZIP file
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
-      {view === "discover" ? <DiscoverSkills installedNames={installedNames} onInstalled={() => void reload()} /> : null}
-
-      {view !== "installed" ? null : (
-        <>
-      <div className="mb-4 flex items-center justify-between">
-        <p className="px-1 text-label text-muted-foreground">
-          {skills.length} skill{skills.length === 1 ? "" : "s"} installed
-          {projectRoot ? " · project + user" : " · user-level"}
-        </p>
-      </div>
-
-      {creating ? (
-        <section className="mb-6">
-          <div className="liquid-glass-dropdown !rounded-[20px] p-4">
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="new-skill-name" className="mb-1 block text-label font-medium text-muted-foreground">Name</label>
-                <input
-                  id="new-skill-name"
-                  value={draft.name}
-                  onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-                  placeholder="my-skill"
-                  className="kontinue-3d h-8 w-full rounded-full px-3.5 text-body outline-none placeholder:text-muted-foreground/50"
-                />
-              </div>
-              <div>
-                <label htmlFor="new-skill-desc" className="mb-1 block text-label font-medium text-muted-foreground">Description</label>
-                <input
-                  id="new-skill-desc"
-                  value={draft.description}
-                  onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
-                  placeholder="One line describing what this skill does"
-                  className="kontinue-3d h-8 w-full rounded-full px-3.5 text-body outline-none placeholder:text-muted-foreground/50"
-                />
-              </div>
-              <div>
-                <label htmlFor="new-skill-body" className="mb-1 block text-label font-medium text-muted-foreground">Instructions</label>
-                <textarea
-                  id="new-skill-body"
-                  value={draft.body}
-                  onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))}
-                  rows={5}
-                  placeholder="Markdown guidance for the agent…"
-                  className="kontinue-3d w-full rounded-[16px] px-3.5 py-2.5 text-body outline-none placeholder:text-muted-foreground/50"
-                />
-              </div>
-              {error ? <p className="text-label text-rose-400">{error}</p> : null}
-              <button
-                type="button"
-                onClick={() => void submitCreate()}
-                className="kontinue-3d-primary h-8 cursor-pointer rounded-full px-4 text-label font-medium"
-              >
-                Create skill
-              </button>
-            </div>
-          </div>
-        </section>
+      {asking ? (
+        <form
+          className="mt-3 flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            openRepo();
+          }}
+        >
+          <TextField value={repoInput} onChange={setRepoInput} placeholder="GitHub owner/repo, or a link" className="min-w-0 flex-1" autoFocus />
+          <PillButton onClick={() => setAsking(false)}>Cancel</PillButton>
+          <PillButton disabled={!repoInput.trim()} onClick={openRepo}>
+            Open
+          </PillButton>
+        </form>
       ) : null}
 
-      {error && !creating ? <p className="mb-4 text-label text-rose-400">{error}</p> : null}
-
-      {loading ? (
-        <p className="px-1 py-6 text-body text-muted-foreground">Loading skills…</p>
-      ) : skills.length === 0 ? (
-        <p className="px-1 py-6 text-body text-muted-foreground">
-          No skills installed. Create one, or drop a <code className="font-mono">SKILL.md</code> folder into{" "}
-          <code className="font-mono">~/.agents/skills/</code> or <code className="font-mono">.agents/skills/</code>.
-        </p>
-      ) : (
-        <div className="space-y-6">
-          {projectSkills.length > 0 ? (
-            <SkillGroup
-              title="Project skills"
-              skills={projectSkills}
-              registry={registry}
-              disabled={disabled}
-              expanded={expanded}
-              files={files}
-              fileContent={fileContent}
-              onToggle={toggle}
-              onExpand={(s) => void toggleExpand(s)}
-              onViewFile={(s, p) => void viewFile(s, p)}
-              onRemove={(s) => void removeSkill(s)}
-            />
-          ) : null}
-          {userSkills.length > 0 ? (
-            <SkillGroup
-              title="User skills"
-              skills={userSkills}
-              registry={registry}
-              disabled={disabled}
-              expanded={expanded}
-              files={files}
-              fileContent={fileContent}
-              onToggle={toggle}
-              onExpand={(s) => void toggleExpand(s)}
-              onViewFile={(s, p) => void viewFile(s, p)}
-              onRemove={(s) => void removeSkill(s)}
-            />
-          ) : null}
+      {show === "all" && !searching ? (
+        <div className="mt-4 flex flex-wrap items-center gap-1">
+          {collections.map((repo) => {
+            const name = repoName(repo);
+            return (
+              <button key={name} type="button" title={name} aria-pressed={name === source} onClick={() => setSource(name)} className={cn("h-7 rounded-lg px-2.5 text-label transition-colors", name === source ? "bg-selected text-foreground" : "text-muted-foreground row-hover hover:text-foreground")}>
+                {repo.label.replace(/ (Agent )?Skills$/, "")}
+              </button>
+            );
+          })}
         </div>
-      )}
-        </>
-      )}
-    </div>
-  );
-}
+      ) : null}
 
-function SkillGroup({
-  title,
-  skills,
-  registry,
-  disabled,
-  expanded,
-  files,
-  fileContent,
-  onToggle,
-  onExpand,
-  onViewFile,
-  onRemove,
-}: {
-  title: string;
-  skills: KodeSkill[];
-  registry: Record<string, InstalledSkillMeta>;
-  disabled: Set<string>;
-  expanded: string | null;
-  files: Record<string, SkillFile[]>;
-  fileContent: string | null;
-  onToggle: (name: string) => void;
-  onExpand: (skill: KodeSkill) => void;
-  onViewFile: (skill: KodeSkill, path: string) => void;
-  onRemove: (skill: KodeSkill) => void;
-}) {
-  return (
-    <section>
-      <h2 className="mb-2 px-1 text-label font-medium text-muted-foreground">{title}</h2>
-      <div className="liquid-glass-dropdown divide-y divide-black/[0.05] !rounded-[20px] dark:divide-white/[0.05]">
-        {skills.map((skill) => {
-          const isOpen = expanded === skill.name;
-          const isDisabled = disabled.has(skill.name);
-          const fileList = files[skill.name] ?? [];
-          const textFiles = fileList.filter((f) => !f.is_dir);
-          const meta = registry[skill.name];
-          return (
-            <div key={skill.name} className="px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onExpand(skill)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
-                >
-                  <ChevronRight size={13} className={cn("mt-0.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} />
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2">
-                      <Sparkles size={13} className="shrink-0 text-purple-400" />
-                      <span className="truncate text-body font-medium text-foreground/90">{skill.name}</span>
-                      {scopeBadge(skill.scope)}
-                      {meta ? (
-                        <span className="shrink-0 rounded-full border border-black/10 px-1.5 py-px font-mono text-micro text-muted-foreground dark:border-white/10">
-                          {meta.source}
-                        </span>
-                      ) : null}
-                      {skill.license ? (
-                        <span className="shrink-0 rounded-full border border-black/10 px-1.5 py-px text-micro text-muted-foreground dark:border-white/10">
-                          {skill.license}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="mt-0.5 block truncate text-label text-muted-foreground">{skill.description}</span>
+      {error && !pending ? <p className="mt-4 text-label text-danger">{error}</p> : null}
+
+      {show === "installed" ? (
+        installed.length === 0 ? (
+          loadingInstalled ? null : <p className="py-20 text-center text-body text-muted-foreground">{needle ? "No installed skills match." : "Skills you install or write show here."}</p>
+        ) : (
+          <div className="settings-card mt-5">
+            {installed.map((skill) => (
+              <div key={`${skill.scope}:${skill.dir}`} className="flex items-center gap-3 px-4 py-3">
+                <PublisherLogo owner={ownerOf(registry[skill.name]?.source)} icon={BookText} />
+                <button type="button" onClick={() => setReading(skill)} className="min-w-0 flex-1 text-left">
+                  <span className="flex items-baseline gap-2">
+                    <span className="truncate text-body font-medium">{skill.name}</span>
+                    <span className="shrink-0 text-label text-faint">{skill.scope === "project" ? "This project" : registry[skill.name]?.source}</span>
                   </span>
+                  <span className="mt-0.5 block truncate text-label text-muted-foreground">{skill.description}</span>
                 </button>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Switch checked={!isDisabled} onCheckedChange={() => onToggle(skill.name)} />
-                  {skill.scope === "user" ? (
-                    <button
-                      type="button"
-                      onClick={() => onRemove(skill)}
-                      title="Delete skill"
-                      className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-rose-400"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  ) : null}
+                <Switch checked={!disabled.has(skill.name)} onCheckedChange={(on) => toggle(skill.name, on)} />
+                {skill.scope === "user" ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button type="button" aria-label={`More for ${skill.name}`} className="grid size-7 place-items-center rounded-lg text-faint row-hover hover:text-foreground">
+                        <MoreHorizontal size={14} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem variant="destructive" onClick={() => void remove(skill)}>
+                        <Trash2 size={13} /> Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )
+      ) : offers === null ? (
+        <div aria-busy="true" className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 9 }, (_, index) => (
+            <div key={index} className="h-[132px] animate-pulse rounded-xl border border-edge bg-card" />
+          ))}
+        </div>
+      ) : (
+        <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {offers.map((offer) => (
+            <article key={offer.key} className="flex min-h-[132px] flex-col rounded-xl border border-edge bg-card p-4">
+              <div className="flex items-start gap-3">
+                <PublisherLogo owner={ownerOf(offer.from) ?? offer.from} icon={BookText} />
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate text-body font-semibold">{offer.name}</h3>
+                  <p title={offer.description} className="mt-0.5 line-clamp-2 text-label leading-relaxed text-muted-foreground">
+                    {offer.description ?? offer.from}
+                  </p>
                 </div>
               </div>
+              <div className="mt-auto flex items-center justify-between gap-3 pt-3">
+                <span className="tnum truncate text-label text-faint">{searching ? offer.detail : offer.from}</span>
+                {names.has(offer.name) ? (
+                  <span className="flex items-center gap-1 text-label text-success">
+                    <Check size={12} /> Installed
+                  </span>
+                ) : (
+                  <PillButton disabled={busy !== null} onClick={() => void inspect(offer.key, offer.load)}>
+                    {busy === offer.key ? <Loader2 size={12} className="animate-spin" /> : null} Install
+                  </PillButton>
+                )}
+              </div>
+            </article>
+          ))}
+          {offers.length === 0 && !error ? <p className="col-span-full py-20 text-center text-body text-muted-foreground">No skills match.</p> : null}
+        </div>
+      )}
 
-              {isOpen ? (
-                <div className="mt-3 space-y-3 border-l border-black/[0.06] pl-4 dark:border-white/[0.08]">
-                  <div>
-                    <p className="mb-1 text-caption font-medium uppercase tracking-wide text-muted-foreground">Instructions</p>
-                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-black/[0.04] px-3 py-2 text-label leading-5 text-foreground/75 dark:bg-white/[0.04]">
-                      {skill.body}
-                    </pre>
-                  </div>
-                  {textFiles.length > 0 ? (
-                    <div>
-                      <p className="mb-1 text-caption font-medium uppercase tracking-wide text-muted-foreground">Files</p>
-                      <div className="space-y-0.5">
-                        {textFiles.map((file) => (
-                          <button
-                            key={file.path}
-                            type="button"
-                            onClick={() => onViewFile(skill, file.path)}
-                            className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-label text-foreground/70 kontinue-hover"
-                          >
-                            <FileText size={12} className="shrink-0 text-muted-foreground" />
-                            <span className="truncate font-mono">{file.path}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                  {fileContent !== null ? (
-                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-black/[0.04] px-3 py-2 font-mono text-caption leading-5 text-foreground/70 dark:bg-white/[0.04]">
-                      {fileContent}
-                    </pre>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-    </section>
+      {reading ? <SkillDetails skill={reading} projectRoot={projectRoot} onClose={() => setReading(null)} /> : null}
+      {writing ? (
+        <NewSkill
+          onClose={() => setWriting(false)}
+          onCreated={() => {
+            setWriting(false);
+            setShow("installed");
+            void reload();
+          }}
+        />
+      ) : null}
+      {pending ? <InstallSkill {...pending} busy={busy === "install"} error={error} onInstall={() => void install()} onClose={() => { setPending(null); setError(null); }} /> : null}
+    </div>
   );
 }

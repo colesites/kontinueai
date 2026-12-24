@@ -71,8 +71,9 @@ export type KodeTokenUsage = {
 export function kodeCostMicros(price: KodePrice, usage: KodeTokenUsage): number {
 	const cached = Math.min(usage.cachedInputTokens ?? 0, usage.inputTokens);
 	const fresh = usage.inputTokens - cached;
+	const rate = price.long && usage.inputTokens > price.long.over ? price.long : price;
 	const usdCost =
-		(fresh * price.input + cached * price.cacheRead + usage.outputTokens * price.output) /
+		(fresh * rate.input + cached * rate.cacheRead + usage.outputTokens * rate.output) /
 		1_000_000;
 	const micros = Math.ceil(usdCost * MICROS_PER_USD);
 	return usage.inputTokens + usage.outputTokens > 0 ? Math.max(1, micros) : 0;

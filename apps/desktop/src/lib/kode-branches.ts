@@ -4,6 +4,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import { getSettings } from "./app-settings";
+import { rememberHome } from "./kode-worktree-home";
+import { prepareWorktree } from "./kode-worktree-setup";
 
 export function slugify(text: string, max: number): string {
   return text
@@ -33,16 +35,19 @@ export function threadBranch(firstMessage: string, prefix = branchPrefix()): str
 }
 
 /** Create a git worktree (~/.kontinue/worktrees/<repo>/<branch>); returns its
- *  project folder. Honours Settings → Source control → Start from origin. */
-export function addWorktree(root: string, branch: string, base: string | null = getWorktreeBase(root)): Promise<string> {
+ *  project folder, with the project's setup already running. Honours Settings → Source control → Start from origin. */
+export async function addWorktree(root: string, branch: string, base: string | null = getWorktreeBase(root)): Promise<string> {
   const settings = getSettings();
-  return invoke<string>("panel_git_worktree_add", {
+  const path = await invoke<string>("panel_git_worktree_add", {
     root,
     branch,
     fromOrigin: settings.worktreeFromOrigin,
     baseDir: settings.worktreeLocation.trim() || null,
     base,
   });
+  rememberHome(path, root);
+  prepareWorktree(root, path);
+  return path;
 }
 
 // Which branch a project's next new worktree starts from (null = the branch the

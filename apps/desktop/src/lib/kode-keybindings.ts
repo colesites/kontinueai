@@ -7,8 +7,8 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-export type KeybindingGroup = "App" | "Navigation" | "Threads" | "Kode" | "Composer" | "Usage" | "Appearance";
-export const KEYBINDING_GROUPS: KeybindingGroup[] = ["App", "Navigation", "Threads", "Kode", "Composer", "Usage", "Appearance"];
+export type KeybindingGroup = "App" | "Panes" | "Navigation" | "Threads" | "Kode" | "Composer" | "Usage" | "Appearance";
+export const KEYBINDING_GROUPS: KeybindingGroup[] = ["App", "Panes", "Navigation", "Threads", "Kode", "Composer", "Usage", "Appearance"];
 
 export type KeybindingCommand = {
   id: string;
@@ -19,22 +19,39 @@ export type KeybindingCommand = {
   when: string;
   /** Leave the keys to the code editor and terminal when they have focus. */
   notInEditor?: boolean;
+  /** The code editor uses the default keys itself (⌘K ⌘C, ⌘⇧O symbols, …). */
+  editorOwns?: boolean;
 };
 
+export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
 export const KEYBINDING_COMMANDS: KeybindingCommand[] = [
-  { id: "app.commandPalette", label: "Command palette", group: "App", defaultKeys: "mod+k", when: "Always" },
+  { id: "app.commandPalette", label: "Command palette", group: "App", defaultKeys: "mod+k", when: "Not in the editor", editorOwns: true },
+  { id: "file.goTo", label: "Go to file", group: "App", defaultKeys: "mod+p", when: "In a project" },
   { id: "app.settings", label: "Open or close settings", group: "App", defaultKeys: "mod+,", when: "Always" },
   { id: "app.sidebar", label: "Toggle the sidebar", group: "App", defaultKeys: "mod+b", when: "Always" },
   { id: "app.panel", label: "Toggle the workspace panel", group: "App", defaultKeys: "mod+j", when: "In Kode" },
-  { id: "kode.newChat", label: "New chat", group: "Kode", defaultKeys: "mod+shift+o", when: "In Kode" },
-  { id: "kode.importSession", label: "Import a coding session", group: "Kode", defaultKeys: "mod+shift+i", when: "In Kode" },
-  { id: "kode.snapshot", label: "Snapshot the screen into a new thread", group: "Kode", defaultKeys: "mod+shift+2", when: "In Kode, with Snapshots on" },
+  { id: "app.terminal", label: "Toggle the terminal", group: "App", defaultKeys: isMac ? "ctrl+`" : "mod+`", when: "In Kode" },
+  { id: "pane.splitRight", label: "Split right", group: "Panes", defaultKeys: "mod+\\", when: "In Kode" },
+  { id: "pane.splitDown", label: "Split down", group: "Panes", defaultKeys: "mod+shift+\\", when: "In Kode" },
+  { id: "tab.next", label: "Next tab", group: "Panes", defaultKeys: isMac ? "ctrl+tab" : "mod+tab", when: "In Kode" },
+  { id: "tab.previous", label: "Previous tab", group: "Panes", defaultKeys: isMac ? "ctrl+shift+tab" : "mod+shift+tab", when: "In Kode" },
+  { id: "tab.back", label: "Back to where you were", group: "Panes", defaultKeys: isMac ? "ctrl+-" : "alt+left", when: "In Kode" },
+  { id: "tab.forward", label: "Forward again", group: "Panes", defaultKeys: isMac ? "ctrl+shift+-" : "alt+right", when: "In Kode" },
+  { id: "pane.next", label: "Focus the next pane", group: "Panes", defaultKeys: "mod+alt+right", when: "More than one pane" },
+  { id: "pane.previous", label: "Focus the previous pane", group: "Panes", defaultKeys: "mod+alt+left", when: "More than one pane" },
+  { id: "pane.terminal", label: "New terminal tab", group: "Panes", defaultKeys: isMac ? "ctrl+shift+`" : "mod+shift+`", when: "In Kode" },
+  { id: "pane.browser", label: "New browser tab", group: "Panes", defaultKeys: "mod+shift+b", when: "In Kode" },
+  { id: "kode.newChat", label: "New thread", group: "Kode", defaultKeys: "mod+shift+o", when: "In Kode, not in the editor", editorOwns: true },
+  { id: "kode.importSession", label: "Import a session or chat", group: "Kode", defaultKeys: "mod+shift+i", when: "Always" },
+  ...(isMac ? [{ id: "kode.snapshot", label: "Snapshot the screen into a new thread", group: "Kode" as const, defaultKeys: "mod+shift+2", when: "In Kode, with Snapshots on" }] : []),
   { id: "kode.reopenTab", label: "Reopen closed tab", group: "Kode", defaultKeys: "mod+shift+t", when: "In Kode" },
+  { id: "kode.closeTab", label: "Close file or tab", group: "Kode", defaultKeys: "mod+w", when: "A file or tab is open" },
   { id: "nav.back", label: "Back", group: "Navigation", defaultKeys: "mod+[", when: "Not in the editor or terminal", notInEditor: true },
   { id: "nav.forward", label: "Forward", group: "Navigation", defaultKeys: "mod+]", when: "Not in the editor or terminal", notInEditor: true },
-  { id: "thread.next", label: "Next thread", group: "Threads", defaultKeys: "mod+shift+]", when: "Always" },
-  { id: "thread.previous", label: "Previous thread", group: "Threads", defaultKeys: "mod+shift+[", when: "Always" },
-  { id: "thread.pin", label: "Pin or unpin thread", group: "Threads", defaultKeys: "mod+shift+p", when: "A thread is open" },
+  { id: "thread.next", label: "Next thread", group: "Threads", defaultKeys: "mod+shift+]", when: "Not in the editor", editorOwns: true },
+  { id: "thread.previous", label: "Previous thread", group: "Threads", defaultKeys: "mod+shift+[", when: "Not in the editor", editorOwns: true },
+  { id: "thread.pin", label: "Pin or unpin thread", group: "Threads", defaultKeys: "mod+shift+p", when: "A thread is open, not in the editor", editorOwns: true },
   ...Array.from({ length: 9 }, (_, i) => ({
     id: `thread.jump${i + 1}`,
     label: `Jump to thread ${i + 1}`,
@@ -42,15 +59,14 @@ export const KEYBINDING_COMMANDS: KeybindingCommand[] = [
     defaultKeys: `mod+${i + 1}`,
     when: "Always",
   })),
-  { id: "composer.modelPicker", label: "Open the model picker", group: "Composer", defaultKeys: "mod+shift+m", when: "Composer visible" },
-  { id: "usage.open", label: "Open usage", group: "Usage", defaultKeys: "mod+u", when: "Always" },
+  { id: "composer.modelPicker", label: "Open the model picker", group: "Composer", defaultKeys: "mod+shift+m", when: "Composer visible, not in the editor", editorOwns: true },
+  { id: "composer.dictate", label: "Dictate a message", group: "Composer", defaultKeys: "mod+shift+d", when: "Composer visible, not in the editor", editorOwns: true },
+  { id: "usage.open", label: "Open usage", group: "Usage", defaultKeys: "mod+u", when: "Not in the editor", editorOwns: true },
   { id: "appearance.cycle", label: "Cycle theme (System, Light, Dark)", group: "Appearance", defaultKeys: "mod+alt+shift+a", when: "Always" },
 ];
 
 const STORAGE_KEY = "kode.keybindings";
 const MODIFIERS = ["mod", "ctrl", "alt", "shift"] as const;
-
-export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Normalize "Shift+Mod+K" → "mod+shift+k". Returns null if it has no key. */
 export function normalizeKeys(input: string): string | null {
@@ -91,6 +107,7 @@ export function eventToKeys(event: Pick<KeyboardEvent, "key" | "code" | "metaKey
   else if (event.code?.startsWith("Key")) name = event.code.slice(3).toLowerCase();
   else if (event.code && CODE_KEYS[event.code]) name = CODE_KEYS[event.code];
   else if (key === " ") name = "space";
+  else if (key.startsWith("arrow")) name = key.slice(5);
   const parts: string[] = [];
   if (mac ? event.metaKey : event.ctrlKey) parts.push("mod");
   if (mac && event.ctrlKey) parts.push("ctrl");
@@ -100,6 +117,8 @@ export function eventToKeys(event: Pick<KeyboardEvent, "key" | "code" | "metaKey
   return parts.join("+");
 }
 
+const ARROWS: Record<string, string> = { left: "←", right: "→", up: "↑", down: "↓" };
+
 /** "mod+shift+k" → ["⌘", "⇧", "K"] (or Ctrl / Shift on other systems). */
 export function formatKeys(keys: string, mac = isMac): string[] {
   return keys.split("+").map((part) => {
@@ -108,7 +127,29 @@ export function formatKeys(keys: string, mac = isMac): string[] {
     if (part === "alt") return mac ? "⌥" : "Alt";
     if (part === "shift") return mac ? "⇧" : "Shift";
     if (part === "space") return "Space";
+    if (ARROWS[part]) return ARROWS[part];
     return part.length === 1 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1);
+  });
+}
+
+/** The same in one piece: "⌘⇧K" on a Mac, "Ctrl+Shift+K" elsewhere. */
+export const keyLabel = (keys: string, mac = isMac): string => (keys ? formatKeys(keys, mac).join(mac ? "" : "+") : "");
+
+const NAMES = [["⌘", "Ctrl"], ["⌃", "Ctrl"], ["⌥", "Alt"], ["⇧", "Shift"]] as const;
+
+/** Keys written the Mac way, as this system names them: ["⇧", "⌘", "L"] → ["Ctrl", "Shift", "L"]. */
+export function keyNames(keys: readonly string[], mac = isMac): string[] {
+  if (mac) return [...keys];
+  const held = NAMES.filter(([symbol]) => keys.includes(symbol)).map(([, name]) => name);
+  return [...new Set(held), ...keys.filter((key) => !NAMES.some(([symbol]) => symbol === key))];
+}
+
+/** Key symbols inside a sentence: "Undo (⌘Z)" → "Undo (Ctrl+Z)". */
+export function keyText(text: string, mac = isMac): string {
+  if (mac) return text;
+  return text.replace(/([⌘⌃⌥⇧]+)(?:\s?(Tab|Enter|Space)|([^\s⌘⌃⌥⇧]))?/g, (_, held: string, word?: string, char?: string) => {
+    const key = word ?? char;
+    return keyNames(key ? [...held, key] : [...held], false).join("+");
   });
 }
 
@@ -175,7 +216,8 @@ export function useBindings(): Record<string, string> {
 }
 
 // One listener dispatches to the registered handlers.
-const handlers = new Map<string, Set<() => void>>();
+type Handler = () => unknown;
+const handlers = new Map<string, Set<Handler>>();
 let paused = 0;
 
 /** When each command last ran from the keyboard (see `ranFromKeyboard`). */
@@ -219,9 +261,10 @@ if (typeof window !== "undefined") {
         if (!set?.size) continue;
         const command = KEYBINDING_COMMANDS.find((c) => c.id === id);
         if (command?.notInEditor && event.target instanceof Element && event.target.closest(".monaco-editor, .xterm")) return;
+        if (command?.editorOwns && bound === command.defaultKeys && event.target instanceof Element && event.target.closest(".monaco-editor")) return;
+        if (!run(set)) continue;
         event.preventDefault();
         lastKeyRun.set(id, Date.now());
-        for (const handler of set) handler();
         return;
       }
     },
@@ -229,16 +272,30 @@ if (typeof window !== "undefined") {
   );
 }
 
-export function useKeybinding(commandId: string, handler: () => void) {
+/**
+ * Newest first. A handler that returns false had nothing to do; one that
+ * returns true did it alone. False when none of them did anything.
+ */
+function run(set: Set<Handler>): boolean {
+  let handled = false;
+  for (const handler of [...set].reverse()) {
+    const result = handler();
+    if (result === true) return true;
+    if (result !== false) handled = true;
+  }
+  return handled;
+}
+
+export function useKeybinding(commandId: string, handler: Handler) {
   const ref = useRef(handler);
   ref.current = handler;
   useEffect(() => {
-    const run = () => ref.current();
+    const call = () => ref.current();
     let set = handlers.get(commandId);
     if (!set) handlers.set(commandId, (set = new Set()));
-    set.add(run);
+    set.add(call);
     return () => {
-      set.delete(run);
+      set.delete(call);
     };
   }, [commandId]);
 }
@@ -248,7 +305,7 @@ export function hasCommandHandler(commandId: string): boolean {
   return (handlers.get(commandId)?.size ?? 0) > 0;
 }
 
-/** Run a command as if its shortcut was pressed (command palette). */
-export function runCommand(commandId: string) {
-  for (const handler of handlers.get(commandId) ?? []) handler();
+/** Run a command as if its shortcut was pressed. False when nothing acted on it. */
+export function runCommand(commandId: string): boolean {
+  return run(handlers.get(commandId) ?? new Set());
 }

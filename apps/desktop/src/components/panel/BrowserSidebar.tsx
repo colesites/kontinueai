@@ -65,16 +65,16 @@ export function BrowserSidebar({
               <div
                 key={tab.id}
                 className={cn(
-                  "flex h-7 min-w-0 max-w-[9.5rem] shrink-0 items-center rounded-md border pl-2 pr-0.5 text-label",
+                  "flex h-7 min-w-0 max-w-[9.5rem] shrink-0 items-center rounded-lg border pl-2 pr-0.5 text-label",
                   selected
-                    ? "border-black/10 bg-black/[0.05] text-foreground dark:border-white/15 dark:bg-white/[0.08]"
-                    : "border-transparent text-muted-foreground kontinue-hover hover:text-foreground",
+                    ? "border-edge bg-hover text-foreground"
+                    : "border-transparent text-muted-foreground row-hover hover:text-foreground",
                 )}
               >
                 <button
                   type="button"
                   onClick={() => setActiveId(tab.id)}
-                  className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                  className="min-w-0 flex-1 truncate text-left"
                   title={title}
                 >
                   {title}
@@ -83,7 +83,7 @@ export function BrowserSidebar({
                   type="button"
                   aria-label={`Close ${title}`}
                   onClick={() => closeTab(tab.id)}
-                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground/70 hover:bg-black/10 hover:text-foreground dark:hover:bg-white/10"
+                  className="flex size-4 shrink-0 items-center justify-center rounded-sm text-faint hover:bg-hover hover:text-foreground"
                 >
                   <X size={10} />
                 </button>
@@ -96,7 +96,7 @@ export function BrowserSidebar({
           aria-label="New tab"
           title="New tab"
           onClick={addTab}
-          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground kontinue-hover hover:text-foreground"
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground row-hover hover:text-foreground"
         >
           <Plus size={14} />
         </button>

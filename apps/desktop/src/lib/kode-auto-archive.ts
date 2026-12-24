@@ -1,10 +1,11 @@
 // Settings → General → Auto-archive inactive threads: Kode chats with no
-// activity for N days move to Settings → Data → Archived. Pinned chats, the
-// open chat and running chats are left alone. Checked hourly.
+// activity for N days move to Settings → Data → Archived. Pinned chats, bots,
+// the open chat and running chats are left alone. Checked hourly.
 
 import { useEffect, useRef } from "react";
 import { useAppSettings } from "./app-settings";
 import { useKodeAgentRuntime } from "./kode-agent-runtime";
+import { botOfChat } from "./kode-bots";
 import { useKodeWorkspace } from "./kode-workspace";
 
 const DAY = 86_400_000;
@@ -22,7 +23,7 @@ export function useAutoArchive() {
       const { kodeChats: chats, activeChatId: open, archiveKodeChat: archive, statusByChat: status } = latest.current;
       const cutoff = Date.now() - days * DAY;
       for (const chat of chats) {
-        if (chat.archived || chat.pinnedAt || chat.id === open) continue;
+        if (chat.archived || chat.pinnedAt || chat.id === open || botOfChat(chat.id)) continue;
         if (status[chat.id] && status[chat.id] !== "idle") continue;
         if (chat.updatedAt < cutoff) void archive(chat.id, true).catch(() => {});
       }

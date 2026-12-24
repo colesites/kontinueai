@@ -30,7 +30,7 @@ type IconType = ComponentType<{ size?: number; className?: string; style?: React
 /** Chip trigger. `set` draws it as holding a value rather than a prompt. */
 function chipClassName(set: boolean, disabled?: boolean) {
   return cn(
-    "kontinue-3d flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2.5 text-label transition-colors",
+    "btn-quiet flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-md px-2.5 text-label transition-colors",
     set ? "text-foreground" : "text-muted-foreground hover:text-foreground",
     disabled && "pointer-events-none opacity-45",
   );
@@ -248,7 +248,7 @@ export function DueDateField({
             type="button"
             aria-label="Clear due date"
             onClick={() => onChange(null)}
-            className="mr-1 flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors kontinue-hover hover:text-foreground"
+            className="mr-1 flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors row-hover hover:text-foreground"
           >
             <X size={11} />
           </button>
@@ -265,7 +265,7 @@ export function DueDateField({
                 setOpen(false);
               }}
               title={formatDue(preset.value)}
-              className="kontinue-3d flex h-7 flex-1 items-center justify-center rounded-full text-caption whitespace-nowrap text-foreground/85 hover:text-foreground"
+              className="btn-quiet flex h-6 flex-1 items-center justify-center rounded-md text-caption whitespace-nowrap text-muted-foreground hover:text-foreground"
             >
               {preset.label}
             </button>
@@ -281,7 +281,7 @@ export function DueDateField({
               type="button"
               aria-label="Previous month"
               onClick={() => setCursor(new Date(year, month - 1, 1))}
-              className="flex size-6 items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground"
+              className="flex size-6 items-center justify-center rounded-md text-muted-foreground row-hover hover:text-foreground"
             >
               <ChevronLeft size={14} />
             </button>
@@ -289,7 +289,7 @@ export function DueDateField({
               type="button"
               aria-label="Next month"
               onClick={() => setCursor(new Date(year, month + 1, 1))}
-              className="flex size-6 items-center justify-center rounded-full text-muted-foreground kontinue-hover hover:text-foreground"
+              className="flex size-6 items-center justify-center rounded-md text-muted-foreground row-hover hover:text-foreground"
             >
               <ChevronRight size={14} />
             </button>
@@ -298,7 +298,7 @@ export function DueDateField({
 
         <div className="grid grid-cols-7 gap-y-0.5 text-center">
           {WEEKDAYS.map((day, index) => (
-            <span key={WEEKDAY_NAMES[index]} aria-hidden className="py-1 text-micro font-medium text-muted-foreground/70">
+            <span key={WEEKDAY_NAMES[index]} aria-hidden className="py-1 text-micro font-medium text-faint">
               {day}
             </span>
           ))}
@@ -314,10 +314,10 @@ export function DueDateField({
                 aria-pressed={selected}
                 onClick={() => onChange(onDay(new Date(year, month, day), value))}
                 className={cn(
-                  "mx-auto flex size-8 items-center justify-center rounded-full text-label tabular-nums transition-colors",
+                  "mx-auto flex size-8 items-center justify-center rounded-lg text-label tabular-nums transition-colors",
                   selected
                     ? "bg-[var(--brand)] font-semibold text-white"
-                    : "kontinue-hover",
+                    : "row-hover",
                   !selected && key === todayKey && "font-semibold text-[var(--brand)]",
                 )}
               >
@@ -327,7 +327,7 @@ export function DueDateField({
           })}
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-black/[0.06] pt-2.5 dark:border-white/[0.06]">
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-edge pt-2.5">
           <label htmlFor="task-due-time" className="pl-1 text-label text-muted-foreground">
             Time
           </label>
@@ -343,7 +343,7 @@ export function DueDateField({
               next.setHours(h ?? 0, m ?? 0, 0, 0);
               onChange(next.getTime());
             }}
-            className="kontinue-3d h-7 rounded-full bg-transparent px-2.5 text-label tabular-nums outline-none disabled:opacity-45"
+            className="btn-quiet h-7 rounded-lg bg-transparent px-2.5 text-label tabular-nums outline-none disabled:opacity-45"
           />
         </div>
       </PopoverContent>

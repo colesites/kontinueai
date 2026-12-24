@@ -10,7 +10,7 @@ export function AlphaBadge({ className }: { className?: string }) {
     <span
       title={ALPHA_NOTE}
       className={cn(
-        "inline-flex h-[18px] shrink-0 cursor-default items-center rounded-full border border-purple-500/30 bg-purple-500/10 px-1.5 text-micro font-semibold tracking-wide text-purple-600 uppercase dark:text-purple-300",
+        "inline-flex h-[18px] shrink-0 cursor-default items-center rounded-full border border-foreground/15 bg-hover px-1.5 text-micro font-semibold tracking-wide text-foreground uppercase",
         className,
       )}
     >

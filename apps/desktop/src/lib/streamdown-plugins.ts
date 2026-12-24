@@ -1,6 +1,9 @@
 import { cjk } from "@streamdown/cjk";
-import { code } from "@streamdown/code";
+import { createCodePlugin } from "@streamdown/code";
 import { math } from "@streamdown/math";
+import { codeThemeDark, codeThemeLight } from "./code-theme";
+
+const code = createCodePlugin({ themes: [codeThemeLight, codeThemeDark] });
 
 export const streamdownPlugins = { cjk, code, math };
 

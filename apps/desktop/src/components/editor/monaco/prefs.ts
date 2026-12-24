@@ -3,14 +3,19 @@
 import { useSyncExternalStore } from "react";
 
 export type EditorPrefs = {
+  fontSize: number;
   wordWrap: boolean;
   minimap: boolean;
   whitespace: boolean;
   problems: boolean;
+  formatOnSave: boolean;
+  autoCloseTags: boolean;
+  /** Markdown and SVG open as they look. */
+  preview: boolean;
 };
 
 const KEY = "kontinue.editor.prefs";
-const DEFAULTS: EditorPrefs = { wordWrap: false, minimap: true, whitespace: false, problems: false };
+const DEFAULTS: EditorPrefs = { fontSize: 12.5, wordWrap: false, minimap: true, whitespace: false, problems: false, formatOnSave: false, autoCloseTags: true, preview: false };
 
 function load(): EditorPrefs {
   try {

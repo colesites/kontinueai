@@ -7,7 +7,6 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
@@ -23,7 +22,7 @@ use tauri::ipc::Channel;
 const GH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn gh(root: &str, args: &[&str]) -> Result<String, String> {
-    let run = tokio::process::Command::new(crate::cli_agents::program_path("gh"))
+    let run = crate::system::async_command(crate::cli_agents::program_path("gh"))
         .args(args)
         .current_dir(root)
         .env("PATH", crate::cli_agents::login_path())
@@ -61,7 +60,7 @@ fn other_host(root: &str) -> Option<crate::git_hosts::GitRemote> {
     crate::git_hosts::remote_for(root).filter(|r| r.kind == "gitlab" || r.kind == "bitbucket")
 }
 
-const PR_FIELDS: &str = "number,title,url,state,isDraft,author,headRefName,baseRefName,updatedAt,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,additions,deletions";
+const PR_FIELDS: &str = "number,title,url,state,isDraft,author,headRefName,baseRefName,updatedAt,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,additions,deletions,latestReviews,reviewRequests,labels";
 
 /// Pull requests for the project's GitHub repo. `state`: "open" | "all".
 #[tauri::command]
@@ -75,6 +74,28 @@ pub async fn panel_pr_list(root: String, state: Option<String>) -> Result<serde_
     }
     let out = gh(&root, &["pr", "list", "--state", state, "--limit", "50", "--json", PR_FIELDS]).await?;
     serde_json::from_str(&out).map_err(|error| format!("Couldn't read gh output: {error}"))
+}
+
+/// Issues of the project's GitHub repo, newest activity first. `state`: "open" | "all".
+#[tauri::command]
+pub async fn panel_issue_list(root: String, state: Option<String>) -> Result<serde_json::Value, String> {
+    if other_host(&root).is_some() {
+        return Err("Issues are read from GitHub projects only.".into());
+    }
+    let state = if state.as_deref() == Some("all") { "all" } else { "open" };
+    let fields = "number,title,url,state,author,assignees,labels,updatedAt,comments,body";
+    let out = gh(&root, &["issue", "list", "--state", state, "--limit", "50", "--json", fields]).await?;
+    serde_json::from_str(&out).map_err(|error| format!("Couldn't read gh output: {error}"))
+}
+
+/// Opens an issue and returns its URL.
+#[tauri::command]
+pub async fn panel_issue_create(root: String, title: String, body: String) -> Result<String, String> {
+    if title.trim().is_empty() {
+        return Err("Give the issue a title.".into());
+    }
+    let out = gh(&root, &["issue", "create", "--title", title.trim(), "--body", &body]).await?;
+    Ok(out.lines().rev().find(|line| line.starts_with("http")).unwrap_or_default().trim().to_string())
 }
 
 /// One pull request by URL, wherever it sits in the repo's history (the PR
@@ -151,6 +172,12 @@ pub struct GitFileChange {
     status: String,
     additions: u32,
     deletions: u32,
+    /// In the index, in the working tree, or (partly staged) both.
+    staged: bool,
+    unstaged: bool,
+    /// Where a renamed file was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -169,9 +196,11 @@ pub struct GitStatus {
 }
 
 fn git(root: &str, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
+    crate::system::command("git")
         .arg("-C")
         .arg(root)
+        // File names with accents come back as written, not as escapes.
+        .args(["-c", "core.quotepath=off"])
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
@@ -256,7 +285,10 @@ pub fn panel_git_status(root: String) -> Result<GitStatus, String> {
         }
         let code = &line[..2];
         let mut path = line[3..].to_string();
-        if let Some((_, to)) = path.split_once(" -> ") {
+        let mut old_path = None;
+        if let Some((from, to)) = path.clone().split_once(" -> ") {
+            let from = from.trim_matches('"');
+            old_path = Some(from.strip_prefix(prefix.as_str()).unwrap_or(from).to_string());
             path = to.to_string();
         }
         let path = path.trim_matches('"');
@@ -273,6 +305,9 @@ pub fn panel_git_status(root: String) -> Result<GitStatus, String> {
             status: status.to_string(),
             additions: 0,
             deletions: 0,
+            staged: !matches!(&code[..1], " " | "?"),
+            unstaged: &code[1..] != " ",
+            old_path,
         });
     }
 
@@ -398,7 +433,7 @@ fn parse_worktrees(out: &str) -> Vec<(String, String)> {
 fn other_worktrees(root: &str) -> Vec<WorktreeRef> {
     let top = git_ok(root, &["rev-parse", "--show-toplevel"]).map(|t| t.trim().to_string()).unwrap_or_default();
     let prefix = git_ok(root, &["rev-parse", "--show-prefix"]).map(|p| p.trim().trim_end_matches('/').to_string()).unwrap_or_default();
-    let canonical = |p: &str| std::fs::canonicalize(p).map(|c| c.to_string_lossy().to_string()).unwrap_or_else(|_| p.to_string());
+    let canonical = |p: &str| crate::system::real_path(p).map(|c| c.to_string_lossy().to_string()).unwrap_or_else(|_| p.to_string());
     let here = canonical(&top);
     parse_worktrees(&git_ok(root, &["worktree", "list", "--porcelain"]).unwrap_or_default())
         .into_iter()
@@ -508,7 +543,7 @@ fn clip_chars(text: String, limit: usize) -> String {
 }
 
 #[tauri::command(async)]
-pub fn panel_git_ship_info(root: String, limit: Option<usize>) -> Result<GitShipInfo, String> {
+pub fn panel_git_ship_info(root: String, limit: Option<usize>, staged_only: Option<bool>) -> Result<GitShipInfo, String> {
     let inside = git(&root, &["rev-parse", "--is-inside-work-tree"])?;
     if !inside.status.success() {
         return Err("Not a git repository.".to_string());
@@ -518,7 +553,8 @@ pub fn panel_git_ship_info(root: String, limit: Option<usize>) -> Result<GitShip
     let base = default_branch(&root);
     let status = git_ok(&root, &["status", "--short", "-uall"]).unwrap_or_default();
     let has_head = git_ok(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
-    let diff = if has_head { git_ok(&root, &["diff", "HEAD", "--stat=120"]).unwrap_or_default() + "\n" + &git_ok(&root, &["diff", "HEAD"]).unwrap_or_default() } else { String::new() };
+    let against = if staged_only.unwrap_or(false) { "--cached" } else { "HEAD" };
+    let diff = if has_head { git_ok(&root, &["diff", against, "--stat=120"]).unwrap_or_default() + "\n" + &git_ok(&root, &["diff", against]).unwrap_or_default() } else { String::new() };
     let commits = match (&base, &branch) {
         (Some(base), Some(branch)) if base != branch => {
             git_ok(&root, &["log", "--oneline", "--no-decorate", "-n", "30", &format!("origin/{base}..HEAD")]).unwrap_or_default()
@@ -529,20 +565,165 @@ pub fn panel_git_ship_info(root: String, limit: Option<usize>) -> Result<GitShip
     Ok(GitShipInfo { branch, default_branch: base, status, diff: clip_chars(diff, limit), commits, unpushed })
 }
 
-/// Stage everything and commit it. Returns the new commit's short hash.
+/// Commit and return the new commit's short hash. Everything, or with
+/// `staged_only` just what is staged.
 #[tauri::command(async)]
-pub fn panel_git_commit(root: String, message: String) -> Result<String, String> {
+pub fn panel_git_commit(root: String, message: String, staged_only: Option<bool>) -> Result<String, String> {
     let message = message.trim();
     if message.is_empty() {
         return Err("Write a commit message.".to_string());
     }
-    git_ok(&root, &["add", "-A"])?;
+    if !staged_only.unwrap_or(false) {
+        git_ok(&root, &["add", "-A"])?;
+    }
     let staged = git(&root, &["diff", "--cached", "--quiet"])?;
     if staged.status.success() {
         return Err("Nothing to commit.".to_string());
     }
     git_ok(&root, &["commit", "-m", message])?;
     git_ok(&root, &["rev-parse", "--short", "HEAD"]).map(|h| h.trim().to_string())
+}
+
+/// Paths from the panel are relative to the project and never leave it.
+fn project_paths(paths: &[String]) -> Result<Vec<&str>, String> {
+    if paths.is_empty() {
+        return Err("Pick a file first.".into());
+    }
+    paths
+        .iter()
+        .map(|path| {
+            let inside = !path.is_empty() && Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir));
+            if inside { Ok(path.as_str()) } else { Err(format!("{path} is outside this project.")) }
+        })
+        .collect()
+}
+
+/// Stage or unstage files.
+#[tauri::command(async)]
+pub fn panel_git_stage(root: String, paths: Vec<String>, staged: bool) -> Result<(), String> {
+    let paths = project_paths(&paths)?;
+    let has_head = git_ok(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
+    let mut args = match (staged, has_head) {
+        (true, _) => vec!["--literal-pathspecs", "add", "-A", "--"],
+        (false, true) => vec!["--literal-pathspecs", "reset", "-q", "HEAD", "--"],
+        // Nothing committed yet, so there is no version to reset to.
+        (false, false) => vec!["--literal-pathspecs", "rm", "-r", "-q", "--cached", "--"],
+    };
+    args.extend(paths);
+    git_ok(&root, &args).map(|_| ())
+}
+
+/// Put a file back to its last committed version. The version being thrown
+/// away goes to the Trash first, so it can be found again.
+#[tauri::command(async)]
+pub fn panel_git_discard(root: String, path: String, old_path: Option<String>) -> Result<(), String> {
+    discard(&root, &path, old_path.as_deref(), crate::trash)
+}
+
+fn discard(root: &str, path: &str, old_path: Option<&str>, keep: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    project_paths(&[path.to_string()])?;
+    let committed = |p: &str| git_ok(root, &["cat-file", "-e", &format!("HEAD:./{p}")]).is_ok();
+    let target = Path::new(root).join(path);
+    if target.symlink_metadata().is_ok() {
+        keep(&target)?;
+    }
+    let mut restore = Vec::new();
+    if committed(path) {
+        restore.push(path);
+    } else {
+        // New in the index: nothing to go back to.
+        let _ = git(root, &["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--", path]);
+    }
+    if let Some(old) = old_path.filter(|old| committed(old)) {
+        project_paths(&[old.to_string()])?;
+        restore.push(old);
+    }
+    if restore.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--"];
+    args.extend(restore);
+    git_ok(root, &args).map(|_| ())
+}
+
+/// Bring in what others pushed to this branch, when it needs no merge.
+#[tauri::command(async)]
+pub fn panel_git_pull(root: String) -> Result<(), String> {
+    git_ok(&root, &["pull", "--ff-only"]).map(|_| ()).map_err(|error| {
+        if error.contains("fast-forward") || error.contains("diverg") {
+            "This branch and its remote have both moved on. Ask an agent to merge or rebase them.".into()
+        } else {
+            error
+        }
+    })
+}
+
+/// What a review reads: a diff, and what it was compared with.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewDiff {
+    diff: String,
+    /// "HEAD", or the branch point on "origin/main".
+    base: String,
+    /// Shown to people: "main".
+    base_name: String,
+}
+
+/// Files whose diffs are noise in a review.
+const GENERATED: [&str; 7] = [
+    ":(exclude,glob)**/*.lock",
+    ":(exclude,glob)**/bun.lockb",
+    ":(exclude,glob)**/package-lock.json",
+    ":(exclude,glob)**/pnpm-lock.yaml",
+    ":(exclude,glob)**/*.min.js",
+    ":(exclude,glob)**/*.snap",
+    ":(exclude,glob)**/*.map",
+];
+const REVIEW_NEW_FILES: usize = 200;
+const REVIEW_FILE_BYTES: u64 = 300_000;
+
+/// `scope`: "uncommitted" (since the last commit) or "branch" (everything since
+/// this branch left the default one, uncommitted work included).
+#[tauri::command(async)]
+pub fn panel_git_review_diff(root: String, scope: String) -> Result<ReviewDiff, String> {
+    let inside = git(&root, &["rev-parse", "--is-inside-work-tree"])?;
+    if !inside.status.success() {
+        return Err("Not a git repository.".into());
+    }
+    let has_head = git_ok(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
+    // The empty tree: before the first commit, everything is new.
+    let (base, base_name) = if !has_head {
+        ("4b825dc642cb6eb9a060e54bf8d69288fbee4904".to_string(), "nothing committed yet".to_string())
+    } else if scope == "branch" {
+        let name = default_branch(&root).ok_or("Can't tell which branch this one started from. Review the uncommitted changes instead.")?;
+        let point = git_ok(&root, &["merge-base", &format!("origin/{name}"), "HEAD"])?;
+        (point.trim().to_string(), name)
+    } else {
+        ("HEAD".to_string(), "the last commit".to_string())
+    };
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--relative", base.as_str(), "--", "."];
+    args.extend(GENERATED);
+    let mut diff = git_ok(&root, &args)?;
+    let mut listing = vec!["ls-files", "--others", "--exclude-standard", "--", "."];
+    listing.extend(GENERATED);
+    for path in git_ok(&root, &listing)?.lines().take(REVIEW_NEW_FILES) {
+        let path = path.trim_matches('"');
+        let small = std::fs::metadata(Path::new(&root).join(path)).is_ok_and(|meta| meta.len() <= REVIEW_FILE_BYTES);
+        if small {
+            // Exits 1 when the files differ, which is the point.
+            diff.push_str(&stdout(&git(&root, &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", path])?));
+        }
+    }
+    Ok(ReviewDiff { diff, base, base_name })
+}
+
+/// A pull request's diff, without checking it out.
+#[tauri::command]
+pub async fn panel_pr_diff(root: String, number: u32) -> Result<String, String> {
+    if other_host(&root).is_some() {
+        return Err("AI review reads pull requests from GitHub. Check the branch out and review it here instead.".into());
+    }
+    gh(&root, &["pr", "diff", &number.to_string(), "--color", "never"]).await
 }
 
 /// Open a pull request for the current branch with the GitHub CLI. Returns its
@@ -912,9 +1093,9 @@ pub fn pty_spawn(
         })
         .map_err(|error| format!("Could not open a terminal: {error}"))?;
 
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let (shell, args) = crate::system::terminal_shell();
     let mut cmd = CommandBuilder::new(&shell);
-    cmd.arg("-l");
+    cmd.args(args);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     for (name, value) in allowed_env(env) {
@@ -1075,16 +1256,72 @@ mod tests {
 
         std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(dir.join("new.txt"), "hi\n").unwrap();
-        let info = panel_git_ship_info(root.clone(), None).unwrap();
+        let info = panel_git_ship_info(root.clone(), None, None).unwrap();
         assert_eq!(info.branch.as_deref(), Some("main"));
         assert!(info.status.contains("new.txt"));
         assert!(info.diff.contains("+two"));
 
-        let hash = panel_git_commit(root.clone(), "Add two".into()).unwrap();
+        let hash = panel_git_commit(root.clone(), "Add two".into(), None).unwrap();
         assert!(!hash.is_empty());
         assert!(git_ok(&root, &["status", "--porcelain"]).unwrap().trim().is_empty());
-        assert_eq!(panel_git_commit(root.clone(), "Again".into()).unwrap_err(), "Nothing to commit.");
-        assert!(panel_git_commit(root, "  ".into()).is_err());
+        assert_eq!(panel_git_commit(root.clone(), "Again".into(), None).unwrap_err(), "Nothing to commit.");
+        assert!(panel_git_commit(root, "  ".into(), None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stages_discards_and_commits_by_file() {
+        let dir = std::env::temp_dir().join(format!("kontinue-stage-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        let kept = dir.join("kept");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        let root = repo.to_string_lossy().to_string();
+        git_ok(&root, &["init", "-q", "-b", "main"]).unwrap();
+        git_ok(&root, &["config", "user.email", "t@example.com"]).unwrap();
+        git_ok(&root, &["config", "user.name", "Test"]).unwrap();
+        std::fs::write(repo.join("src/a.txt"), "one\n").unwrap();
+        // Before the first commit, everything is new, and unstaging still works.
+        panel_git_stage(root.clone(), vec!["src/a.txt".into()], true).unwrap();
+        panel_git_stage(root.clone(), vec!["src/a.txt".into()], false).unwrap();
+        assert!(panel_git_review_diff(root.clone(), "uncommitted".into()).unwrap().diff.contains("+one"));
+        git_ok(&root, &["add", "-A"]).unwrap();
+        git_ok(&root, &["commit", "-q", "-m", "first"]).unwrap();
+
+        std::fs::write(repo.join("src/a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(repo.join("café [1].txt"), "new\n").unwrap();
+        std::fs::write(repo.join("bun.lock"), "noise\n").unwrap();
+        let state = |root: &str| -> Vec<(String, bool, bool)> {
+            panel_git_status(root.to_string()).unwrap().files.into_iter().map(|f| (f.path, f.staged, f.unstaged)).collect()
+        };
+        assert!(state(&root).contains(&("café [1].txt".into(), false, true)));
+        let review = panel_git_review_diff(root.clone(), "uncommitted".into()).unwrap();
+        assert!(review.diff.contains("+two") && review.diff.contains("+new") && !review.diff.contains("noise"));
+
+        // Only what is staged is committed.
+        panel_git_stage(root.clone(), vec!["café [1].txt".into()], true).unwrap();
+        assert!(state(&root).contains(&("café [1].txt".into(), true, false)));
+        panel_git_commit(root.clone(), "Add a file".into(), Some(true)).unwrap();
+        assert!(state(&root).contains(&("src/a.txt".into(), false, true)));
+
+        // Discarding keeps the thrown-away version.
+        let keep = |path: &Path| std::fs::rename(path, kept.join(path.file_name().unwrap())).map_err(|e| e.to_string());
+        discard(&root, "src/a.txt", None, keep).unwrap();
+        discard(&root, "bun.lock", None, keep).unwrap();
+        assert_eq!(std::fs::read_to_string(repo.join("src/a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(kept.join("a.txt")).unwrap(), "one\ntwo\n");
+        assert!(state(&root).is_empty());
+
+        // A rename goes back to its old name.
+        git_ok(&root, &["mv", "src/a.txt", "src/b.txt"]).unwrap();
+        let renamed = panel_git_status(root.clone()).unwrap().files.remove(0);
+        assert_eq!(renamed.old_path.as_deref(), Some("src/a.txt"));
+        discard(&root, "src/b.txt", Some("src/a.txt"), keep).unwrap();
+        assert!(repo.join("src/a.txt").is_file() && !repo.join("src/b.txt").exists());
+
+        assert!(panel_git_stage(root.clone(), vec!["../x".into()], true).is_err());
+        assert!(discard(&root, "/etc/hosts", None, keep).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1121,7 +1358,7 @@ mod tests {
 
         // Asking for that branch's worktree again reuses it.
         let again = panel_git_worktree_add(root.clone(), "feature".into(), Some(false), Some(base_dir), None).unwrap();
-        assert_eq!(std::fs::canonicalize(&again).unwrap(), std::fs::canonicalize(&tree).unwrap());
+        assert_eq!(crate::system::real_path(&again).unwrap(), crate::system::real_path(&tree).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

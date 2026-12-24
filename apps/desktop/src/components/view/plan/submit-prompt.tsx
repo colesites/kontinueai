@@ -2,7 +2,7 @@
 // turn: slash commands, attachments, the Kode agent or a CLI agent, saving the
 // messages, usage limits and failures.
 
-import { recordTurnCheckpoint } from "@/lib/kode-checkpoints";
+import { recordTurnChanges, recordTurnCheckpoint } from "@/lib/kode-checkpoints";
 import { isAllowedByRule } from "@/lib/kode-permissions";
 import { buildMemoryTool } from "@/lib/kode-memory";
 import { buildPersonalContext } from "@/lib/kode-personal";
@@ -14,8 +14,7 @@ import { CHAT_APPROVABLE_TOOLS } from "@/components/chat/KodeComposerPrompt";
 import { getSettings, useAppSettings } from "@/lib/app-settings";
 import { getScopedSettings } from "@/lib/kode-scoped-settings";
 import { moveChatPrefs, setChatPrefs, useChatPrefs } from "@/lib/kode-chat-prefs";
-import { getModelControls, rememberModelEfforts, rememberModelWindow } from "@/lib/model-controls";
-import { effortFor } from "@/components/chat/KodeReasoningPopover";
+import { effortFor, getModelControls, rememberModelEfforts, rememberModelWindow } from "@/lib/model-controls";
 import { api } from "@/lib/convex-api";
 import { draftChatTitle, needsDraftTitle, quickTitle } from "@/lib/kode-chat-title";
 import { getModelName, KodeLimitError, type ChatMessage } from "./messages";
@@ -32,6 +31,7 @@ import { hasHooks, runHooks } from "@/lib/kode-hooks";
 import type { KodeExtraTool } from "@/lib/kode-agent";
 import type { KodeContentPart, KodeToolDefinition } from "@/lib/kode-chat";
 import { createDeltaBatcher, liveModes, runAborts, useRunSlot } from "@/lib/kode-run-state";
+import { addSteering, steeringSlot, HAND_OVER_NOTE, markHandedOver, MID_TURN_NOTE, runSteers, type RunSteer, type SteerMessage, takeHandedOver, takeSteering } from "@/lib/kode-steer";
 import { interruptedReply } from "@/lib/kode-turn-notes";
 import { clearCheckpoint } from "@/lib/kode-turn-checkpoint";
 import { recordChatContextUsage } from "@/lib/kode-context-usage";
@@ -68,7 +68,8 @@ import { condenseSteps, withSteps } from "@/lib/kode-steps";
 import { clearInterruptedTurn, getInterruptedTurn, interruptedTurnNote, ledgerFromSteps, recordInterruptedTurn } from "@/lib/kode-tool-ledger";
 import { buildSubagentTool } from "@/lib/kode-fanout";
 import { formatEditorContext, getEditorContext } from "@/lib/editor-context";
-import { annotationTitle, formatAnnotations, type KodeAnnotation } from "@/lib/kode-annotations";
+import { finishSetup } from "@/lib/kode-worktree-setup";
+import { annotationPictures, formatAnnotations, NOTES_ONLY, notesText, type KodeAnnotation } from "@/lib/kode-annotations";
 import { saveAttachmentsToProject, savedAttachmentsNote } from "@/lib/kode-attachments";
 import { schedulePrompt, RESET_BUFFER_MS } from "@/lib/kode-schedule";
 
@@ -78,7 +79,7 @@ import type { KodeEffort, KodePlan } from "@repo/ai/lib/kode";
 import type { AnyModelOption } from "@/components/chat/ModelPickerPopover";
 import type { Handoff } from "@/lib/kode-handoff";
 import { scanSecrets } from "@/lib/kode-secrets";
-import { DRAFT_KEY, pendingSlot } from "./run-state";
+import { DRAFT_KEY, pendingSlot, queuedSlot } from "./run-state";
 
 /** Sent when a turn that stopped on a usage limit carries on (its message
  *  and partial reply are already in the chat). */
@@ -268,7 +269,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
           if (triageModel) {
             setPendingByChat((current) => ({
               ...current,
-              [key]: [...(current[key] ?? []), { id: `notice-${Date.now()}`, role: "assistant", content: `Turned on ${ready.label} in Settings → Providers to run triage.`, modelId: selectedModelId, createdAt: Date.now(), status: "complete", notice: true }],
+              [key]: [...(current[key] ?? []), { id: `notice-${Date.now()}`, role: "assistant", content: `Turned on ${ready.label} in Settings, Agents to run triage.`, modelId: selectedModelId, createdAt: Date.now(), status: "complete", notice: true }],
             }));
           }
         }
@@ -276,7 +277,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
       if (!triageModel) {
         setPendingByChat((current) => ({
           ...current,
-          [key]: [...(current[key] ?? []), { id: `notice-${Date.now()}`, role: "assistant", content: "Triage runs on Claude Code or Codex. Turn one on in Settings → Providers and sign in, then try /triage again.", modelId: selectedModelId, createdAt: Date.now(), status: "complete", notice: true }],
+          [key]: [...(current[key] ?? []), { id: `notice-${Date.now()}`, role: "assistant", content: "Triage runs on Claude Code or Codex. Turn one on in Settings, Agents and sign in, then try /triage again.", modelId: selectedModelId, createdAt: Date.now(), status: "complete", notice: true }],
         }));
         return;
       }
@@ -292,58 +293,61 @@ export function createSubmitPrompt(deps: SubmitDeps) {
 
     // Build what the model receives vs what we display/persist. The model gets
     // full file text + images (multimodal); the bubble shows a compact note.
-    const imageAtts = (attachments ?? []).filter(
-      (a) => a.mediaType.startsWith("image/") && a.url,
-    );
-    const fileAtts = (attachments ?? []).filter((a) => a.text);
-    const fileBlocks = fileAtts
-      .map(
-        (a) => `\n\n[Attached file: ${a.filename}]\n\`\`\`\n${a.text}\n\`\`\``,
-      )
-      .join("");
-    // Expand a leading `/command` or `/skill` into the model's prompt; the bubble
-    // still shows what the user typed.
-    const expandedText = expandSlashPrompt(text, skills);
-    // Attachments are also saved into the project (.kode/attachments) so CLI
-    // agents can open images by path and any agent can reuse the files.
-    const savedFiles =
-      projectRoot && attachments?.length
-        ? await saveAttachmentsToProject(projectRoot, attachments)
-        : [];
+    const compose = async (text: string, attached: StagedAttachment[] | undefined, annotations: KodeAnnotation[], prefix: string) => {
+      const attachments: StagedAttachment[] = [...(attached ?? []), ...annotationPictures(annotations)];
+      const imageAtts = (attachments ?? []).filter(
+        (a) => a.mediaType.startsWith("image/") && a.url,
+      );
+      const fileAtts = (attachments ?? []).filter((a) => a.text);
+      const fileBlocks = fileAtts
+        .map(
+          (a) => `\n\n[Attached file: ${a.filename}]\n\`\`\`\n${a.text}\n\`\`\``,
+        )
+        .join("");
+      // Expand a leading `/command` or `/skill` into the model's prompt; the bubble
+      // still shows what the user typed.
+      const expandedText = expandSlashPrompt(text, skills);
+      // Attachments are also saved into the project (.kode/attachments) so CLI
+      // agents can open images by path and any agent can reuse the files.
+      const savedFiles =
+        projectRoot && attachments?.length
+          ? await saveAttachmentsToProject(projectRoot, attachments)
+          : [];
+      // What's open in the file editor (and any selection) rides along so the
+      // agent can act on "this file" / "this function".
+      const editorNote = formatEditorContext(getEditorContext(projectRoot));
+      const modelText = `${prefix}${expandedText}${fileBlocks}${savedAttachmentsNote(savedFiles)}${formatAnnotations(annotations)}${editorNote}`;
+      const noteLine = notesText(annotations);
+      // Images saved in the project show in the bubble (and open full size).
+      const imageBlocks = savedFiles
+        .filter((file) => file.mediaType.startsWith("image/"))
+        .map((file) => `\n\n\`\`\`kode-image\n${JSON.stringify({ path: file.path, mediaType: file.mediaType, root: projectRoot })}\n\`\`\``)
+        .join("");
+      const displayText = `${
+        attachments?.length
+          ? `${text}\n\n[Attached: ${attachments.map((a) => a.filename ?? "file").join(", ")}]`
+          : text
+      }${noteLine}${imageBlocks}`;
+      const userContent: KodeContentPart[] | undefined =
+        imageAtts.length > 0
+          ? [
+              { type: "text", text: modelText },
+              ...imageAtts.map((a) => ({
+                type: "image_url" as const,
+                image_url: { url: a.url as string },
+              })),
+            ]
+          : undefined;
+      return { imageAtts, savedFiles, modelText, displayText, userContent };
+    };
     // The last turn stopped mid-way: tell this turn what its tools really did.
     const interruptedTurn = getInterruptedTurn(activeChatId);
     const interruptedPrefix = interruptedTurn ? `${interruptedTurnNote(interruptedTurn)}\n\n---\n\n` : "";
-    // What's open in the file editor (and any selection) rides along so the
-    // agent can act on "this file" / "this function".
-    const editorNote = formatEditorContext(getEditorContext(projectRoot));
-    const modelText = `${interruptedPrefix}${expandedText}${fileBlocks}${savedAttachmentsNote(savedFiles)}${formatAnnotations(annotations)}${editorNote}`;
+    const handOverPrefix = takeHandedOver(activeChatId ?? DRAFT_KEY) ? `${HAND_OVER_NOTE}\n\n` : "";
+    const { imageAtts, savedFiles, displayText, userContent, ...made } = await compose(text, attachments, annotations, `${interruptedPrefix}${handOverPrefix}`);
+    let modelText = made.modelText;
     // Steps of this turn, kept for the ledger if the turn doesn't finish.
     const turnSteps = new Map<string, KodeToolStep>();
-    const noteLine = annotations.length
-      ? `\n\n[${annotations.length} annotation${annotations.length === 1 ? "" : "s"}: ${annotations
-          .map((a) => a.note.trim() || annotationTitle(a))
-          .join("; ")}]`
-      : "";
-    // Images saved in the project show in the bubble (and open full size).
-    const imageBlocks = savedFiles
-      .filter((file) => file.mediaType.startsWith("image/"))
-      .map((file) => `\n\n\`\`\`kode-image\n${JSON.stringify({ path: file.path, mediaType: file.mediaType, root: projectRoot })}\n\`\`\``)
-      .join("");
-    const displayText = `${
-      attachments?.length
-        ? `${text}\n\n[Attached: ${attachments.map((a) => a.filename ?? "file").join(", ")}]`
-        : text
-    }${noteLine}${imageBlocks}`;
-    const userContent: KodeContentPart[] | undefined =
-      imageAtts.length > 0
-        ? [
-            { type: "text", text: modelText },
-            ...imageAtts.map((a) => ({
-              type: "image_url" as const,
-              image_url: { url: a.url as string },
-            })),
-          ]
-        : undefined;
 
     const now = Date.now();
     const userMessage: ChatMessage = {
@@ -368,7 +372,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
             id: `assistant-${now}`,
             role: "assistant",
             content:
-              "This provider was removed. Pick another model, or add it again in Settings → Providers.",
+              "This provider was removed. Pick another model, or add it again in Settings, Agents.",
             modelId,
             status: "error",
           },
@@ -446,6 +450,99 @@ export function createSubmitPrompt(deps: SubmitDeps) {
     let chatId = activeChatId;
     // Applies streamed text that is still batched (set once streaming starts).
     let flushStream = () => {};
+    // The bubble the reply is streaming into. A message sent mid-turn ends it
+    // and starts another below that message.
+    let replyId = thinkingMessage.id;
+    const replyItem = () => (pendingSlot.get()[runKey] ?? []).find((item) => item.id === replyId);
+    /** Records saved for parts of the turn that are already finished. */
+    let savedParts = 0;
+    let splits: Promise<void> = Promise.resolve();
+    /** The message the work since then is answering, for the list of changed files. */
+    let changesSince: string | null = null;
+    const checkpoint = async (id: string | null, root: string | null) => {
+      const before = changesSince;
+      changesSince = id;
+      if (before) await recordTurnChanges(before);
+      await recordTurnCheckpoint(id, root);
+    };
+    const onPickedUp = (message: SteerMessage, shown: string) => {
+      flushStream();
+      const done = replyItem();
+      const steps = [...turnSteps.values()];
+      turnSteps.clear();
+      const at = Date.now();
+      const user: ChatMessage = { id: `user-${message.id}`, role: "user", content: shown, modelId, createdAt: at };
+      const reply: ChatMessage = { ...thinkingMessage, id: `assistant-${message.id}`, createdAt: at };
+      const finishedId = replyId;
+      const hasReply = Boolean(done?.content.trim()) || steps.length > 0;
+      replyId = reply.id;
+      runItemIds.add(user.id).add(reply.id);
+      setPendingByChat((current) => ({
+        ...current,
+        [runKey]: [
+          ...(current[runKey] ?? []).filter((item) => item.id !== finishedId || hasReply).map((item) => (item.id === finishedId ? { ...item, status: "complete" as const } : item)),
+          user,
+          reply,
+        ],
+      }));
+      const markSaved = (id: string) =>
+        setPendingByChat((current) => ({
+          ...current,
+          [runKey]: (current[runKey] ?? []).map((item) => (item.id === id ? { ...item, saved: true } : item)),
+        }));
+      // In order, and before the rest of the turn is saved.
+      splits = splits.then(async () => {
+        if (!chatId) return;
+        if (!userMessageId) {
+          userMessageId = await addMessageRecord({ chatId, role: "user", content: displayText, model: modelId });
+          markSaved(userMessage.id);
+        }
+        if (hasReply) {
+          await addMessageRecord({ chatId, role: "assistant", content: withSteps(done?.content.trim() ?? "", steps), model: modelId });
+          savedParts += 1;
+          markSaved(finishedId);
+          linkPrsOfTurn(chatId, steps, done?.content ?? "");
+        }
+        const id = await addMessageRecord({ chatId, role: "user", content: shown, model: modelId });
+        savedParts += 1;
+        markSaved(user.id);
+        void checkpoint(id, projectRoot);
+      });
+      splits.catch(() => {});
+    };
+    /** What the last part says: after a split, only what came since. */
+    const lastPart = (whole: string) => {
+      flushStream();
+      return replyId === thinkingMessage.id ? whole : (replyItem()?.content.trim() ?? "");
+    };
+
+    // "Send now": messages for this turn while it runs (lib/kode-steer.ts).
+    let forward: ((message: SteerMessage) => Promise<void>) | null = null;
+    let yielding = false;
+    const stepRunning = () => [...turnSteps.values()].some((step) => step.state === "running" || step.state.startsWith("pending"));
+    const steer: RunSteer = {
+      modelId,
+      send: (message) => {
+        addSteering(runKey, message);
+        void forward?.(message);
+      },
+      handOver: () => {
+        yielding = true;
+      },
+    };
+    const steerContents = new Map<string, { shown: string; content: string | KodeContentPart[] }>();
+    const composeSteer = async (message: SteerMessage) => {
+      const made = await compose(message.text || NOTES_ONLY, message.attachments, message.annotations, `${MID_TURN_NOTE}\n\n`);
+      steerContents.set(message.id, { shown: made.displayText, content: made.userContent ?? made.modelText });
+      return made;
+    };
+    const pickedUp = (id: string) => {
+      const [message] = takeSteering(runKey, [id]);
+      const made = steerContents.get(id);
+      if (message && made) onPickedUp(message, made.shown);
+      return made;
+    };
+    runSteers.set(key, steer);
     // Your message is saved as soon as the chat exists, not when the reply
     // ends, so quitting or a crash mid-turn never loses what you asked.
     let userMessageId: string | null = null;
@@ -502,6 +599,9 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         // the Stop button (which looks up by the now-active chat id) finds it.
         abortByChat.current.delete(key);
         abortByChat.current.set(newId, abortController);
+        runSteers.delete(key);
+        runSteers.set(newId, steer);
+        for (const message of takeSteering(key)) addSteering(newId, message);
         liveModes.set(newId, liveModes.get(key) ?? activeMode);
         runKey = newId;
       }
@@ -509,12 +609,11 @@ export function createSubmitPrompt(deps: SubmitDeps) {
 
       // Live-update the in-flight assistant bubble as reasoning/content tokens
       // stream in, so the chain-of-thought fills in progressively.
-      const assistantId = thinkingMessage.id;
       const streamed = createDeltaBatcher<"reasoning" | "content">((field, text) =>
         setPendingByChat((current) => ({
           ...current,
           [runKey]: (current[runKey] ?? []).map((item) =>
-            item.id === assistantId
+            item.id === replyId
               ? { ...item, [field]: (item[field] ?? "") + text }
               : item,
           ),
@@ -536,7 +635,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         setPendingByChat((current) => ({
           ...current,
           [runKey]: (current[runKey] ?? []).map((item) => {
-            if (item.id !== assistantId) return item;
+            if (item.id !== replyId) return item;
             const steps = item.toolSteps ?? [];
             const idx = steps.findIndex((s) => s.id === step.id);
             const nextSteps =
@@ -549,6 +648,12 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         // Mirror pending questions into the cross-project runtime so the sidebar
         // can surface "needs you" and answer it remotely.
         runtime.syncStep(runKey, step);
+        // A message is waiting that this turn can't read itself: hand over
+        // between steps, never in the middle of one or of a sentence.
+        if (yielding && step.state !== "running" && !stepRunning() && !abortController.signal.aborted) {
+          markHandedOver(runKey);
+          abortController.abort();
+        }
       };
 
       // The model's latest plan/todos this turn (live in the bubble + persisted).
@@ -558,10 +663,17 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         setPendingByChat((current) => ({
           ...current,
           [runKey]: (current[runKey] ?? []).map((item) =>
-            item.id === assistantId ? { ...item, toolTodos: todos } : item,
+            item.id === replyId ? { ...item, toolTodos: todos } : item,
           ),
         }));
       };
+
+      // A new worktree is still installing: the agent starts once that is done.
+      const setupNote = await finishSetup(projectRoot, upsertToolStep, abortController.signal);
+      if (setupNote) {
+        modelText = `${setupNote}${modelText}`;
+        if (userContent?.[0]?.type === "text") userContent[0].text = modelText;
+      }
 
       // Your-subscription turn: run the local Claude Code / Codex CLI. Never
       // touches the Kontinue server and is not counted in Kode usage.
@@ -578,7 +690,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         );
         if (versionIssue) {
           throw new Error(
-            `${versionIssue} Use Update in Settings → Providers, or pick one of Kode's models.`,
+            `${versionIssue} Use Update in Settings, Agents, or pick one of Kode's models.`,
           );
         }
         const cliChatId = chatId;
@@ -633,7 +745,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         const steps = new Map<string, KodeToolStep>();
         const notices: string[] = [];
         // Files as they are before this turn, for "Rewind chat and code".
-        await recordTurnCheckpoint(userMessageId, cliRoot);
+        await checkpoint(userMessageId, cliRoot);
         const result = await runCliTurn({
           instance: cliProvider,
           root: cliRoot,
@@ -651,6 +763,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
           // A main agent can save memories through Kontinue's MCP server.
           personalContext: await buildPersonalContext({
             root: cliRoot,
+            chatId: cliChatId ?? null,
             temporary: chatTemporary,
             includeProjectInstructions: false,
             canSaveMemory: !!cliChatId,
@@ -670,8 +783,18 @@ export function createSubmitPrompt(deps: SubmitDeps) {
             return effortFor(controls.efforts, chatReasoning as KodeEffort);
           })(),
           signal: abortController.signal,
+          onReady: (send) => {
+            forward = async (message) => {
+              const { modelText } = await composeSteer(message);
+              if (!(await send(message.id, modelText))) steer.handOver();
+            };
+            for (const message of steeringSlot.get()[runKey] ?? []) void forward(message);
+          },
           onEvent: (event) => {
             switch (event.type) {
+              case "steered":
+                pickedUp(event.id);
+                break;
               case "efforts":
                 rememberModelEfforts(modelId, event.levels);
                 break;
@@ -700,7 +823,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
                 break;
               case "toolStart":
               case "toolEnd": {
-                const step = cliToolStep(event, steps.get(event.id));
+                const step = cliToolStep(event, steps.get(event.id), cliRoot);
                 steps.set(event.id, step);
                 upsertToolStep(step);
                 break;
@@ -714,6 +837,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
             }
           },
         });
+        await splits;
         if (result.sessionId)
           saveCliSession(cliChatId, cliProvider.id, result.sessionId);
         // The turn just went into the source thread too. Move the import's
@@ -727,7 +851,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
                 saveImportContext(
                   resolveConflict(anchored, "reanchor", {
                     session,
-                    chatMessageCount: (anchored.chatMessageCount ?? anchored.syncedMessageCount ?? anchored.messageCount) + 2,
+                    chatMessageCount: (anchored.chatMessageCount ?? anchored.syncedMessageCount ?? anchored.messageCount) + 2 + savedParts,
                   }),
                 ),
               )
@@ -746,9 +870,9 @@ export function createSubmitPrompt(deps: SubmitDeps) {
             );
           const badModel = /model/i.test(result.error);
           const hint = signedOut
-            ? `Sign in from Settings → Providers → ${cliProvider.label}${cliLoginCommand(cliProvider) ? ` (or run \`${cliLoginCommand(cliProvider)}\` in a terminal)` : ""}, then send again.`
+            ? `Sign in from Settings, Agents, ${cliProvider.label}${cliLoginCommand(cliProvider) ? ` (or run \`${cliLoginCommand(cliProvider)}\` in a terminal)` : ""}, then send again.`
             : badModel
-              ? `${cliProvider.label} could not use ${getModelName(modelId)}. It may be too old (use Update in Settings → Providers) or your plan may not include this model.`
+              ? `${cliProvider.label} could not use ${getModelName(modelId)}. It may be too old (use Update in Settings, Agents) or your plan may not include this model.`
               : "";
           throw new Error(hint ? `${result.error}\n\n${hint}` : result.error);
         }
@@ -757,7 +881,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
           ? `\n\n> ${notices.join("\n> ")}`
           : "";
         const content =
-          (result.text.trim() + noticeText).trim() ||
+          (lastPart(result.text.trim()) + noticeText).trim() ||
           (result.stopped ? "_Stopped._" : "");
         if (!userMessageId) {
           await addMessageRecord({ chatId, role: "user", content: displayText, model: modelId });
@@ -840,14 +964,17 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         : null;
 
       // Files as they are before this turn, for "Rewind chat and code".
-      await recordTurnCheckpoint(userMessageId, projectRoot);
+      await checkpoint(userMessageId, projectRoot);
       // Project instructions, personalization and memory (kode-personal.ts).
       const personalContext = await buildPersonalContext({
         root: projectRoot,
+        chatId,
         temporary: chatTemporary,
         includeProjectInstructions: true,
         canSaveMemory: !!projectRoot,
       });
+      forward = async (message) => void (await composeSteer(message));
+      for (const message of steeringSlot.get()[runKey] ?? []) void forward(message);
       const response = await runKodeAgent({
         // Background tasks the agent starts are listed under this chat.
         chatId: runKey === DRAFT_KEY ? null : runKey,
@@ -860,6 +987,10 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         mode: activeMode,
         contextBudget: window,
         // Changing the mode in the picker applies from the next step.
+        takeSteered: () => {
+          const ready = (steeringSlot.get()[runKey] ?? []).filter((message) => steerContents.has(message.id));
+          return ready.map((message) => pickedUp(message.id)?.content ?? message.text);
+        },
         getMode: () => (liveModes.get(runKey) as KodeAgentMode | undefined) ?? activeMode,
         projectRoot,
         extraSystemContext:
@@ -958,6 +1089,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         void runHooks(plugins, "Stop", { cwd: projectRoot, sessionId: hookSession });
       }
 
+      await splits;
       if (chatId && response.loadedSkills.length > 0) {
         setActiveSkills(chatId, response.loadedSkills);
       }
@@ -970,7 +1102,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
       await addMessageRecord({
         chatId,
         role: "assistant",
-        content: withSteps(response.content, [...turnSteps.values()]),
+        content: withSteps(lastPart(response.content), [...turnSteps.values()]),
         model: modelId,
         // Whole-turn token cost (summed across all agent iterations) — meters the
         // user's general daily + weekly token budget.
@@ -986,6 +1118,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
       dropRunItems(runKey);
     } catch (error) {
       flushStream();
+      await splits.catch(() => {});
       const message =
         error instanceof Error
           ? error.message
@@ -1013,7 +1146,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         ({ resetAt, text: LIMIT_CONTINUE_PROMPT, modelId, mode: activeMode }) satisfies NonNullable<ChatMessage["limit"]>;
       if (chatId && runKey !== DRAFT_KEY) {
         const live = pendingSlot.get()[runKey] ?? [];
-        const reply = live.find((item) => item.id === thinkingMessage.id);
+        const reply = live.find((item) => item.id === replyId);
         const todos = reply?.toolTodos ?? [];
         try {
           if (!userMessageId) await addMessageRecord({ chatId, role: "user", content: displayText, model: modelId });
@@ -1040,6 +1173,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
             [runKey]: [
               {
                 ...thinkingMessage,
+                id: replyId,
                 content: cleanLimitMarker(message),
                 toolSteps: undefined,
                 status: "error",
@@ -1059,7 +1193,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
       setPendingByChat((current) => ({
         ...current,
         [runKey]: (current[runKey] ?? []).map((item) =>
-          item.id === thinkingMessage.id
+          item.id === replyId
             ? {
                 ...item,
                 content: cleanLimitMarker(message),
@@ -1078,8 +1212,16 @@ export function createSubmitPrompt(deps: SubmitDeps) {
       if (limit) scheduleLimitResume(runKey, limit.resetAt, userMessageId ? LIMIT_CONTINUE_PROMPT : text, userMessageId ? undefined : attachments);
       notifyRunEvent({ chatId: runKey === DRAFT_KEY ? null : runKey, kind: limit ? "limit" : "failed", detail: cleanLimitMarker(message).slice(0, 140) });
     } finally {
+      // Sent too late for this turn, or to an agent that can't read messages
+      // mid-turn: they go out as the next message.
+      const late = takeSteering(runKey);
+      if (late.length) {
+        queuedSlot.set((current) => ({ ...current, [runKey]: [...late.map((message) => ({ ...message, modelId })), ...(current[runKey] ?? [])] }));
+      }
+      if (runSteers.get(runKey) === steer) runSteers.delete(runKey);
       // The turn is saved (or kept on screen): drop its checkpoint.
       clearCheckpoint(runKey);
+      void recordTurnChanges(changesSince);
       setSendingChats((current) => ({ ...current, [runKey]: false }));
       setCompactingChats((current) => ({ ...current, [runKey]: false }));
       abortByChat.current.delete(runKey);

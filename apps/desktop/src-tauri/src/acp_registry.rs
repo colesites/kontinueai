@@ -233,7 +233,7 @@ pub(super) fn repair_macos_par_signature(binary: &Path) {
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     {
         if binary.extension().is_some_and(|e| e == "par") && managed_id(binary).is_some() && binary.is_file() {
-            let info = std::process::Command::new("codesign")
+            let info = crate::system::command("codesign")
                 .args(["-d", "-v"])
                 .arg(binary)
                 .output();
@@ -241,7 +241,7 @@ pub(super) fn repair_macos_par_signature(binary: &Path) {
                 .map(|out| String::from_utf8_lossy(&out.stderr).contains("(runtime)"))
                 .unwrap_or(false);
             if hardened {
-                let _ = std::process::Command::new("codesign")
+                let _ = crate::system::command("codesign")
                     .args(["--force", "--sign", "-"])
                     .arg(binary)
                     .status();
@@ -259,7 +259,7 @@ fn unpack(archive: &Path, out: &Path, cmd: &str) -> Result<(), String> {
         let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("Could not open the archive: {e}"))?;
         zip.extract(out).map_err(|e| format!("Could not unpack the archive: {e}"))
     } else if [".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".tar"].iter().any(|ext| name.ends_with(ext)) {
-        let status = std::process::Command::new("tar")
+        let status = crate::system::command("tar")
             .arg("-xf")
             .arg(archive)
             .arg("-C")

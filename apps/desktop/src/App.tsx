@@ -1,10 +1,16 @@
 import { useAuth } from "@clerk/clerk-react";
 import { useConvexAuth, useConvexConnectionState, useQuery } from "convex/react";
+import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStableUserId } from "@/hooks/use-stable-user-id";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import ViewLayout from "@/components/layout/view-layout";
+import { AppRail } from "@/components/layout/AppRail";
 import LeftSidebar from "@/components/layout/sidebar/LeftSidebar";
+import { ImportDialog } from "@/components/import/ImportDialog";
+import { GettingStarted } from "@/components/getting-started/GettingStarted";
+import { StatusBar } from "@/components/layout/StatusBar";
+import { WindowControls } from "@/components/layout/WindowControls";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { AuthProviders } from "@/components/auth/AuthProviders";
 import { AuthScreen } from "@/components/auth/AuthScreen";
@@ -13,6 +19,7 @@ import { useResolvedPlanTier } from "@/hooks/use-plan-tier";
 import { api } from "@/lib/convex-api";
 import { isAccountStartupReady } from "@/lib/startup-readiness";
 import { KodeWorkspaceProvider, useKodeWorkspace } from "@/lib/kode-workspace";
+import { openImport } from "@/lib/import-dialog";
 import { useKeybinding } from "@/lib/kode-keybindings";
 import { KodeAgentRuntimeProvider } from "@/lib/kode-agent-runtime";
 import { SettingsView } from "@/components/settings/SettingsView";
@@ -33,15 +40,15 @@ function removeSplash() {
 function StartupFailure({ signIn }: { signIn?: boolean }) {
   return (
     <main className="grid min-h-screen place-items-center bg-background p-6 text-foreground">
-      <section role="alert" className="max-w-lg rounded-xl border border-border bg-card p-6 shadow-xl">
-        <h1 className="text-lg font-semibold">
+      <section role="alert" className="max-w-lg rounded-xl border border-edge bg-card p-6">
+        <h1 className="text-lead font-semibold">
           {signIn ? "Couldn't connect to sign-in" : "Couldn't load your account"}
         </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <p className="mt-2 text-body text-muted-foreground">
           Check your internet connection and try again. If the problem persists, contact support@kontinueai.com.
         </p>
         <button
-          className="mt-5 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+          className="btn-primary mt-5 h-8 rounded-lg px-3 text-body font-medium"
           onClick={() => window.location.reload()}
           type="button"
         >
@@ -54,9 +61,11 @@ function StartupFailure({ signIn }: { signIn?: boolean }) {
 
 function StartupLoading() {
   return (
-    <main className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[#0a0a0a] text-white" role="status">
-      <img src="/kontinueai.svg" alt="Kontinue AI" className="w-[168px] brightness-0 invert" />
-      <span className="text-sm text-white/60">Loading your account…</span>
+    <main className="fixed inset-0 z-50 grid place-items-center bg-chrome text-foreground" role="status">
+      <span className="flex items-center gap-2.5 text-body text-muted-foreground">
+        <Loader2 size={14} className="animate-spin" />
+        Loading your account
+      </span>
     </main>
   );
 }
@@ -116,33 +125,43 @@ function SignedInStartup() {
 }
 
 function WorkspaceContent({ signedIn }: { signedIn: boolean }) {
-  const { isSettingsOpen, settingsTab, closeSettings, openSettings } = useKodeWorkspace();
-  const [panelOpen, setPanelOpen] = useState(false);
-
+  const { activeTab, isSettingsOpen, settingsTab, closeSettings, openSettings } = useKodeWorkspace();
   useKeybinding("app.settings", () => {
     if (isSettingsOpen) closeSettings();
     else openSettings();
   });
+  useKeybinding("kode.importSession", () => openImport(activeTab === "home" ? "link" : "computer"));
+
+  // Workspaces and Chat have a sidebar; every other screen takes its place.
+  const hasSidebar = (activeTab === "kode" || activeTab === "home") && !isSettingsOpen;
 
   return (
-    <>
-      {isSettingsOpen && (
-        <ViewErrorBoundary name="settings" resetKey={String(settingsTab ?? "")}>
-          <SettingsView onBack={closeSettings} initialTab={settingsTab} />
-        </ViewErrorBoundary>
-      )}
-      <SidebarProvider>
-        <div className="relative flex h-screen w-full flex-col liquid-backdrop text-foreground overflow-hidden">
-          <div className="relative flex flex-1 w-full overflow-hidden z-10">
-            <LeftSidebar />
-            <main className="flex min-w-0 flex-1 justify-center overflow-hidden">
-              <ViewLayout panelOpen={panelOpen} onPanelChange={setPanelOpen} />
-            </main>
+    <SidebarProvider>
+      <div className="relative flex h-screen w-full flex-col overflow-hidden bg-chrome text-foreground">
+        <div className="relative flex min-h-0 flex-1">
+          <AppRail />
+          <div className="relative flex min-w-0 flex-1">
+            <div inert={isSettingsOpen} className="flex min-w-0 flex-1">
+              {activeTab === "kode" || activeTab === "home" ? <LeftSidebar /> : null}
+              <main className="flex min-w-0 flex-1 flex-col">
+                <ViewLayout />
+              </main>
+            </div>
+            {/* Over the screen you were on, which keeps running underneath. */}
+            {isSettingsOpen ? (
+              <ViewErrorBoundary name="settings" resetKey={String(settingsTab ?? "")}>
+                <SettingsView onBack={closeSettings} initialTab={settingsTab} />
+              </ViewErrorBoundary>
+            ) : null}
           </div>
-          {!signedIn && <AuthScreen />}
         </div>
-      </SidebarProvider>
-    </>
+        <StatusBar />
+        <WindowControls hasSidebar={hasSidebar} />
+        <GettingStarted />
+        {signedIn ? <ImportDialog /> : null}
+        {!signedIn && <AuthScreen />}
+      </div>
+    </SidebarProvider>
   );
 }
 
