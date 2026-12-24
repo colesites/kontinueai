@@ -1,4 +1,5 @@
 import { isKaiModel } from "@repo/ai/lib/kai";
+import type { AiGatewayModel } from "@repo/ai/lib/model-pricing";
 import type { LanguageModel, ModelMessage, StopCondition, ToolSet } from "ai";
 import { shouldStopAfterAnswer } from "./request-utils";
 
@@ -102,8 +103,59 @@ export function stopWhenOutputBudgetReached(
 	return ({ steps }) => getTotalOutputTokens(steps) >= maxOutputTokens;
 }
 
+type ReasoningOptions = AiGatewayModel["reasoning_options"];
+
+const effortLevels = (options: ReasoningOptions): string[] =>
+	options?.find((option) => option.type === "effort")?.values ?? [];
+
+/**
+ * Claude's thinking settings, from what the gateway says the model takes.
+ * Claude 4.5 thinks to a token budget. From 4.6 on it decides for itself and
+ * takes a level; a budget there is a 400. The newest ones (Opus and Sonnet from
+ * 5.5, every Fable) can't be switched off either, so "off" is the lowest level.
+ */
+export function claudeThinking(options: ReasoningOptions, on: boolean) {
+	const levels = effortLevels(options);
+	const usesBudget =
+		options?.some((option) => option.type === "budget_tokens") &&
+		!levels.includes("max");
+	if (usesBudget) {
+		return {
+			thinking: on
+				? { type: "enabled" as const, budgetTokens: 2048 }
+				: { type: "disabled" as const },
+		};
+	}
+	if (on) {
+		// Without "summarized" the newest models return their thinking empty.
+		return {
+			thinking: { type: "adaptive" as const, display: "summarized" as const },
+			effort: "medium" as const,
+		};
+	}
+	return options?.some((option) => option.type === "toggle")
+		? { thinking: { type: "disabled" as const } }
+		: { thinking: { type: "adaptive" as const }, effort: "low" as const };
+}
+
+/** Gemini 3 and later take a level; before that, a budget (0 = off, if it can be). */
+function geminiThinking(options: ReasoningOptions, on: boolean) {
+	if (on) return { thinkingConfig: { thinkingBudget: undefined } };
+	const budget = options?.find((option) => option.type === "budget_tokens");
+	const lowest = effortLevels(options)[0];
+	if (!budget && lowest && lowest !== "none") {
+		return { thinkingConfig: { thinkingLevel: lowest } };
+	}
+	const canStop = options?.some((option) => option.type === "toggle") ?? true;
+	return {
+		thinkingConfig: { thinkingBudget: canStop ? 0 : (budget?.min ?? 0) },
+	};
+}
+
 type BuildStreamOptionsInput = {
 	model: LanguageModel;
+	/** The model's thinking options in the gateway catalog. */
+	reasoningOptions?: ReasoningOptions;
 	modelId?: string;
 	provider?: string;
 	reasoningEnabled?: boolean;
@@ -127,6 +179,7 @@ type BuildStreamOptionsInput = {
 export function buildStreamOptions(options: BuildStreamOptionsInput) {
 	const {
 		model,
+		reasoningOptions,
 		modelId,
 		provider,
 		reasoningEnabled,
@@ -152,10 +205,22 @@ export function buildStreamOptions(options: BuildStreamOptionsInput) {
 				? "perplexity_search"
 				: null;
 
-	const effectiveSystemPrompt =
-		reasoningEnabled === false
-			? `${systemPrompt}\n\n[REASONING DISABLED]: Thinking mode is turned OFF by the user. Do not produce reasoning tokens or chain-of-thought. Answer directly and concisely.`
-			: systemPrompt;
+	// Claude refuses a forced tool call while it thinks, and the newest ones
+	// always think, so it is asked for the tool instead. The line stays for every
+	// step: Claude also refuses its own thinking once the instructions change.
+	const isClaude =
+		provider === "anthropic" || !!modelId?.startsWith("anthropic/");
+	const askForTool = activeToolsEnabled && isClaude && forcedToolName;
+
+	const effectiveSystemPrompt = [
+		systemPrompt,
+		reasoningEnabled === false &&
+			"[REASONING DISABLED]: Thinking mode is turned OFF by the user. Do not produce reasoning tokens or chain-of-thought. Answer directly and concisely.",
+		askForTool &&
+			`The user asked for this, so call the ${forcedToolName} tool before you answer.`,
+	]
+		.filter(Boolean)
+		.join("\n\n");
 
 	return {
 		model,
@@ -170,25 +235,19 @@ export function buildStreamOptions(options: BuildStreamOptionsInput) {
 						},
 					}
 				: {}),
-			...(provider === "anthropic" || modelId?.startsWith("anthropic/")
+			...(isClaude
 				? {
-						anthropic: {
-							thinking:
-								reasoningEnabled === false
-									? { type: "disabled" }
-									: { type: "enabled", budgetTokens: 2048 },
-						},
+						anthropic: claudeThinking(
+							reasoningOptions,
+							reasoningEnabled !== false,
+						),
 					}
 				: {}),
 			...(provider === "google" ||
 			modelId?.startsWith("google/") ||
 			isKaiModel(modelId)
 				? {
-						google: {
-							thinkingConfig: {
-								thinkingBudget: reasoningEnabled === false ? 0 : undefined,
-							},
-						},
+						google: geminiThinking(reasoningOptions, reasoningEnabled !== false),
 					}
 				: {}),
 			openrouter: {
@@ -210,7 +269,7 @@ export function buildStreamOptions(options: BuildStreamOptionsInput) {
 				stepNumber: number;
 				steps: Array<{ toolCalls: Array<{ toolName: string }> }>;
 			}) => {
-				if (stepNumber === 0 && forcedToolName) {
+				if (stepNumber === 0 && forcedToolName && !isClaude) {
 					return {
 						toolChoice: { type: "tool" as const, toolName: forcedToolName },
 					};

@@ -45,6 +45,15 @@ describe("AI model catalog", () => {
 		// entries in the main catalogue but a `fast` field in Kode.
 		const mainIds = new Set(AVAILABLE_MODELS.map((model) => model.id));
 		for (const id of [
+			"anthropic/claude-opus-5.6",
+			"anthropic/claude-sonnet-5.6",
+			"anthropic/claude-haiku-5.5",
+			"openai/gpt-6.3-astra",
+			"openai/gpt-6.3-astra-fast",
+			"openai/gpt-6.1-terra",
+			"openai/gpt-6.1-terra-fast",
+			"google/gemini-helium",
+			"google/gemini-4-neon-fast",
 			"google/gemini-4-neon",
 			"openai/gpt-6.2-sol",
 			"openai/gpt-6.2-sol-fast",
@@ -131,6 +140,7 @@ describe("AI model catalog", () => {
 	});
 });
 
+import { kodeCostMicros } from "./kode-usage";
 import { canUseFastMode, getKodeModelAccess, getKodeModelById, KODE_MAX_OUTPUT_TOKENS, KODE_MODELS, kodeMaxOutputTokens } from "./kode";
 
 test("Kode requests carry an output budget except on OpenAI models", () => {
@@ -160,21 +170,40 @@ describe("Kode model catalog", () => {
 		expect(neon.contextWindow).toBe(1_000_000);
 		// Gemini 4 takes low/medium/high/xhigh; it has no "max" effort.
 		expect(neon.reasoning.efforts).toEqual(["low", "medium", "high", "xhigh"]);
-		// No fast variant on the gateway, so Fast mode is unavailable.
-		expect(neon.fast).toBeUndefined();
+		expect(neon.fast?.gatewayId).toBe("google/gemini-4-neon-fast");
+
+		const opus = mustModel("anthropic/claude-opus-5.6");
+		expect(opus.tier).toBe("frontier");
+		expect(opus.price).toEqual({ input: 4, output: 20, cacheRead: 0.2 });
+		// 5.6 always thinks, and has no fast variant.
+		expect(opus.reasoning.canDisable).toBe(false);
+		expect(opus.fast).toBeUndefined();
 
 		const sol = mustModel("openai/gpt-6.2-sol");
 		expect(sol.tier).toBe("frontier");
-		expect(sol.price).toEqual({ input: 2, output: 10, cacheRead: 0.1 });
+		expect(sol.price).toMatchObject({ input: 2, output: 10, cacheRead: 0.1 });
 		expect(sol.contextWindow).toBe(1_050_000);
 		expect(sol.fast?.gatewayId).toBe("openai/gpt-6.2-sol-fast");
-		expect(sol.fast?.price).toEqual({ input: 4, output: 20, cacheRead: 0.2 });
+		expect(sol.fast?.price).toMatchObject({ input: 4, output: 20, cacheRead: 0.2 });
 
 		const astra = mustModel("openai/gpt-6.2-astra");
 		expect(astra.tier).toBe("ultra");
-		expect(astra.price).toEqual({ input: 8, output: 40, cacheRead: 0.4 });
+		expect(astra.price).toMatchObject({ input: 8, output: 40, cacheRead: 0.4 });
 		expect(astra.fast?.gatewayId).toBe("openai/gpt-6.2-astra-fast");
-		expect(astra.fast?.price).toEqual({ input: 16, output: 80, cacheRead: 0.8 });
+		expect(astra.fast?.price).toMatchObject({ input: 16, output: 80, cacheRead: 0.8 });
+	});
+
+	test("long prompts cost what the gateway charges for them", () => {
+		const cost = (id: string, inputTokens: number, cachedInputTokens = 0) =>
+			kodeCostMicros(mustModel(id).price, { inputTokens, cachedInputTokens, outputTokens: 1_000 });
+		// Haiku 5.5: five times the price above 100K tokens.
+		expect(cost("anthropic/claude-haiku-5.5", 100_000)).toBe(10_500);
+		expect(cost("anthropic/claude-haiku-5.5", 200_000)).toBe(102_500);
+		expect(cost("anthropic/claude-haiku-5.5", 200_000, 200_000)).toBe(12_500);
+		// OpenAI: from 272K tokens. Claude 5.6 has one price for any length.
+		expect(cost("openai/gpt-6.3-astra", 272_000)).toBe(2_216_000);
+		expect(cost("openai/gpt-6.3-astra", 300_000)).toBe(4_860_000);
+		expect(cost("anthropic/claude-opus-5.6", 900_000)).toBe(3_620_000);
 	});
 
 	test("GPT-6.2 Astra is cheaper than the GPT-6 Astra it replaces", () => {
@@ -212,6 +241,7 @@ describe("Kode model catalog", () => {
 		expect(canUseFastMode(sol, "pro")).toBe(true);
 		expect(canUseFastMode(sol, "max")).toBe(true);
 		expect(canUseFastMode(sol, "plus")).toBe(false);
-		expect(canUseFastMode(neon, "pro")).toBe(false);
+		expect(canUseFastMode(neon, "pro")).toBe(true);
+		expect(canUseFastMode(mustModel("anthropic/claude-opus-5.6"), "pro")).toBe(false);
 	});
 });

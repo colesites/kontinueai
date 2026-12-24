@@ -16,7 +16,12 @@ import type { Id } from "@repo/convex/convex/_generated/dataModel";
 import { getModelAccessClass } from "@repo/core/model-pricing";
 import { canAccessModel, canAccessPlanFeature } from "@repo/core/plan-access";
 import { PLAN_DEFINITIONS } from "@repo/core/plan-config";
-import { convertToModelMessages, type LanguageModel, streamText } from "ai";
+import {
+	convertToModelMessages,
+	type LanguageModel,
+	pruneMessages,
+	streamText,
+} from "ai";
 import { fetchAction, fetchMutation, fetchQuery } from "convex/nextjs";
 import { PLAN_ERROR_CODES, planDeniedResponse } from "../lib/plan-denial";
 import { appOrigin } from "../mcp/lib/provider";
@@ -470,9 +475,15 @@ export async function POST(req: Request) {
 			maxOutputTokens,
 		});
 
-		const modelMessages = await convertToModelMessages(messagesForModel);
+		// Thinking from earlier replies stays out: Claude rejects it once the
+		// instructions or tools differ, and here they do from message to message.
+		const modelMessages = pruneMessages({
+			messages: await convertToModelMessages(messagesForModel),
+			reasoning: "all",
+		});
 		const streamOptions = buildStreamOptions({
 			model: modelInstance,
+			reasoningOptions: requestedModel.reasoning_options,
 			modelId,
 			provider: toolsConfig.provider,
 			reasoningEnabled,
