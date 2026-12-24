@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import type { CliConfigSetting } from "@/lib/app-settings";
 import { accountKey, activeAccountId, setActiveAccount } from "@/lib/kode-accounts";
-import { ACP_PRESETS, cliLoginCommand, type CliStatus, type CliStore, dataFolderInfo, getProvider, installUrl, kindName, loadInstanceModels, managedAgentId, type ProviderInstance, refreshCliProviders, removeProvider, terminalCommand, updateProvider } from "@/lib/kode-cli";
+import { ACP_PRESETS, CLAUDE_LATEST_COMMAND, cliLoginCommand, type CliStatus, type CliStore, dataFolderInfo, getProvider, installUrl, kindName, loadInstanceModels, managedAgentId, type ProviderInstance, refreshCliProviders, removeProvider, terminalCommand, updateProvider } from "@/lib/kode-cli";
 import { opensInTerminal, setEnabled } from "@/lib/kode-open-agent";
 import { useAppSettings } from "@/lib/app-settings";
 import { cn } from "@/lib/utils";
@@ -77,6 +77,7 @@ function Accounts({ instance, statuses, onOpen, onAdd }: { instance: ProviderIns
 export function AgentDetail({ instance, store, task, onTask, onDismissTask, onOpen, onAddAccount }: { instance: ProviderInstance; store: CliStore; task?: TaskState; onTask: RunTask; onDismissTask: () => void; onOpen: (id: string | null) => void; onAddAccount: () => void }) {
   const settings = useAppSettings();
   const [sure, setSure] = useState(false);
+  const [copiedLatest, setCopiedLatest] = useState(false);
   const status = store.statuses?.find((other) => other.instance === instance.id);
   const standing = standingOf(status, store.checking);
   const installed = !!status?.installed;
@@ -112,7 +113,20 @@ export function AgentDetail({ instance, store, task, onTask, onDismissTask, onOp
           )
         ) : (
           <>
-            {status?.updateCommand ? (
+            {status?.stableChannel ? (
+              // `brew upgrade` on the stable cask stops a week or more behind and
+              // says "up to date", so offer the cask that gets every release.
+              <PillButton
+                title={`Homebrew's claude-code cask follows the stable channel and lags behind the latest release. Copies: ${CLAUDE_LATEST_COMMAND}`}
+                onClick={() => {
+                  void navigator.clipboard.writeText(CLAUDE_LATEST_COMMAND);
+                  setCopiedLatest(true);
+                  window.setTimeout(() => setCopiedLatest(false), 1600);
+                }}
+              >
+                {copiedLatest ? "Copied, run it in a terminal" : "Get latest"}
+              </PillButton>
+            ) : status?.updateCommand ? (
               <PillButton disabled={busy} title={`Runs ${status.updateCommand}`} onClick={() => void onTask(instance, { kind: "update" }, `Updating ${instance.label}`)}>
                 Update
               </PillButton>

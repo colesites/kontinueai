@@ -1,6 +1,6 @@
 [package]
 name = "kontinue-ai"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 description = "Kontinue AI Desktop"
 authors = ["you"]
 edition = "2021"

@@ -6,6 +6,7 @@ import { Plus, X } from "lucide-react";
 import { useAppSettings } from "@/lib/app-settings";
 import { FILE_DRAG_TYPE } from "@/lib/kode-panel";
 import { cn } from "@/lib/utils";
+import { clipboardText, isNativePasteKey } from "@/lib/native-paste";
 import { envVarsFor } from "@/lib/kode-environments";
 import type { TerminalRun } from "@/lib/kode-panel";
 import {
@@ -303,6 +304,17 @@ export function TerminalView({
         if (printed) runCommand();
       })
       .catch((err) => setError(errorText(err)));
+
+    // ⌘V reads the clipboard natively, so it pastes even when WebKit's own
+    // paste would go to a browser tab or ask first.
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown" || !isNativePasteKey(event)) return true;
+      event.preventDefault();
+      void clipboardText().then((text) => {
+        if (text && !disposed) term.paste(text);
+      });
+      return false;
+    });
 
     const input = term.onData((data) => {
       if (ptyRef.current !== null) void writeTerminal(ptyRef.current, data);

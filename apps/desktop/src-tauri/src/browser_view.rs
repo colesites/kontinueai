@@ -302,6 +302,7 @@ pub fn browser_place(
 pub fn browser_hide(app: AppHandle, label: String) -> Result<(), String> {
     valid_label(&label)?;
     if let Some(view) = app.get_webview(&label) {
+        return_keyboard(&app, Some(&view));
         view.hide().map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -312,6 +313,7 @@ pub fn browser_close(app: AppHandle, label: String) -> Result<(), String> {
     valid_label(&label)?;
     if let Some(view) = app.get_webview(&label) {
         view.close().map_err(|error| error.to_string())?;
+        return_keyboard(&app, None);
     }
     Ok(())
 }
@@ -334,6 +336,68 @@ pub fn browser_go(app: AppHandle, label: String, back: bool) -> Result<(), Strin
         view.eval(script).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// A hidden or closed browser tab can keep the keyboard (macOS first
+/// responder), so ⌘V and the rest went to it instead of the app. Hand it back
+/// to the app's webview: from `from` only, or from any webview after a close.
+#[allow(unused_variables)]
+fn return_keyboard(app: &AppHandle, from: Option<&Webview>) {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(main) = app.get_webview("main") else { return };
+        let take = move |from: Option<usize>| {
+            let _ = main.with_webview(move |own| unsafe {
+                crate::macos_webview::take_keyboard(own.inner() as *mut _, from.map(|at| at as *mut _));
+            });
+        };
+        match from {
+            Some(view) => {
+                let _ = view.with_webview(move |page| take(Some(page.inner() as usize)));
+            }
+            None => take(None),
+        }
+    }
+}
+
+/// The app's webview asks for the keyboard back when one of its fields gains
+/// focus while a browser tab still has it; with `action` ("paste", "copy" or
+/// "cut") that shortcut is then carried out in the app instead of the page.
+#[tauri::command]
+#[allow(unused_variables)]
+pub fn app_take_keyboard(webview: Webview, action: Option<String>) -> Result<(), String> {
+    if webview.label() != "main" {
+        return Err("Only the app can take the keyboard.".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let action = match action.as_deref() {
+            None => None,
+            Some("paste") => Some(objc2::sel!(paste:)),
+            Some("copy") => Some(objc2::sel!(copy:)),
+            Some("cut") => Some(objc2::sel!(cut:)),
+            Some(other) => return Err(format!("`{other}` is not an edit action.")),
+        };
+        webview
+            .with_webview(move |own| unsafe {
+                crate::macos_webview::take_keyboard(own.inner() as *mut _, None);
+                if let Some(action) = action {
+                    crate::macos_webview::send_edit_action(action);
+                }
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Plain text on the clipboard. On macOS WebKit's own read shows a "Paste"
+/// bubble first, so the editor and terminal read it here for ⌘V.
+#[tauri::command]
+pub fn clipboard_read_text() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return crate::macos_webview::clipboard_text();
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 #[cfg(test)]
