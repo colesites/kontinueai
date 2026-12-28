@@ -38,14 +38,14 @@ export function ImportProviderGuide({
 				}}
 				secondary={{
 					label: "All import methods",
-					href: "/import-ai-conversations",
+					href: "/import",
 				}}
 				breadcrumbs={[
 					{ name: "Home", href: "/" },
-					{ name: "Import conversations", href: "/import-ai-conversations" },
+					{ name: "Import conversations", href: "/import" },
 					{
 						name: source.name,
-						href: source.guidePath ?? "/import-ai-conversations",
+						href: source.guidePath ?? "/import",
 					},
 				]}
 			>

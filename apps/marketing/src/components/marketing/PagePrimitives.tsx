@@ -5,6 +5,7 @@ import { JsonLd } from "@/components/marketing/JsonLd";
 import { TrackedLink } from "@/components/marketing/TrackedLink";
 import { appLinks } from "@/data/product";
 import { breadcrumbSchema, faqSchema } from "@/lib/structured-data";
+import { cn } from "@/lib/utils";
 
 export function Breadcrumbs({
 	items,
@@ -54,21 +55,19 @@ export function PageHero({
 	breadcrumbs?: Array<{ name: string; href: string }>;
 }) {
 	return (
-		<section className="bg-noise relative overflow-hidden px-5 pt-32 pb-20 lg:px-8 lg:pt-40 lg:pb-28">
+		<section className="bg-noise relative overflow-hidden pt-32 pb-20 lg:pt-40 lg:pb-28">
 			<div
 				aria-hidden
 				className="bg-grid mask-fade-edges pointer-events-none absolute inset-0 opacity-60"
 			/>
-			<div className="relative mx-auto max-w-6xl">
+			<div className="relative mx-auto max-w-6xl px-5 lg:px-8">
 				{breadcrumbs ? <Breadcrumbs items={breadcrumbs} /> : null}
-				<div className="max-w-4xl">
+				<div className="@container">
 					<p className="eyebrow inline-flex items-center gap-2 text-brand-strong">
 						<span className="size-1.5 rounded-full bg-brand" />
 						{eyebrow}
 					</p>
-					<h1 className="font-display tracking-tightest mt-6 text-[2.75rem] leading-[1.01] sm:text-6xl lg:text-[4.6rem]">
-						{title}
-					</h1>
+					<h1 className="heading mt-6">{title}</h1>
 					<p className="mt-7 max-w-2xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
 						{description}
 					</p>
@@ -139,7 +138,7 @@ export function ContentSection({
 			}
 		>
 			<div className="mx-auto max-w-6xl px-5 lg:px-8">
-				<div className={`max-w-3xl ${centered ? "mx-auto text-center" : ""}`}>
+				<div className={cn("@container", centered && "text-center")}>
 					{eyebrow ? (
 						<p
 							className={
@@ -149,15 +148,16 @@ export function ContentSection({
 							{eyebrow}
 						</p>
 					) : null}
-					<h2 className="font-display tracking-tightest mt-5 text-4xl leading-[1.06] sm:text-5xl">
-						{title}
-					</h2>
+					<h2 className="heading mt-5">{title}</h2>
 					{description ? (
 						<p
 							className={
 								tone === "dark"
-									? "mt-6 text-lg leading-relaxed text-background/70"
-									: "mt-6 text-lg leading-relaxed text-muted-foreground"
+									? "mt-6 max-w-2xl text-lg leading-relaxed text-background/70"
+									: cn(
+											"mt-6 max-w-2xl text-lg leading-relaxed text-muted-foreground",
+											centered && "mx-auto",
+										)
 							}
 						>
 							{description}
@@ -263,13 +263,11 @@ export function ProductCTA({
 						aria-hidden
 						className="bg-grid mask-fade-edges pointer-events-none absolute inset-0 opacity-[0.12] invert"
 					/>
-					<div className="relative">
+					<div className="@container relative">
 						<p className="eyebrow text-background/55">
 							Continue with Kontinue AI
 						</p>
-						<h2 className="font-display tracking-tightest mx-auto mt-5 max-w-3xl text-4xl leading-[1.05] sm:text-6xl">
-							{title}
-						</h2>
+						<h2 className="heading mt-5">{title}</h2>
 						<p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-background/70">
 							{description}
 						</p>

@@ -326,7 +326,7 @@ export default async function ArticlePage({ params }: Props) {
 								</p>
 							</div>
 							<TrackedLink
-								href="/import-ai-conversations"
+								href="/import"
 								eventName="blog_to_product_clicked"
 								eventProperties={{ article: post.slug }}
 								className="mt-5 shrink-0 sm:mt-0"

@@ -22,10 +22,9 @@ function googleTagManager(id: string): string {
 }
 
 // Defaults for pages without their own; matches the homepage.
-const siteTitle =
-	"Continue ChatGPT, Claude and Claude Code After a Limit | Kontinue AI";
+const siteTitle = "Kontinue AI | The ADE for Continuing AI Work Across Models";
 const siteDescription =
-	"Out of messages in ChatGPT, Claude or Gemini, or rate-limited in Claude Code or Codex? Paste the share link and keep going with the full context.";
+	"Continue Claude Code and Codex sessions after a limit, run coding agents side by side on your own plans, and steer them from your phone. Free to start.";
 
 export const metadata: Metadata = {
 	metadataBase: new URL(SITE_URL),
@@ -46,8 +45,11 @@ export const metadata: Metadata = {
 		"Kontinue AI",
 		"kontinueai",
 		"K-AI 1.0",
+		"agentic development environment",
+		"ADE",
+		"coding agent orchestrator",
+		"continue Claude Code session",
 		"import AI conversations",
-		"multi-model AI platform",
 		"continue AI conversation after limit",
 		"portable AI conversations",
 	],
@@ -61,7 +63,7 @@ export const metadata: Metadata = {
 				url: DEFAULT_OG_IMAGE,
 				width: OG_IMAGE_WIDTH,
 				height: OG_IMAGE_HEIGHT,
-				alt: "Kontinue AI — Hit your AI limit? Keep going.",
+				alt: "Kontinue AI",
 				type: "image/png",
 			},
 		],
@@ -77,7 +79,7 @@ export const metadata: Metadata = {
 				url: DEFAULT_OG_IMAGE,
 				width: OG_IMAGE_WIDTH,
 				height: OG_IMAGE_HEIGHT,
-				alt: "Kontinue AI — Hit your AI limit? Keep going.",
+				alt: "Kontinue AI",
 			},
 		],
 	},

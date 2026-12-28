@@ -11,17 +11,11 @@ export function FAQSection() {
 	const [open, setOpen] = useState<number | null>(0);
 
 	return (
-		<section
-			id="faq"
-			className="border-t border-border bg-secondary/40 py-20 lg:py-28"
-		>
+		<section id="faq" className="py-20 lg:py-28">
 			<JsonLd data={faqSchema(faqs)} />
 			<div className="mx-auto max-w-3xl px-5 lg:px-8">
-				<Reveal className="text-center">
-					<p className="eyebrow">FAQ</p>
-					<h2 className="font-display tracking-tightest mt-4 text-4xl leading-[1.06] sm:text-5xl">
-						Questions, answered
-					</h2>
+				<Reveal className="@container text-center">
+					<h2 className="heading">Questions people ask first</h2>
 				</Reveal>
 
 				<Reveal stagger={0.07} className="mt-10 border-t border-border">

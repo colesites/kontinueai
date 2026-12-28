@@ -91,17 +91,17 @@ function ContinueVisual() {
 const steps = [
 	{
 		title: "Share the chat",
-		description: "On ChatGPT, Claude or Gemini, tap Share and copy the link.",
+		description:
+			"In the app where the chat lives, choose Share and copy the link it gives you.",
 		Visual: ShareVisual,
 	},
 	{
 		title: "Paste the link",
-		description:
-			"Kontinue brings the messages over in order, exactly as you left them.",
+		description: "Kontinue brings the messages over in order, oldest first.",
 		Visual: PasteVisual,
 	},
 	{
-		title: "Keep going",
+		title: "Continue",
 		description:
 			"Send your next message on K-AI 1.0 or any model in your plan.",
 		Visual: ContinueVisual,
@@ -163,11 +163,8 @@ export function HowItWorksSection() {
 			className="border-t border-border bg-secondary/40 py-20 lg:py-28"
 		>
 			<div className="mx-auto grid max-w-6xl gap-14 px-5 lg:grid-cols-[0.85fr_1.15fr] lg:gap-20 lg:px-8">
-				<div className="min-w-0 lg:sticky lg:top-32 lg:self-start">
-					<p className="eyebrow">How it works</p>
-					<h2 className="font-display tracking-tightest mt-4 text-4xl leading-[1.06] sm:text-5xl">
-						Three steps. Same chat. No restart.
-					</h2>
+				<div className="@container min-w-0 lg:sticky lg:top-32 lg:self-start">
+					<h2 className="heading">Three steps. Same chat. No restart.</h2>
 					<p className="mt-5 max-w-md text-lg leading-relaxed text-muted-foreground">
 						From limit reached to back at work, without explaining it all again.
 					</p>
@@ -176,7 +173,7 @@ export function HowItWorksSection() {
 						target="_blank"
 						rel="noopener noreferrer"
 						eventName="import_page_cta_clicked"
-						eventProperties={{ location: "homepage_how_it_works" }}
+						eventProperties={{ location: "import_how_it_works" }}
 						className="mt-8"
 					>
 						Continue a chat

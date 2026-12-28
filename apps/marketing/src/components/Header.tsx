@@ -13,11 +13,12 @@ const REPO_URL = "https://github.com/colesites/kontinueai";
 import { getLenis, scrollToTarget } from "@/lib/scroll";
 
 const navLinks = [
-	{ href: "/kontinue-model", label: "K-AI 1.0" },
-	{ href: "/supported-models", label: "Models" },
+	{ href: "/web", label: "Web" },
+	{ href: "/import", label: "Import" },
+	{ href: "/features", label: "Features" },
+	{ href: "/models", label: "Models" },
 	{ href: "/pricing", label: "Pricing" },
 	{ href: "/download", label: "Download" },
-	{ href: "/blog", label: "Blog" },
 ];
 
 /** "★ 57k+ GitHub stars", linking to the repo. */
@@ -126,7 +127,7 @@ export function Header({ stars = null }: { stars?: string | null }) {
 					/>
 				</Link>
 
-				<nav className="hidden items-center gap-9 lg:flex">
+				<nav className="hidden items-center gap-6 lg:flex xl:gap-8">
 					{navLinks.map((link) => (
 						<Link
 							key={link.href}

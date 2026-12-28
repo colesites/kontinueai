@@ -9,6 +9,7 @@
 		"start": "cd dist && PORT=3210 bun server.mjs",
 		"lint": "biome check .",
 		"check-types": "tsc --noEmit",
+		"add-post": "bun scripts/add-x-post.mjs",
 		"typecheck": "tsc --noEmit",
 		"format": "biome format --write",
 		"typegen": "sanity schema extract && sanity typegen generate"
@@ -34,12 +35,13 @@
 		"react-dom": "19.2.3",
 		"sanity": "^6.1.0",
 		"styled-components": "^6.4.2",
-		"swift-rust": "1.13.0",
+		"swift-rust": "1.15.2",
 		"tailwind-merge": "^3.4.0"
 	},
 	"devDependencies": {
 		"@repo/biome-config": "workspace:*",
 		"@repo/typescript-config": "workspace:*",
+		"@swift-rust/ui": "0.34.1",
 		"@tailwindcss/postcss": "^4",
 		"@types/node": "^20",
 		"@types/react": "^19",

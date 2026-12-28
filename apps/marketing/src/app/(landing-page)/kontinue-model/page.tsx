@@ -64,7 +64,7 @@ export default function KontinueModelPage() {
 				}}
 				secondary={{
 					label: "View supported models",
-					href: "/supported-models",
+					href: "/models",
 				}}
 				breadcrumbs={[
 					{ name: "Home", href: "/" },
@@ -122,13 +122,13 @@ export default function KontinueModelPage() {
 			>
 				<div className="mt-10 flex flex-wrap gap-5 text-sm">
 					<Link
-						href="/import-ai-conversations"
+						href="/import"
 						className="link-underline font-medium text-brand-strong"
 					>
 						Import and continue a conversation
 					</Link>
 					<Link
-						href="/supported-models"
+						href="/models"
 						className="link-underline font-medium text-brand-strong"
 					>
 						Compare supported model providers

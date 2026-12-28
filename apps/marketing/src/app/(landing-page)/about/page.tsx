@@ -3,10 +3,10 @@ import Link from "swift-rust/link";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import {
 	ContentSection,
-	NumberedGrid,
 	PageHero,
 	ProductCTA,
 } from "@/components/marketing/PagePrimitives";
+import { SectionHeading } from "@/components/marketing/ProductFrame";
 import { product } from "@/data/product";
 import { pageMetadata } from "@/lib/metadata";
 import {
@@ -15,11 +15,26 @@ import {
 } from "@/lib/structured-data";
 
 export const metadata: Metadata = pageMetadata({
-	title: "About Kontinue AI | A Multi-Model AI Platform",
+	title: "About Kontinue AI | Why AI Work Should Continue",
 	description:
-		"Learn how Kontinue AI brings together K-AI 1.0, leading external models and portable AI conversations.",
+		"Why we are building Kontinue AI: an agentic development environment and workspace where AI work continues across models, tools and devices.",
 	path: "/about",
 });
+
+const beliefs = [
+	{
+		title: "Work continues",
+		text: "A limit, a new device or a better model is a reason to switch tools, not to start over.",
+	},
+	{
+		title: "You choose the model",
+		text: "No single model is best at everything. We include our own, K-AI 1.0, and make it easy to use the others, including the ones you already pay for.",
+	},
+	{
+		title: "You can take it with you",
+		text: "Imports bring your history in and exports let you take it out. A workspace should earn its place, not lock you in.",
+	},
+];
 
 const facts = [
 	["Company", product.company.name],
@@ -40,51 +55,68 @@ export default function AboutPage() {
 			/>
 			<PageHero
 				eyebrow="About Kontinue AI"
-				title="Building a global AI platform."
-				description="Kontinue AI combines K-AI 1.0, access to leading external models, and conversation-import technology in one product."
+				title="AI work shouldn’t end when a limit does."
+				description="Kontinue AI is an agentic development environment and workspace for continuing AI work across models and platforms."
 				primary={{
-					label: "Start free",
-					href: "https://chat.kontinueai.com/sign-up",
-					eventName: "about_signup_clicked",
+					label: "Download Desktop",
+					href: "/download",
+					eventName: "about_download_clicked",
 				}}
-				secondary={{ label: "Read the journal", href: "/blog" }}
+				secondary={{ label: "Read the blog", href: "/blog" }}
 				breadcrumbs={[
 					{ name: "Home", href: "/" },
 					{ name: "About", href: "/about" },
 				]}
 			/>
 
-			<ContentSection
-				eyebrow="The product"
-				title="An AI platform, not just a model directory"
-				description={product.positioning.long}
-			>
-				<NumberedGrid
-					items={[
-						{
-							title: "Native intelligence",
-							description:
-								"K-AI 1.0 gives Kontinue AI a native intelligence experience rather than depending only on third-party model names.",
-						},
-						{
-							title: "Portable conversations",
-							description:
-								"Supported imports let people continue useful work without manually reconstructing the available message history.",
-						},
-						{
-							title: "Model choice",
-							description:
-								"Selected external models remain available when a different capability or provider fits the next part of the work.",
-						},
-					]}
-				/>
-			</ContentSection>
+			<section className="border-t border-border bg-secondary/40 py-20 lg:py-28">
+				<div className="mx-auto grid max-w-6xl gap-8 px-5 lg:grid-cols-[0.9fr_1.1fr] lg:gap-20 lg:px-8">
+					<SectionHeading title="The problem we kept running into" />
+					<div className="space-y-5 text-lg leading-relaxed text-muted-foreground">
+						<p>
+							You’re an hour into a fix with Claude Code. The agent knows the
+							bug, the files and the plan. Then you hit a usage limit, and all
+							of that stays behind while you explain the project to another
+							tool.
+						</p>
+						<p>
+							The same thing happens in chat apps. A long conversation fills up,
+							or another model would answer better, and moving means copying and
+							pasting.
+						</p>
+						<p className="text-foreground">
+							The context belongs to your work. It should go where your work
+							goes.
+						</p>
+					</div>
+				</div>
+			</section>
+
+			<section className="py-20 lg:py-28">
+				<div className="mx-auto max-w-6xl px-5 lg:px-8">
+					<SectionHeading title="What we believe" />
+					<dl className="mt-12 border-t border-border-strong">
+						{beliefs.map((belief) => (
+							<div
+								key={belief.title}
+								className="grid gap-x-12 gap-y-2 border-b border-border py-7 md:grid-cols-[18rem_1fr]"
+							>
+								<dt className="font-display text-2xl tracking-tight">
+									{belief.title}
+								</dt>
+								<dd className="max-w-2xl text-lg leading-relaxed text-muted-foreground">
+									{belief.text}
+								</dd>
+							</div>
+						))}
+					</dl>
+				</div>
+			</section>
 
 			<ContentSection
 				tone="muted"
-				eyebrow="Why it was created"
-				title="AI work should survive the app it started in"
-				description="People increasingly use several AI products, but their project history remains fragmented. Kontinue AI treats the conversation as something users should be able to bring forward, while building a native Kontinue experience around that portability."
+				title="Where we’re going"
+				description="Today you can move a session between agents on your computer, bring a chat in from another app, and steer it all from your phone. We want that to feel like one continuous piece of work, whichever model, tool or device you pick up next."
 			/>
 
 			{/* <ContentSection
@@ -101,8 +133,8 @@ export default function AboutPage() {
 				</Link>
 			</ContentSection> */}
 
-			<ContentSection eyebrow="Company facts" title="Kontinue AI at a glance">
-				<dl className="mt-12 grid gap-px overflow-hidden rounded-[1.4rem] border border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
+			<ContentSection title="Company facts">
+				<dl className="mt-12 grid gap-px overflow-hidden rounded-[1.4rem] border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
 					{facts.map(([label, value]) => (
 						<div key={label} className="bg-card p-6">
 							<dt className="font-mono text-[0.65rem] uppercase tracking-widest text-muted-foreground">
@@ -129,8 +161,8 @@ export default function AboutPage() {
 			</ContentSection>
 
 			<ProductCTA
-				title="Use an AI platform built for your work."
-				description="Start with K-AI 1.0, import supported conversations, and keep your choice of leading models."
+				title="Continue something today."
+				description="Bring one unfinished session or chat. It’s free to start."
 				eventName="about_final_signup_clicked"
 			/>
 		</>

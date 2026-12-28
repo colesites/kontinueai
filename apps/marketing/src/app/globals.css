@@ -146,6 +146,17 @@
 		font-weight: 600;
 	}
 
+	/* Every large heading, at the size of the homepage hero. It shrinks with the
+	   nearest @container, so a heading in half a column stays in proportion. */
+	.heading {
+		font-family: var(--font-display);
+		font-size: clamp(2.6rem, min(11.5cqw, max(4.7vw, 3.5rem)), 5rem);
+		font-weight: 600;
+		letter-spacing: -0.045em;
+		line-height: 1;
+		text-wrap: balance;
+	}
+
 	.tracking-tightest {
 		letter-spacing: -0.04em;
 	}
@@ -258,6 +269,17 @@
 	}
 	.animate-swap {
 		animation: swapIn 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+	}
+
+	/* Hero entrance. Plain CSS, so the first image doesn't wait for scripts. */
+	@keyframes heroIn {
+		from {
+			opacity: 0;
+			translate: 0 28px;
+		}
+	}
+	.animate-hero-in {
+		animation: heroIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 	}
 
 	.card-shadow {
@@ -374,6 +396,8 @@
 
 @media (prefers-reduced-motion: reduce) {
 	.glow-rail::before,
+	.animate-hero-in,
+	.animate-swap,
 	.animate-wave {
 		animation: none;
 	}

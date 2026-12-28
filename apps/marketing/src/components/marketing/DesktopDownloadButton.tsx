@@ -129,25 +129,30 @@ export function DesktopDownloadButton({
 			</p>
 
 			{/* One flex row so the icons sit on the same line as the words. */}
-			<p className="flex flex-wrap items-center gap-x-1.5 text-[13px] leading-5 text-muted-foreground">
-				<span>Also for</span>
-				{others.map((item, index) => (
-					<span key={item} className="inline-flex items-center gap-1.5">
-						{index > 0 ? <span>and</span> : null}
-						<a
-							href={`/download/${item}`}
-							download
-							onClick={() =>
-								track("desktop_download_clicked", { platform: item, location })
-							}
-							className="inline-flex items-center gap-1 font-medium text-brand-strong hover:underline"
-						>
-							<OsIcon os={item} className="size-3.5 shrink-0" />
-							{LABEL[item]}
-						</a>
-					</span>
-				))}
-			</p>
+			{os === "mobile" ? null : (
+				<p className="flex flex-wrap items-center gap-x-1.5 text-[13px] leading-5 text-muted-foreground">
+					<span>Also for</span>
+					{others.map((item, index) => (
+						<span key={item} className="inline-flex items-center gap-1.5">
+							{index > 0 ? <span>and</span> : null}
+							<a
+								href={`/download/${item}`}
+								download
+								onClick={() =>
+									track("desktop_download_clicked", {
+										platform: item,
+										location,
+									})
+								}
+								className="inline-flex items-center gap-1 font-medium text-brand-strong hover:underline"
+							>
+								<OsIcon os={item} className="size-3.5 shrink-0" />
+								{LABEL[item]}
+							</a>
+						</span>
+					))}
+				</p>
+			)}
 		</div>
 	);
 }

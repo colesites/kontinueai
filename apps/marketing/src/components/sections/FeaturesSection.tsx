@@ -78,14 +78,11 @@ export function FeaturesSection() {
 	return (
 		<section id="features" className="bg-background py-20 lg:py-28">
 			<div className="mx-auto max-w-6xl px-5 lg:px-8">
-				<Reveal className="mx-auto max-w-2xl text-center">
-					<p className="eyebrow">What you get</p>
-					<h2 className="font-display tracking-tightest mt-4 text-4xl leading-[1.06] sm:text-5xl">
-						One place to finish what you started
-					</h2>
-					<p className="mt-5 text-lg leading-relaxed text-muted-foreground">
-						Your conversations, K-AI 1.0 and leading models live together, so
-						one app’s limit never stops your work again.
+				<Reveal className="@container text-center">
+					<h2 className="heading">What you can do on the web</h2>
+					<p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-muted-foreground">
+						Import a chat, switch models in the same thread, and keep the files,
+						memory and tools it needs close by.
 					</p>
 				</Reveal>
 
@@ -122,7 +119,7 @@ export function FeaturesSection() {
 								</div>
 							</div>
 						</div>
-						<Copy title="Continue any chat" href="/import-ai-conversations">
+						<Copy title="Continue any chat" href="/import">
 							Paste a share link from ChatGPT, Claude, Gemini or Perplexity.
 							Every message comes over in order.
 						</Copy>
@@ -160,7 +157,7 @@ export function FeaturesSection() {
 								))}
 							</ul>
 						</div>
-						<Copy title="Switch models mid-thread" href="/supported-models">
+						<Copy title="Switch models mid-thread" href="/models">
 							When one model runs out or gets it wrong, ask another in the same
 							conversation.
 						</Copy>
@@ -186,9 +183,9 @@ export function FeaturesSection() {
 								</span>
 							</div>
 						</div>
-						<Copy title="Our own model, included" href="/kontinue-model">
-							K-AI 1.0 comes with every plan, free included, so you always have
-							a way forward.
+						<Copy title="K-AI 1.0 on every plan" href="/kontinue-model">
+							Our own intelligence layer for everyday work. It comes with every
+							plan, including Free.
 						</Copy>
 					</div>
 
