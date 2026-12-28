@@ -3,40 +3,36 @@ export interface Faq {
 	answer: string;
 }
 
+/** Homepage questions. Pricing, import and web pages keep their own. */
 export const faqs: Faq[] = [
 	{
-		question: "What happens when I hit a limit on Claude or ChatGPT?",
+		question: "What is Kontinue AI?",
 		answer:
-			"Share the conversation, paste the link into Kontinue AI and send your next message. The chat comes over with its messages in order, so you can keep going without waiting for a reset.",
+			"An agentic development environment (ADE) and workspace for continuing AI work across models and platforms. The desktop app runs coding agents such as Claude Code, Codex and Cursor in one place and continues their sessions. The web app does the same for conversations you started in ChatGPT, Claude, Gemini and others.",
 	},
 	{
-		question: "Does the full context come with the chat?",
+		question: "Do I need to pay if I already have Claude or ChatGPT?",
 		answer:
-			"Kontinue AI imports the messages included in the shared conversation, in order. Files, images or tool output that the provider leaves out of a share may not come across.",
+			"No. Agents such as Claude Code and Codex run on your computer with your own sign-in, so they use the plan you already have. That works on the Free plan and never counts towards Kontinue’s limits. You pay for Kontinue when you want its included models, higher limits, or tools like Canvas and Live.",
 	},
 	{
-		question: "Which apps can I import conversations from?",
+		question: "What comes over when I continue a coding session?",
 		answer:
-			"Kontinue AI supports public shared-conversation links from ChatGPT, Claude, and Gemini. ChatGPT data-export files are also supported. Provider access controls or page changes can affect shared-link imports.",
+			"The messages, the project folder and its branch. The next model also gets a short handoff: the original task, recent turns, the plan and the files that changed. You can check for secrets and redact them before you import.",
 	},
 	{
-		question: "Which models can I use, and can I switch mid-conversation?",
+		question: "Does my code go through Kontinue’s servers?",
 		answer:
-			"K-AI 1.0 comes first, alongside selected models from providers including OpenAI, Anthropic, Google, xAI, DeepSeek, Perplexity, Mistral, and others. You can choose a different model for the next reply while the history stays in the same thread. Availability depends on your plan and the catalogue can change.",
+			"Your project stays on your computer, and each agent talks to its own provider through its official command-line tool. Thread messages are saved to your Kontinue account so you can open them on your phone or the web. If you use one of Kontinue’s included models, the parts of your code it needs are sent to that model to answer you.",
 	},
 	{
-		question: "Does Kontinue AI have its own model?",
+		question: "Is there a mobile app?",
 		answer:
-			"Yes. K-AI 1.0 is Kontinue AI’s native intelligence and orchestration layer. It works with underlying open-source models and Kontinue product capabilities. It is not presented as a foundation model trained from scratch.",
+			"The iPhone and Android apps are coming soon. Until then, open Kontinue in your phone’s browser: you can read threads, approve commands, answer questions and send new prompts to your computer.",
 	},
 	{
-		question: "Is there a desktop or mobile app?",
+		question: "Which computers does the desktop app support?",
 		answer:
-			"Kontinue AI runs in any modern browser today. Apps for desktop, iPhone, iPad and Android are in development. Leave your email on the download page and we will let you know when they launch.",
-	},
-	{
-		question: "Is there a free plan?",
-		answer:
-			"Yes. Free includes K-AI 1.0, 10 conversation imports, K-AI web search, and a small AI-memory allowance. Starter, Plus, Pro, and Max add higher limits, more model groups, and additional tools.",
+			"macOS on Apple silicon and Intel, Windows 10 and 11, and Linux as an AppImage, .deb or .rpm. It is in alpha and updates itself.",
 	},
 ];

@@ -2,13 +2,17 @@
 
 import type { Metadata } from "swift-rust";
 import { JsonLd } from "@/components/marketing/JsonLd";
+import { AgentPlansSection } from "@/components/sections/AgentPlansSection";
+import { ContinueSessionSection } from "@/components/sections/ContinueSessionSection";
 import { FAQSection } from "@/components/sections/FAQSection";
-import { FeaturesSection } from "@/components/sections/FeaturesSection";
 import { FinalCTA } from "@/components/sections/FinalCTA";
 import { HeroSection } from "@/components/sections/HeroSection";
-import { HowItWorksSection } from "@/components/sections/HowItWorksSection";
-import { PricingSection } from "@/components/sections/PricingSection";
-import { pricingTiers } from "@/data/pricing";
+import { RemoteSection } from "@/components/sections/RemoteSection";
+import { TestimonialsSection } from "@/components/sections/TestimonialsSection";
+import { WebImportSection } from "@/components/sections/WebImportSection";
+import { WhyKontinueSection } from "@/components/sections/WhyKontinueSection";
+import { WorkspaceSection } from "@/components/sections/WorkspaceSection";
+import { testimonials } from "@/data/testimonials";
 import {
 	formatDownloads,
 	getDesktopRelease,
@@ -18,9 +22,9 @@ import { pageMetadata } from "@/lib/metadata";
 import { softwareSchema } from "@/lib/structured-data";
 
 export const metadata: Metadata = pageMetadata({
-	title: "Continue ChatGPT, Claude and Claude Code After a Limit | Kontinue AI",
+	title: "Kontinue AI | The ADE for Continuing AI Work Across Models",
 	description:
-		"Out of messages in ChatGPT, Claude or Gemini, or rate-limited in Claude Code or Codex? Paste the share link and keep going with the full context.",
+		"Continue Claude Code and Codex sessions after a limit, run coding agents side by side on your own plans, and steer them from your phone. Free to start.",
 	path: "/",
 });
 
@@ -37,9 +41,13 @@ export default async function Home() {
 		<>
 			<JsonLd data={softwareSchema} />
 			<HeroSection desktop={desktop} />
-			<HowItWorksSection />
-			<FeaturesSection />
-			<PricingSection tiers={pricingTiers} />
+			<ContinueSessionSection />
+			<AgentPlansSection />
+			<RemoteSection />
+			<WorkspaceSection />
+			<WebImportSection />
+			<WhyKontinueSection />
+			<TestimonialsSection items={testimonials} />
 			<FAQSection />
 			<FinalCTA />
 		</>

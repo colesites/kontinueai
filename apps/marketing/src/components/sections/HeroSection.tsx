@@ -1,18 +1,7 @@
-"use client";
-
-import { useRef } from "react";
 import { DesktopDownloadButton } from "@/components/marketing/DesktopDownloadButton";
 import { ParticleLogos } from "@/components/marketing/ParticleLogos";
+import { DesktopFrame, PhoneFrame } from "@/components/marketing/ProductFrame";
 import { TrackedLink } from "@/components/marketing/TrackedLink";
-import { Image } from "@/components/ui/image";
-import { modelLogos } from "@/data/models";
-import { appLinks } from "@/data/product";
-import { gsap, useGSAP } from "@/lib/gsap";
-
-const DEMO_SRC =
-	"https://res.cloudinary.com/djsskkp4r/video/upload/q_auto/f_auto/v1784125732/Kontinue_AI_Demo_lqp7s6.mp4";
-const DEMO_POSTER =
-	"https://res.cloudinary.com/djsskkp4r/video/upload/so_2,q_auto/v1784125732/Kontinue_AI_Demo_lqp7s6.jpg";
 
 export function HeroSection({
 	desktop = { version: null, downloads: null },
@@ -20,185 +9,78 @@ export function HeroSection({
 	/** Latest desktop release, for the download button. */
 	desktop?: { version: string | null; downloads: string | null };
 }) {
-	const root = useRef<HTMLElement>(null);
-	const stage = useRef<HTMLDivElement>(null);
-
-	useGSAP(
-		() => {
-			const reduced = window.matchMedia(
-				"(prefers-reduced-motion: reduce)",
-			).matches;
-
-			const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
-			tl.fromTo(
-				"[data-h='line']",
-				{ autoAlpha: 0, yPercent: 110 },
-				{ autoAlpha: 1, yPercent: 0, duration: 0.9, stagger: 0.1 },
-			)
-				.fromTo(
-					"[data-h='fade']",
-					{ autoAlpha: 0, y: 14 },
-					{ autoAlpha: 1, y: 0, duration: 0.7, stagger: 0.08 },
-					"-=0.5",
-				)
-				.fromTo(
-					"[data-h='card']",
-					{ autoAlpha: 0, y: 48 },
-					{ autoAlpha: 1, y: 0, duration: 1.1 },
-					"-=0.6",
-				);
-
-			// The window starts leaning back and settles flat as you scroll in.
-			if (!reduced && stage.current) {
-				gsap.fromTo(
-					stage.current,
-					{ rotateX: 16, scale: 0.94 },
-					{
-						rotateX: 0,
-						scale: 1,
-						ease: "none",
-						scrollTrigger: {
-							trigger: stage.current,
-							start: "top 92%",
-							end: "top 22%",
-							scrub: 0.6,
-						},
-					},
-				);
-			}
-		},
-		{ scope: root },
-	);
-
 	return (
-		<section
-			ref={root}
-			className="relative overflow-hidden pt-40 sm:pt-48 xl:pt-36"
-		>
+		<section className="relative flex min-h-svh flex-col justify-center overflow-x-clip pt-44 pb-16 sm:pt-52 xl:min-h-[max(100svh,46rem)] xl:py-0">
 			<div
 				aria-hidden
 				className="bg-grid mask-fade-edges pointer-events-none absolute inset-0 opacity-70"
 			/>
-			{/* The models and agents Kontinue works with, around the headline. */}
-			<div className="pointer-events-none absolute inset-x-0 top-0 h-[42rem]">
-				<ParticleLogos />
-			</div>
 
-			<div className="relative mx-auto max-w-6xl px-5 lg:px-8">
-				<div className="mx-auto max-w-4xl text-center">
-					<h1 className="font-display tracking-tightest text-[2.9rem] leading-[1] sm:text-7xl lg:text-[5.5rem]">
-						<span className="block overflow-hidden pb-[0.06em]">
-							<span data-h="line" data-anim className="block">
-								Hit your AI limit?
-							</span>
-						</span>
-						{/* Keeps a space between the lines in the text search engines read. */}{" "}
-						<span className="block overflow-hidden pb-[0.14em]">
-							<span data-h="line" data-anim className="block text-brand">
-								Keep going.
-							</span>
-						</span>
+			<div className="relative z-10 mx-auto w-full max-w-6xl px-5 lg:px-8">
+				<div className="text-center xl:w-[min(33vw,34rem)] xl:pt-12 xl:text-left">
+					<h1 className="font-display text-[clamp(2.9rem,12.5vw,5.75rem)] leading-[0.98] font-semibold tracking-[-0.045em] xl:text-[min(4.7vw,5rem)]">
+						Your AI session doesn’t have to end here. Continue.
 					</h1>
-
-					<p
-						data-h="fade"
-						data-anim
-						className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl"
-					>
-						Bring any chat from ChatGPT, Claude or Gemini into Kontinue and pick
-						up where you left off, on the model you choose.
+					<p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground xl:mx-0 xl:max-w-[27rem]">
+						Kontinue AI is the agentic development environment (ADE) for
+						continuing AI work across models and platforms, with the plans you
+						already pay for.
 					</p>
-
-					<div data-h="fade" data-anim className="mt-9">
+					<div className="mt-8">
 						<DesktopDownloadButton
 							location="homepage_hero"
 							version={desktop.version}
 							downloads={desktop.downloads}
+							className="xl:items-start xl:text-left"
 							secondary={
 								<TrackedLink
-									href={appLinks.signUp}
-									target="_blank"
-									rel="noopener noreferrer"
-									eventName="hero_start_free_clicked"
+									href="/web"
+									eventName="hero_web_clicked"
 									eventProperties={{ location: "homepage_hero" }}
 									variant="outline"
 									size="lg"
-									className="w-full sm:w-auto"
+									className="w-full px-6 sm:w-auto"
 								>
-									Continue a chat on the web
+									Try Kontinue Web
 								</TrackedLink>
 							}
 						/>
-					</div>
-				</div>
-
-				{/* Product stage */}
-				<div
-					data-h="card"
-					data-anim
-					className="relative mx-auto mt-14 max-w-5xl sm:mt-16"
-					style={{ perspective: "2200px" }}
-				>
-					<div
-						aria-hidden
-						className="bloom pointer-events-none absolute inset-x-[8%] top-[18%] bottom-[-6%] opacity-60"
-					/>
-					<div
-						ref={stage}
-						className="glow-rail card-shadow rounded-[1.25rem]"
-						style={{ transformOrigin: "50% 100%" }}
-					>
-						<div className="aspect-[1920/1200] overflow-hidden rounded-[inherit] bg-foreground">
-							<video
-								aria-label="Kontinue AI conversation import demo"
-								autoPlay
-								className="block size-full object-cover"
-								disablePictureInPicture
-								disableRemotePlayback
-								loop
-								muted
-								playsInline
-								poster={DEMO_POSTER}
-								preload="auto"
-								src={DEMO_SRC}
-								width={1920}
-								height={1200}
-							>
-								<track kind="captions" />
-							</video>
-						</div>
+						<p className="mt-2 text-[13px] text-muted-foreground">
+							iPhone and Android apps coming soon
+						</p>
 					</div>
 				</div>
 			</div>
 
-			<div className="relative mx-auto mt-16 max-w-6xl px-5 lg:mt-20 lg:px-8">
-				<div className="flex flex-col items-center gap-x-10 gap-y-5 border-t border-border py-8 xl:flex-row xl:justify-between">
-					<p className="shrink-0 text-sm text-muted-foreground">
-						Continue on K-AI 1.0 or models from
-					</p>
-					<ul
-						aria-label="Supported AI model providers"
-						className="flex flex-wrap items-center justify-center gap-x-8 gap-y-4"
-					>
-						{modelLogos
-							.filter((model) => model.name !== "K-AI 1.0")
-							.map((model) => (
-								<li
-									key={model.name}
-									className="flex items-center gap-2 text-sm font-medium text-muted-foreground"
-								>
-									<Image
-										src={model.src}
-										alt=""
-										width={20}
-										height={20}
-										className="size-5 object-contain opacity-70 grayscale"
-									/>
-									{model.name}
-								</li>
-							))}
-					</ul>
+			{/* Product: under the copy on small screens. On wide ones a tilted window
+			    runs off the right edge with the phone in front, sized by the screen. */}
+			<div className="relative mx-auto mt-14 w-full max-w-4xl px-5 pb-10 lg:px-8 xl:absolute xl:inset-y-0 xl:left-1/2 xl:mt-0 xl:w-[min(100vw,120rem)] xl:max-w-none xl:-translate-x-1/2 xl:p-0">
+				<div className="xl:absolute xl:top-[calc(50%+min(5vw,6rem))] xl:left-[calc(63%-16rem)] xl:w-[59%] xl:-translate-y-1/2 xl:-rotate-4">
+					<div className="animate-hero-in">
+						<DesktopFrame
+							src="/product/desktop-agents-1200.webp"
+							srcSet="/product/desktop-agents-1200.webp 1200w, /product/desktop-agents.webp 2400w"
+							sizes="(min-width: 1280px) 59vw, 100vw"
+							alt="Kontinue AI on desktop: Claude Opus 5.6 leads a checkout task while Codex, Cursor and Antigravity each work on their own branch"
+							priority
+						/>
+					</div>
 				</div>
+				<div className="absolute right-6 -bottom-4 w-[27%] max-w-[13.5rem] min-w-[7.5rem] xl:top-[calc(50%-min(5.5vw,6.6rem))] xl:right-auto xl:bottom-auto xl:left-[83%] xl:w-[14%] xl:max-w-none xl:-translate-y-1/2 xl:rotate-6">
+					<div className="animate-hero-in [animation-delay:0.15s]">
+						<PhoneFrame
+							src="/product/phone-threads.webp"
+							alt="The same threads on a phone, with one waiting for an answer"
+							priority
+							className="w-full max-xl:rounded-[1.5rem] max-xl:p-1 max-xl:[&>div]:rounded-[1.25rem]"
+						/>
+					</div>
+				</div>
+			</div>
+
+			{/* The models and agents Kontinue works with, around the product. */}
+			<div className="pointer-events-none absolute inset-x-0 top-0 h-[42rem] xl:h-[calc(100%+8rem)]">
+				<ParticleLogos />
 			</div>
 		</section>
 	);

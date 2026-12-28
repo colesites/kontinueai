@@ -1,7 +1,6 @@
-import Link from "swift-rust/link";
 import { Reveal } from "@/components/anim/Reveal";
-import { Button } from "@/components/ui/button";
-import { APP_URL } from "@/lib/structured-data";
+import { TrackedLink } from "@/components/marketing/TrackedLink";
+import { appLinks } from "@/data/product";
 
 export function FinalCTA() {
 	return (
@@ -12,48 +11,38 @@ export function FinalCTA() {
 						<div className="relative overflow-hidden rounded-[inherit] bg-foreground px-6 py-16 text-center sm:px-12 sm:py-24">
 							<div
 								aria-hidden
-								className="bloom pointer-events-none absolute inset-x-[15%] -bottom-1/2 h-full opacity-80"
-							/>
-							<div
-								aria-hidden
 								className="bg-grid mask-fade-edges pointer-events-none absolute inset-0 opacity-[0.12] invert"
 							/>
-							<div className="relative">
-								<h2 className="font-display tracking-tightest mx-auto max-w-2xl text-4xl leading-[1.05] text-background sm:text-5xl">
-									Your chat isn’t over. Keep going.
+							<div className="@container relative">
+								<h2 className="heading text-background">
+									Your work deserves to continue.
 								</h2>
 								<p className="mx-auto mt-6 max-w-md text-lg leading-relaxed text-background/70">
-									Bring the conversation over and pick up right where you left
-									off. Free to start.
+									Open the session you left unfinished. Free to start, with the
+									plans you already have.
 								</p>
 								<div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
-									<Button
-										asChild
+									<TrackedLink
+										href="/download"
+										eventName="final_cta_download_clicked"
+										eventProperties={{ location: "homepage_final" }}
 										variant="brand"
 										size="lg"
 										className="w-full sm:w-auto"
 									>
-										<Link
-											href={`${APP_URL}/sign-up`}
-											target="_blank"
-											rel="noopener noreferrer"
-										>
-											Continue a chat
-										</Link>
-									</Button>
-									<Button
-										asChild
+										Download Desktop
+									</TrackedLink>
+									<TrackedLink
+										href={appLinks.signUp}
+										target="_blank"
+										rel="noopener noreferrer"
+										eventName="final_cta_web_clicked"
+										eventProperties={{ location: "homepage_final" }}
 										size="lg"
 										className="w-full border border-background/25 bg-transparent text-background hover:bg-background/10 sm:w-auto"
 									>
-										<Link
-											href={`${APP_URL}/sign-in`}
-											target="_blank"
-											rel="noopener noreferrer"
-										>
-											Sign in
-										</Link>
-									</Button>
+										Try Kontinue Web
+									</TrackedLink>
 								</div>
 							</div>
 						</div>

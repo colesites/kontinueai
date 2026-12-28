@@ -52,21 +52,15 @@ export interface ProductPlan {
 	features: string[];
 }
 
-export interface SupportedModelGroup {
-	id: string;
-	displayName: string;
-	provider: string;
-	category: "Kontinue native" | "External provider";
-	bestSuitedFor: string;
-	availability: string;
-	planRequirement: string;
-	status: "Available";
-	lastReviewed: string;
-	logo?: string;
-}
-
 export interface ImportSource {
-	id: "chatgpt" | "claude" | "gemini" | "perplexity" | "kontinue";
+	id:
+		| "chatgpt"
+		| "claude"
+		| "gemini"
+		| "grok"
+		| "perplexity"
+		| "deepseek"
+		| "kontinue";
 	name: string;
 	status: "Available";
 	methods: Array<"Shared conversation link" | "Data export file">;
@@ -81,7 +75,7 @@ export const product = {
 		name: "Kontinue AI",
 		website: "https://kontinueai.com",
 		appUrl: "https://chat.kontinueai.com",
-		productCategory: "AI platform and AI assistant",
+		productCategory: "Agentic development environment and AI workspace",
 		// founder: {
 		// 	name: "Aderibigbe Adedamola",
 		// 	role: "Founder",
@@ -123,8 +117,8 @@ export const product = {
 	},
 	positioning: {
 		short:
-			"Kontinue AI is a multi-model AI platform with its own native intelligence layer, access to leading AI models, and technology for importing and continuing AI conversations.",
-		long: "Kontinue AI is an AI platform and assistant for users around the world. K-AI 1.0, Kontinue AI’s native intelligence layer, sits alongside supported models from leading providers. Users can import existing AI conversations, preserve the available message context, and continue with the model that fits their work.",
+			"Kontinue AI is an agentic development environment (ADE) and workspace for continuing AI work across models and platforms.",
+		long: "Kontinue AI is an agentic development environment (ADE) and workspace for continuing AI work across models and platforms. On desktop it runs coding agents such as Claude Code, Codex and Cursor side by side with the plans you already pay for, and picks up their sessions when one hits a limit. On the web it brings in shared conversations from ChatGPT, Claude, Gemini and others so you can continue with another model.",
 	},
 	nativeModel: {
 		name: "K-AI 1.0",
@@ -247,6 +241,20 @@ export const importSources: ImportSource[] = [
 		logo: "/gemini.svg",
 	},
 	{
+		id: "grok",
+		name: "Grok",
+		status: "Available",
+		methods: ["Shared conversation link"],
+		preserves: [
+			"Extracted message text",
+			"Speaker order",
+			"Conversation sequence",
+		],
+		limitations:
+			"The shared page must be publicly reachable. Images and tool output may not transfer.",
+		logo: "/grok-light.svg",
+	},
+	{
 		id: "perplexity",
 		name: "Perplexity",
 		status: "Available",
@@ -261,6 +269,20 @@ export const importSources: ImportSource[] = [
 		logo: "/perplexity.svg",
 	},
 	{
+		id: "deepseek",
+		name: "DeepSeek",
+		status: "Available",
+		methods: ["Shared conversation link"],
+		preserves: [
+			"Extracted message text",
+			"Speaker order",
+			"Conversation sequence",
+		],
+		limitations:
+			"The shared page must be publicly reachable. Images and tool output may not transfer.",
+		logo: "/logos/deepseek.svg",
+	},
+	{
 		id: "kontinue",
 		name: "Kontinue AI",
 		status: "Available",
@@ -271,45 +293,15 @@ export const importSources: ImportSource[] = [
 	},
 ];
 
-export const supportedModelGroups: SupportedModelGroup[] = [
-	{
-		id: "kai",
-		displayName: "K-AI 1.0",
-		provider: "Kontinue AI",
-		category: "Kontinue native",
-		bestSuitedFor:
-			"Everyday work, writing, research assistance, reasoning, and coding support",
-		availability: "Available as the default native option",
-		planRequirement: "All plans; request limits vary",
-		status: "Available",
-		lastReviewed: "2026-07-14",
-		logo: "/kontinueai-icon.png",
-	},
-	...[
-		["openai", "OpenAI models", "OpenAI", "/openai.svg"],
-		["anthropic", "Claude models", "Anthropic", "/claude-ai-icon.svg"],
-		["google", "Gemini models", "Google", "/gemini.svg"],
-		["xai", "Grok models", "xAI", "/grok-light.svg"],
-		["deepseek", "DeepSeek models", "DeepSeek", undefined],
-		["perplexity", "Perplexity models", "Perplexity", "/perplexity.svg"],
-		["minimax", "MiniMax models", "MiniMax", undefined],
-		["zai", "Z.ai models", "Z.ai", undefined],
-		["alibaba", "Qwen and Alibaba models", "Alibaba", "/qwen_light.svg"],
-		["moonshot", "Moonshot AI models", "Moonshot AI", undefined],
-		["mistral", "Mistral models", "Mistral", "/mistral-ai_logo.svg"],
-	].map(([id, displayName, provider, logo]) => ({
-		id: id as string,
-		displayName: displayName as string,
-		provider: provider as string,
-		category: "External provider" as const,
-		bestSuitedFor: "Varies by the selected model and provider",
-		availability: "Selected models; the catalogue can change",
-		planRequirement: "Availability depends on model and plan",
-		status: "Available" as const,
-		lastReviewed: "2026-07-14",
-		...(logo ? { logo: logo as string } : {}),
-	})),
-];
+/** Shared links that also import, without a guide or a tested list of limits. */
+export const moreImportSources = [
+	"Microsoft Copilot",
+	"Qwen",
+	"Kimi",
+	"Meta AI",
+	"T3 Chat",
+	"Manus",
+] as const;
 
 export const blogCategories = [
 	"Product",
@@ -325,6 +317,7 @@ export const appLinks = {
 	signIn: `${product.company.appUrl}/sign-in`,
 	import: product.company.appUrl,
 	pricing: `${product.company.appUrl}/pricing`,
+	feedback: `${product.company.appUrl}/feedback`,
 } as const;
 
 export function getImportSource(id: ImportSource["id"]): ImportSource {

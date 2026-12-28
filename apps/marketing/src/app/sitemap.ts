@@ -9,15 +9,18 @@ import { SITEMAP_POSTS_QUERY } from "@/sanity/lib/queries";
  * real. Blog pages follow their newest post instead.
  */
 const pages: Record<string, string> = {
-	"/": "2026-11-12",
+	"/": "2026-12-28",
+	"/web": "2026-12-28",
+	"/import": "2026-12-28",
+	"/features": "2026-12-28",
+	"/models": "2026-12-28",
+	"/customers": "2026-12-28",
 	"/kontinue-model": "2026-10-14",
-	"/import-ai-conversations": "2026-07-16",
 	"/import-chatgpt-conversations": "2026-07-16",
 	"/import-claude-conversations": "2026-07-16",
 	"/import-gemini-conversations": "2026-07-16",
-	"/supported-models": "2026-07-16",
-	"/pricing": "2026-09-07",
-	"/about": "2026-08-24",
+	"/pricing": "2026-12-28",
+	"/about": "2026-12-28",
 	"/security": "2026-07-16",
 	"/press": "2026-08-24",
 	"/download": "2026-11-12",
@@ -43,8 +46,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 	const priority = (path: string) =>
 		path === "/"
 			? 1
-			: path === "/kontinue-model" ||
-					path === "/import-ai-conversations" ||
+			: path === "/features" ||
+					path === "/import" ||
+					path === "/web" ||
 					path === "/download"
 				? 0.9
 				: 0.7;

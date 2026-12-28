@@ -66,7 +66,7 @@ export default function NotFound() {
 					data-anim
 					className="font-display tracking-tightest mt-6 text-[2.75rem] leading-[1.02] sm:text-6xl lg:text-[4.75rem]"
 				>
-					Page not <span className="text-brand">found</span>
+					Page not found
 				</h1>
 
 				<p

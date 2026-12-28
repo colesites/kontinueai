@@ -20,7 +20,7 @@ import { pageMetadata, SITE_URL } from "@/lib/metadata";
 export const metadata: Metadata = pageMetadata({
 	title: "Download Kontinue AI for Mac, Windows and Linux",
 	description:
-		"Download Kontinue AI for Mac, Windows and Linux. Chat with every major model and continue Claude Code and Codex sessions when you hit a limit.",
+		"Download Kontinue AI for Mac, Windows and Linux. Run Claude Code, Codex and Cursor side by side and continue their sessions when you hit a limit.",
 	path: "/download",
 });
 
@@ -155,14 +155,14 @@ export default async function DownloadPage() {
 							<span className="size-1.5 rounded-full bg-brand" />
 							Desktop app, now in alpha
 						</p>
-						<h1 className="font-display tracking-tightest mx-auto mt-6 text-[2.75rem] leading-[1.02] sm:text-7xl">
+						<h1 className="heading mx-auto mt-6">
 							Every model. <br />
-							Every agent. One app.
+							Every agent. <br />
+							One app.
 						</h1>
 						<p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground">
-							Chat with Claude, GPT, Gemini and more, and code with Kode. Hit a
-							limit in Claude Code or Codex and pick the project up right where
-							it stopped.
+							Run Claude Code, Codex and Cursor side by side on your own plans.
+							Hit a limit in one and pick the project up right where it stopped.
 						</p>
 					</Reveal>
 

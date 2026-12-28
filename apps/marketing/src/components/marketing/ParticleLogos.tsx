@@ -12,9 +12,11 @@ import { cn } from "@/lib/utils";
 type Logo = {
 	name: string;
 	src: string;
-	/** Centre: px from the middle of the hero, and px from its top. */
+	/** Centre: px from the middle of the hero, on a 1920px wide screen. */
 	dx: number;
-	y: number;
+	dy: number;
+	/** Measure dx from the window's left edge instead, so the tile stays on its corner. */
+	onWindow?: boolean;
 	/** Tile size in px, tilt in degrees, and how much it follows the pointer (0 to 1). */
 	tile: number;
 	rotate: number;
@@ -23,71 +25,72 @@ type Logo = {
 	gradient?: string[];
 };
 
-// Desktop: close around the headline, two above its corners, two beside it, two beside
-// the buttons, and DeepSeek further out on the left.
+// Wide screens: around the app window and the phone, larger toward the front.
 const LOGOS: Logo[] = [
 	{
 		name: "OpenCode",
 		src: "/logos/opencode.svg",
-		dx: -370,
-		y: 104,
-		tile: 84,
-		rotate: -5,
-		depth: 0.5,
+		dx: 905,
+		dy: -385,
+		tile: 74,
+		rotate: 9,
+		depth: 0.6,
 	},
 	{
 		name: "Antigravity",
 		src: "/logos/antigravity.svg",
-		dx: 370,
-		y: 104,
-		tile: 84,
-		rotate: 5,
-		depth: 0.55,
+		dx: 880,
+		dy: 205,
+		tile: 124,
+		rotate: -9,
+		depth: 0.9,
 		gradient: ["#3186ff", "#8e5cf6", "#ea4335", "#fbbc04"],
 	},
 	{
 		name: "Claude",
 		src: "/claude-ai-icon.svg",
-		dx: -510,
-		y: 236,
-		tile: 112,
-		rotate: -7,
+		dx: 225,
+		dy: -345,
+		tile: 156,
+		rotate: -13,
 		depth: 1,
 	},
 	{
 		name: "OpenAI",
 		src: "/openai.svg",
-		dx: 510,
-		y: 236,
-		tile: 108,
-		rotate: 6,
-		depth: 0.9,
+		dx: 430,
+		dy: -262,
+		tile: 116,
+		rotate: 9,
+		depth: 0.8,
 	},
 	{
 		name: "Cursor",
 		src: "/logos/cursor.svg",
-		dx: -430,
-		y: 470,
-		tile: 92,
-		rotate: 8,
-		depth: 0.7,
+		dx: -9,
+		onWindow: true,
+		dy: -105,
+		tile: 70,
+		rotate: -8,
+		depth: 0.55,
 	},
 	{
 		name: "Grok",
 		src: "/grok-light.svg",
-		dx: 430,
-		y: 470,
+		dx: 560,
+		dy: 440,
 		tile: 92,
-		rotate: -8,
+		rotate: 8,
 		depth: 0.75,
 	},
 	{
 		name: "DeepSeek",
 		src: "/logos/deepseek.svg",
-		dx: -600,
-		y: 370,
+		dx: 11,
+		onWindow: true,
+		dy: 345,
 		tile: 80,
-		rotate: 6,
+		rotate: 9,
 		depth: 0.6,
 	},
 ];
@@ -95,7 +98,7 @@ const LOGOS: Logo[] = [
 /** The logo inside a tile takes this share of the tile. */
 const GLYPH = 0.52;
 
-/** Below this width the tiles leave the sides of the headline and line up above it. */
+/** Below this width the tiles line up above the headline. */
 const SIDE_LAYOUT_FROM = 1280;
 
 /** Left to right in the row used on phones and tablets (Claude in the middle). */
@@ -111,13 +114,18 @@ const ROW_ORDER = [
 
 type Place = { x: number; y: number; tile: number; rotate: number };
 
-/** Where each logo's tile sits for this width: beside the headline, or in a row above it. */
-function placesFor(width: number): Place[] {
+/** Where each logo's tile sits for this width: around the app window, or in a row above the headline. */
+function placesFor(width: number, height: number): Place[] {
 	if (width >= SIDE_LAYOUT_FROM) {
+		// The window and phone scale with the screen up to 1920px; so do these.
+		const stage = Math.min(width, 1920);
+		const scale = stage / 1920;
+		// The same left edge HeroSection gives the window.
+		const windowLeft = (width - stage) / 2 + stage * 0.63 - 256;
 		return LOGOS.map((logo) => ({
-			x: width / 2 + logo.dx,
-			y: logo.y,
-			tile: logo.tile,
+			x: (logo.onWindow ? windowLeft : width / 2) + logo.dx * scale,
+			y: height / 2 + logo.dy * scale,
+			tile: logo.tile * scale,
 			rotate: logo.rotate,
 		}));
 	}
@@ -196,11 +204,16 @@ export function ParticleLogos({ className }: { className?: string }) {
 			canvas.style.width = `${width}px`;
 			canvas.style.height = `${height}px`;
 
-			places = placesFor(width);
+			// The canvas runs past the hero so shadows are never cut; places are
+			// measured in the hero itself.
+			places = placesFor(
+				width,
+				canvas.closest("section")?.clientHeight ?? height,
+			);
 			const compact = width < SIDE_LAYOUT_FROM;
 			repel = compact ? 26 : 40;
 			const gap = compact ? 1.6 : 2;
-			dotRadius = compact ? 0.68 : 0.85;
+			dotRadius = compact ? 0.72 : 1;
 			dots = [];
 			for (const [index, logo] of LOGOS.entries()) {
 				const img = images[index];

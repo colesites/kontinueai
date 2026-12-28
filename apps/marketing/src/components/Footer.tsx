@@ -7,9 +7,12 @@ const columns = [
 	{
 		title: "Product",
 		links: [
+			{ href: "/", label: "Desktop and mobile" },
+			{ href: "/web", label: "Web" },
+			{ href: "/import", label: "Import" },
+			{ href: "/features", label: "Features" },
+			{ href: "/models", label: "Models" },
 			{ href: "/kontinue-model", label: "K-AI 1.0" },
-			{ href: "/import-ai-conversations", label: "Import conversations" },
-			{ href: "/supported-models", label: "Supported models" },
 			{ href: "/pricing", label: "Pricing" },
 		],
 	},
@@ -17,6 +20,7 @@ const columns = [
 		title: "Company",
 		links: [
 			{ href: "/about", label: "About" },
+			{ href: "/customers", label: "Customers" },
 			{ href: "/blog", label: "Blog" },
 			{ href: "/press", label: "Press" },
 			{ href: "/security", label: "Security & privacy" },
@@ -28,6 +32,7 @@ const columns = [
 			{ href: "/download", label: "Download" },
 			{ href: appLinks.signUp, label: "Create account", external: true },
 			{ href: appLinks.signIn, label: "Sign in", external: true },
+			{ href: appLinks.feedback, label: "Feedback", external: true },
 			{ href: "/legal/privacy-policy", label: "Privacy policy" },
 			{ href: "/legal/terms-of-service", label: "Terms of service" },
 		],
@@ -110,7 +115,7 @@ export function Footer() {
 				<div className="mt-16 flex flex-col items-start justify-between gap-4 border-t border-border pt-8 text-xs text-muted-foreground sm:flex-row sm:items-center">
 					<p>© {new Date().getFullYear()} Kontinue AI. All rights reserved.</p>
 					<p className="font-mono uppercase tracking-widest">
-						Built for every workflow
+						Continue where you left off
 					</p>
 				</div>
 			</div>

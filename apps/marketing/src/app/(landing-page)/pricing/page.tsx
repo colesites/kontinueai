@@ -3,20 +3,45 @@ import Link from "swift-rust/link";
 import { JsonLd } from "@/components/marketing/JsonLd";
 import {
 	ContentSection,
+	FAQList,
 	PageHero,
 } from "@/components/marketing/PagePrimitives";
 import { PricingComparison } from "@/components/marketing/PricingComparison";
 import { PricingPlanGrid } from "@/components/sections/PricingPlanGrid";
+import { WhyKontinueSection } from "@/components/sections/WhyKontinueSection";
 import { pricingTiers } from "@/data/pricing";
 import { pageMetadata } from "@/lib/metadata";
 import { softwareSchema } from "@/lib/structured-data";
 
 export const metadata: Metadata = pageMetadata({
-	title: "Kontinue AI Pricing | One Platform for Multiple AI Models",
+	title: "Kontinue AI Pricing | Free With Your Own Plans",
 	description:
-		"Compare Kontinue AI plans, use K-AI 1.0, access supported leading models and import existing AI conversations.",
+		"Run Claude Code, Codex and Cursor on the plans you have for free. Compare what Starter, Plus, Pro and Max add: models, limits, Canvas and Live.",
 	path: "/pricing",
 });
+
+const faqs = [
+	{
+		question: "Do Claude Code and Codex use up my Kontinue limits?",
+		answer:
+			"No. When an agent runs with your own sign-in, it uses that provider’s plan and its limits. Kontinue doesn’t count or charge for those turns on any plan.",
+	},
+	{
+		question: "What happens when I reach a limit?",
+		answer:
+			"That model group or tool pauses until your allowance resets, and you can continue with another one. In the desktop app, paid plans keep Kode 1.0 working at a lighter pace.",
+	},
+	{
+		question: "Can I cancel?",
+		answer:
+			"Yes, at any time in your account settings. You keep your plan until the end of the billing period. We don’t refund partial months.",
+	},
+	{
+		question: "How does annual billing work?",
+		answer:
+			"You pay for the year up front at a lower monthly price. Limits still reset every month.",
+	},
+];
 
 export default function PricingPage() {
 	return (
@@ -24,24 +49,24 @@ export default function PricingPage() {
 			<JsonLd data={softwareSchema} />
 			<PageHero
 				eyebrow="Pricing"
-				title="Clear limits. No mystery checkmarks."
-				description="Every plan starts with K-AI 1.0. Compare exact model requests, context, imports, storage, search, creative tools and AI usage credits before you choose."
+				title="Start free. Pay for what you add."
+				description="Coding agents that run on your own subscriptions cost nothing extra here. Pay when you want Kontinue’s included models, higher limits and creative tools."
 				breadcrumbs={[
 					{ name: "Home", href: "/" },
 					{ name: "Pricing", href: "/pricing" },
 				]}
 			/>
 
-			<section className="bg-background py-24 lg:py-32">
-				<div className="mx-auto max-w-[88rem] px-5 lg:px-8">
+			<section className="bg-background pb-24 lg:pb-32">
+				<div className="mx-auto max-w-6xl px-5 lg:px-8">
 					<div className="max-w-3xl">
-						<p className="eyebrow">Monthly or annual</p>
-						<h2 className="font-display tracking-tightest mt-5 text-4xl leading-[1.06] sm:text-5xl">
+						<h2 className="heading">
 							Start small. Move up when the work grows.
 						</h2>
 						<p className="mt-6 text-lg leading-relaxed text-muted-foreground">
-							Plus is the best fit for most people. Pro and Max add Live,
-							Canvas, Kode and Frontier models for more demanding work.
+							Every plan has the desktop app. Plus suits most people who use
+							other models daily. Pro and Max add Canvas, Live, video and
+							Frontier models.
 						</p>
 					</div>
 					<div className="mt-14">
@@ -50,8 +75,9 @@ export default function PricingPage() {
 				</div>
 			</section>
 
+			<WhyKontinueSection showLink={false} />
+
 			<ContentSection
-				tone="muted"
 				eyebrow="How credits work"
 				title="Access is included. Metered AI work uses credits."
 				description="AI usage credits keep different models and tools on one understandable balance. They do not charge you merely for opening a feature."
@@ -61,8 +87,9 @@ export default function PricingPage() {
 						<p className="font-mono text-xs text-brand">01</p>
 						<h3 className="font-display mt-8 text-xl">Feature access</h3>
 						<p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-							Pro and Max include Canvas and Kode access. Opening, editing or
-							organising work in those tools does not spend credits.
+							Every plan includes the desktop app, and Pro and Max include
+							Canvas. Opening, editing or organising work does not spend
+							credits.
 						</p>
 					</article>
 					<article className="rounded-[1.35rem] border border-border bg-card p-7">
@@ -109,13 +136,11 @@ export default function PricingPage() {
 				</p>
 			</ContentSection>
 
-			<section className="bg-background py-24 lg:py-32">
+			<section className="border-t border-border bg-secondary/40 py-24 lg:py-32">
 				<div className="mx-auto max-w-[88rem] px-5 lg:px-8">
 					<div className="max-w-3xl">
 						<p className="eyebrow">Feature comparison</p>
-						<h2 className="font-display tracking-tightest mt-5 text-4xl leading-[1.06] sm:text-5xl">
-							Every limit, side by side.
-						</h2>
+						<h2 className="heading mt-5">Every limit, side by side.</h2>
 						<p className="mt-6 text-lg leading-relaxed text-muted-foreground">
 							Values are shown wherever quantity matters. On smaller screens,
 							pick a plan and read its limits one by one.
@@ -126,10 +151,10 @@ export default function PricingPage() {
 					</div>
 					<div className="mt-8 flex flex-wrap gap-5 text-sm">
 						<Link
-							href="/supported-models"
+							href="/models"
 							className="link-underline font-medium text-brand-strong"
 						>
-							Review supported models
+							See every model
 						</Link>
 						<Link
 							href="/legal/terms-of-service"
@@ -140,6 +165,8 @@ export default function PricingPage() {
 					</div>
 				</div>
 			</section>
+
+			<FAQList items={faqs} title="Questions about billing" />
 		</>
 	);
 }
