@@ -5,6 +5,8 @@
 // Local storage is written synchronously, so the last checkpoint survives the
 // window closing. The user's message is already saved when the turn starts.
 
+import { deviceStore } from "@/lib/device-store";
+
 const STORAGE_KEY = "kontinue.kode.inflight";
 const MAX_CHARS = 200_000;
 
@@ -21,7 +23,7 @@ export type TurnCheckpoint = {
 
 function load(): Record<string, TurnCheckpoint> {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<string, TurnCheckpoint>;
+    return JSON.parse(deviceStore.getItem(STORAGE_KEY) ?? "{}") as Record<string, TurnCheckpoint>;
   } catch {
     return {};
   }
@@ -29,8 +31,8 @@ function load(): Record<string, TurnCheckpoint> {
 
 function save(all: Record<string, TurnCheckpoint>) {
   try {
-    if (Object.keys(all).length === 0) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    if (Object.keys(all).length === 0) deviceStore.removeItem(STORAGE_KEY);
+    else deviceStore.setItem(STORAGE_KEY, JSON.stringify(all));
   } catch {
     // Storage full or blocked: the turn just isn't recoverable.
   }

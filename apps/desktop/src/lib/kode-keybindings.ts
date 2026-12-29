@@ -2,9 +2,10 @@
 //
 // A binding is a string like "mod+shift+k" ("mod" = ⌘ on macOS, Ctrl
 // elsewhere). Defaults live here; the user's overrides are kept in
-// localStorage. Components register a handler per command with
+// the device store. Components register a handler per command with
 // `useKeybinding`, and one window listener dispatches to them.
 
+import { deviceStore } from "@/lib/device-store";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 export type KeybindingGroup = "App" | "Panes" | "Navigation" | "Threads" | "Kode" | "Composer" | "Usage" | "Appearance";
@@ -44,7 +45,7 @@ export const KEYBINDING_COMMANDS: KeybindingCommand[] = [
   { id: "pane.browser", label: "New browser tab", group: "Panes", defaultKeys: "mod+shift+b", when: "In Kode" },
   { id: "kode.newChat", label: "New thread", group: "Kode", defaultKeys: "mod+shift+o", when: "In Kode, not in the editor", editorOwns: true },
   { id: "kode.importSession", label: "Import a session or chat", group: "Kode", defaultKeys: "mod+shift+i", when: "Always" },
-  ...(isMac ? [{ id: "kode.snapshot", label: "Snapshot the screen into a new thread", group: "Kode" as const, defaultKeys: "mod+shift+2", when: "In Kode, with Snapshots on" }] : []),
+  { id: "kode.snapshot", label: "Snapshot the screen into a new thread", group: "Kode", defaultKeys: "mod+shift+2", when: "In Kode, with Snapshots on" },
   { id: "kode.reopenTab", label: "Reopen closed tab", group: "Kode", defaultKeys: "mod+shift+t", when: "In Kode" },
   { id: "kode.closeTab", label: "Close file or tab", group: "Kode", defaultKeys: "mod+w", when: "A file or tab is open" },
   { id: "nav.back", label: "Back", group: "Navigation", defaultKeys: "mod+[", when: "Not in the editor or terminal", notInEditor: true },
@@ -157,7 +158,7 @@ type Overrides = Record<string, string>;
 
 function load(): Overrides {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStore.getItem(STORAGE_KEY);
     return raw ? (JSON.parse(raw) as Overrides) : {};
   } catch {
     return {};
@@ -170,7 +171,7 @@ const listeners = new Set<() => void>();
 function commit(next: Overrides) {
   overrides = next;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    deviceStore.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Keep in memory for this session.
   }

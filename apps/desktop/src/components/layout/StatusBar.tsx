@@ -25,7 +25,7 @@ import { openPanel } from "@/lib/kode-panel";
 import { type KodeChat, useKodeWorkspace } from "@/lib/kode-workspace";
 import { checkForUpdates, useUpdater } from "@/lib/updater";
 import { cn } from "@/lib/utils";
-import { isWindows, thisComputer } from "@/lib/platform";
+import { thisComputer } from "@/lib/platform";
 
 const item =
   "tnum flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground transition-colors row-hover hover:text-foreground data-[state=open]:bg-selected data-[state=open]:text-foreground";
@@ -548,7 +548,7 @@ export function StatusBar() {
       <RunningAgents />
       <KeepAwake />
       {/* Windows has no quick way to ask which programs the app started. */}
-      {isWindows ? null : <ActivityItem />}
+      <ActivityItem />
       <Ports />
       <Updates />
     </footer>

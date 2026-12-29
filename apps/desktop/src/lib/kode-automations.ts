@@ -1,14 +1,13 @@
 // Automations: prompts that run on a schedule, each time in a new thread of
-// their project, or in the thread of the bot they belong to. Kept on this computer, because that is where the agent and
-// the files are. A run is queued like any scheduled prompt (kode-schedule.ts).
+// their project, or in the thread of the bot they belong to. Rust keeps them,
+// works out when each runs and queues it (src-tauri/src/automations.rs).
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { KODE_MODEL_ID } from "@repo/ai/lib/kode";
-import { getSettings } from "./app-settings";
-import { forgetBot, getBot, useBotThreads } from "./kode-bots";
-import { schedulePrompt } from "./kode-schedule";
+import { invoke } from "@tauri-apps/api/core";
+import { useSyncExternalStore } from "react";
+import { deviceStore, onDeviceChange } from "@/lib/device-store";
+import { forgetBot } from "./kode-bots";
+import { notifyRunEvent } from "./kode-notify";
 import type { KodeAgentMode } from "./kode-tools";
-import { useKodeWorkspace } from "./kode-workspace";
 
 export type Repeat = "hourly" | "daily" | "weekdays" | "weekly";
 
@@ -34,29 +33,6 @@ export type Automation = {
   nextRunAt: number;
 };
 
-const KEY = "kontinue.automations";
-const CHECK_MS = 20_000;
-/** A run missed by more than this (the computer was off) waits for the next one. */
-export const LATE_MS = 6 * 3_600_000;
-
-/** The next time after `from` that matches the schedule. */
-export function nextRun({ repeat, time, day }: Pick<Automation, "repeat" | "time" | "day">, from: number): number {
-  const [hours, minutes] = time.split(":").map(Number);
-  const date = new Date(from);
-  date.setSeconds(0, 0);
-  if (repeat === "hourly") {
-    date.setMinutes(minutes);
-    if (date.getTime() <= from) date.setHours(date.getHours() + 1);
-    return date.getTime();
-  }
-  date.setHours(hours, minutes);
-  const fits = () =>
-    date.getTime() > from &&
-    (repeat === "daily" || (repeat === "weekly" ? date.getDay() === day : date.getDay() >= 1 && date.getDay() <= 5));
-  for (let tries = 0; tries < 9 && !fits(); tries += 1) date.setDate(date.getDate() + 1);
-  return date.getTime();
-}
-
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export function describeSchedule({ repeat, time, day }: Pick<Automation, "repeat" | "time" | "day">): string {
@@ -68,24 +44,23 @@ export function describeSchedule({ repeat, time, day }: Pick<Automation, "repeat
   return `${DAYS[day]}s at ${at}`;
 }
 
-let items: Automation[] = (() => {
+const KEY = "kontinue.automations";
+
+function load(): Automation[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "[]") as Automation[];
+    const saved = JSON.parse(deviceStore.getItem(KEY) ?? "[]") as Automation[];
     return Array.isArray(saved) ? saved : [];
   } catch {
     return [];
   }
-})();
-const listeners = new Set<() => void>();
-function commit(next: Automation[]) {
-  items = next;
-  try {
-    localStorage.setItem(KEY, JSON.stringify(items));
-  } catch {
-    // Kept for this session.
-  }
-  for (const listener of listeners) listener();
 }
+
+let items = load();
+const listeners = new Set<() => void>();
+onDeviceChange(KEY, () => {
+  items = load();
+  for (const listener of listeners) listener();
+});
 
 export function useAutomations(): Automation[] {
   return useSyncExternalStore(
@@ -101,80 +76,28 @@ export function useAutomations(): Automation[] {
 
 export type AutomationInput = Pick<Automation, "name" | "prompt" | "projectPath" | "modelId" | "mode" | "botId" | "repeat" | "time" | "day">;
 
-export function saveAutomation(input: AutomationInput, id?: string) {
-  const nextRunAt = nextRun(input, Date.now());
-  if (id) commit(items.map((item) => (item.id === id ? { ...item, ...input, nextRunAt } : item)));
-  else {
-    commit([
-      ...items,
-      { ...input, id: crypto.randomUUID(), enabled: true, createdAt: Date.now(), lastRunAt: null, lastChatId: null, nextRunAt },
-    ]);
-  }
-}
+type Change =
+  | { op: "save"; id: string | null; input: AutomationInput }
+  | { op: "enable"; id: string; enabled: boolean }
+  | { op: "remove"; id: string }
+  | { op: "removeBot"; botId: string };
 
-export function setAutomationEnabled(id: string, enabled: boolean) {
-  commit(items.map((item) => (item.id === id ? { ...item, enabled, nextRunAt: nextRun(item, Date.now()) } : item)));
-}
+const change = (change: Change) =>
+  void invoke("automations_change", { change }).catch((error) => console.error("Could not save the automation", error));
 
-export function removeAutomation(id: string) {
-  commit(items.filter((item) => item.id !== id));
-}
+export const saveAutomation = (input: AutomationInput, id?: string) => change({ op: "save", id: id ?? null, input });
+export const setAutomationEnabled = (id: string, enabled: boolean) => change({ op: "enable", id, enabled });
+export const removeAutomation = (id: string) => change({ op: "remove", id });
 
 /** A bot goes, and its schedules with it. */
 export function removeBot(id: string) {
-  commit(items.filter((item) => item.botId !== id));
+  change({ op: "removeBot", botId: id });
   forgetBot(id);
 }
 
-/** Runs due automations and returns a way to run one now. */
-export function useRunAutomation() {
-  const { folders, createKodeChatRecord } = useKodeWorkspace();
-  const latest = useRef({ folders, createKodeChatRecord });
-  latest.current = { folders, createKodeChatRecord };
-  const { assign } = useBotThreads();
-  const run = useRef(async (automation: Automation) => {
-    const ran = (chatId: string) => {
-      commit(items.map((item) => (item.id === automation.id ? { ...item, lastRunAt: Date.now(), lastChatId: chatId } : item)));
-      return chatId;
-    };
-    if (automation.botId && getBot(automation.botId)) return ran(await assign(automation.botId, automation.prompt));
-    const folder = latest.current.folders.find((item) => item.path === automation.projectPath);
-    const chatId = await latest.current.createKodeChatRecord({ title: automation.name, projectId: folder?.id ?? null });
-    schedulePrompt({
-      chatId,
-      chatTitle: automation.name,
-      text: automation.prompt,
-      modelId: automation.modelId ?? getSettings().defaultKodeModel ?? KODE_MODEL_ID,
-      mode: automation.mode,
-      fireAt: Date.now(),
-      reason: "manual",
-    });
-    return ran(chatId);
+/** Runs it now, whatever its schedule. Answers with the thread it runs in, or null when it couldn't start. */
+export const runAutomation = ({ id }: Automation) =>
+  invoke<string>("automation_run", { id }).catch((error) => {
+    notifyRunEvent({ chatId: null, kind: "failed", detail: String(error) });
+    return null;
   });
-  return run.current;
-}
-
-/** Mounted once (ViewLayout). */
-export function useAutomationRunner() {
-  const run = useRunAutomation();
-  useEffect(() => {
-    let busy = false;
-    const tick = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const now = Date.now();
-        for (const automation of items.filter((item) => item.enabled && item.nextRunAt <= now)) {
-          // Move on first, so a run that fails to start isn't tried every tick.
-          commit(items.map((item) => (item.id === automation.id ? { ...item, nextRunAt: nextRun(item, now) } : item)));
-          if (now - automation.nextRunAt <= LATE_MS) await run(automation).catch(() => {});
-        }
-      } finally {
-        busy = false;
-      }
-    };
-    void tick();
-    const timer = window.setInterval(() => void tick(), CHECK_MS);
-    return () => window.clearInterval(timer);
-  }, [run]);
-}

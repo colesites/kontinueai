@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { findPrUrls, prReadiness, sortByReadiness, summarizeChecks, type PullRequest } from "./kode-prs";
+import { prReadiness, sortByReadiness, summarizeChecks, type PullRequest } from "./kode-prs";
 
 const base: PullRequest = {
   number: 1,
@@ -50,20 +50,4 @@ describe("checks and readiness", () => {
     ]);
     expect(sorted.map((pr) => pr.number)).toEqual([3, 2, 1]);
   });
-});
-
-test("finds PR urls", () => {
-  expect(
-    findPrUrls("Opened https://github.com/Owner/Repo/pull/12 and https://github.com/owner/repo/pull/12."),
-  ).toEqual(["https://github.com/owner/repo/pull/12"]);
-});
-
-test("finds GitLab and Bitbucket PR links too", () => {
-  expect(
-    findPrUrls("See https://gitlab.com/g/sub/r/-/merge_requests/7 and https://bitbucket.org/w/r/pull-requests/3, plus https://git.acme.dev/team/app/-/merge_requests/2."),
-  ).toEqual([
-    "https://gitlab.com/g/sub/r/-/merge_requests/7",
-    "https://bitbucket.org/w/r/pull-requests/3",
-    "https://git.acme.dev/team/app/-/merge_requests/2",
-  ]);
 });

@@ -1,0 +1,400 @@
+[
+  {
+    "name": "read_file",
+    "description": "Read the full text contents of a file in the project.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path relative to the project root (an absolute path inside the project also works)."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "list_dir",
+    "description": "List the files and folders in a directory. Use '' or '.' for the project root.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path relative to the project root (an absolute path inside the project also works)."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "write_file",
+    "description": "Create a new file or overwrite an existing one with the given content. Creates parent directories as needed.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path relative to the project root (an absolute path inside the project also works)."
+        },
+        "content": {
+          "type": "string",
+          "description": "The full file content."
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    }
+  },
+  {
+    "name": "edit_file",
+    "description": "Replace an exact string in a file. old_string must match exactly and be unique unless replace_all is true.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path relative to the project root (an absolute path inside the project also works)."
+        },
+        "old_string": {
+          "type": "string",
+          "description": "Exact text to replace."
+        },
+        "new_string": {
+          "type": "string",
+          "description": "Replacement text."
+        },
+        "replace_all": {
+          "type": "boolean",
+          "description": "Replace every occurrence (default false)."
+        }
+      },
+      "required": [
+        "path",
+        "old_string",
+        "new_string"
+      ]
+    }
+  },
+  {
+    "name": "delete_file",
+    "description": "Delete a file or directory from the project.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path relative to the project root (an absolute path inside the project also works)."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "run_command",
+    "description": "Run a shell command in the project (or a subdirectory). Use for scaffolding (e.g. 'bun create vite my-app', 'npm create next-app'), installing dependencies, git, and running tests. Prefer the user's chosen package manager. The user must approve each command.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "A short plain-English summary of what this command does, e.g. 'Explore the project structure', 'Install dependencies', 'Run the tests'. This is what the user reads when asked to approve the command, so it must be human and never the raw command."
+        },
+        "command": {
+          "type": "string",
+          "description": "The full shell command to run."
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Optional working directory relative to the project root. Defaults to the root."
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  },
+  {
+    "name": "start_background_command",
+    "description": "Start a long-running command in the background (dev server, watcher, `docker compose up`) and return right away with its first output and port. Use this instead of run_command for anything that doesn't exit on its own. The user sees it under Servers / Background tasks and can stop it. Check on it later with read_background_output.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "A short plain-English summary, e.g. 'Start the web dev server'."
+        },
+        "command": {
+          "type": "string",
+          "description": "The full shell command."
+        },
+        "name": {
+          "type": "string",
+          "description": "Short label, e.g. 'web'."
+        }
+      },
+      "required": [
+        "summary",
+        "command"
+      ]
+    }
+  },
+  {
+    "name": "read_background_output",
+    "description": "Read the latest output of a background task (to see errors, or whether a server is ready).",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The task id from start_background_command or list_background_tasks."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "list_background_tasks",
+    "description": "List this chat's background tasks: running ones (with ports) and finished ones.",
+    "parameters": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "stop_background_command",
+    "description": "Stop a background task (and everything it started).",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The task id from start_background_command or list_background_tasks."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "ask_options",
+    "description": "Ask the user a question in the composer banner. Use this instead of writing a questionnaire into the message. kind: single (default), multi, text, confirm, or form. For form, pass questions. Prefer kind single or multi with 2-4 options whenever the answer has likely choices (the user can still type their own answer under the options); use kind text only for truly open questions like a name or a URL. Give every option a one-line description of what it means or its trade-off, put the option you recommend first and end its label with \" (recommended)\".",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "description": "The question to ask."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "single",
+            "multi",
+            "text",
+            "confirm",
+            "form"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "description": "Choices for single or multi.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string",
+                "description": "One line: what this choice means or its trade-off."
+              }
+            },
+            "required": [
+              "value",
+              "label",
+              "description"
+            ]
+          }
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "allowOther": {
+          "type": "boolean",
+          "description": "Let the user type their own answer."
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "questions": {
+          "type": "array",
+          "description": "Several questions answered together.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array"
+              },
+              "allowOther": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "question"
+            ]
+          }
+        }
+      },
+      "required": [
+        "question"
+      ]
+    }
+  },
+  {
+    "name": "update_todos",
+    "description": "Replace the visible checklist. On a multi-step task, call this first with the steps you intend to do, exactly one in_progress. Call it again as each step finishes. Before you stop, call it once more: completed for what you finished, cancelled for what you will not do, pending for what is still left.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "todos": {
+          "type": "array",
+          "description": "The full current task list, in order.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Short task description."
+              },
+              "description": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "in_progress",
+                  "completed",
+                  "cancelled"
+                ]
+              }
+            },
+            "required": [
+              "title",
+              "status"
+            ]
+          }
+        }
+      },
+      "required": [
+        "todos"
+      ]
+    }
+  },
+  {
+    "name": "web_search",
+    "description": "Search the web for current information: library docs, API changes, error messages, release notes. Use it when you're unsure about something that may have changed or isn't in the codebase. Returns a summary with source links.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "A specific search query, e.g. 'Next.js 16 proxy.ts middleware'."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "deep_search",
+    "description": "Research a question with several parts, or compare several options, in one call that runs many searches. It is slower and the user's plan includes few of them, so use web_search first and this only when one search can't answer it.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "The full question, with every part that needs an answer."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "fetch_url",
+    "description": "Read a web page (docs, a GitHub issue, a changelog) as plain text. Use after web_search, or when the user gives a URL.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Full http(s) URL."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "load_skill",
+    "description": "Load the full text of a skill from the SKILLS list in your instructions. Do this before work the skill covers. The result includes the skill's guidance and the list of supporting files it ships.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Skill name exactly as listed."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "read_skill_file",
+    "description": "Read a supporting file inside a loaded skill (a reference doc, script, or template). Use after load_skill when the skill points you at a file.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Skill name exactly as listed."
+        },
+        "path": {
+          "type": "string",
+          "description": "Path relative to the skill directory, e.g. 'references/migrations.md'."
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ]
+    }
+  }
+]

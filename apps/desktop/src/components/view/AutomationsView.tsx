@@ -24,7 +24,7 @@ import {
   saveAutomation,
   setAutomationEnabled,
   useAutomations,
-  useRunAutomation,
+  runAutomation,
 } from "@/lib/kode-automations";
 import { useBots } from "@/lib/kode-bots";
 import { formatCountdown } from "@/lib/kode-limits";
@@ -122,7 +122,6 @@ const iconButton = "grid size-7 place-items-center rounded-lg text-muted-foregro
 function Schedules({ onEdit }: { onEdit: (automation: Automation) => void }) {
   const automations = useAutomations();
   const { folders, selectChat, kodeChats } = useKodeWorkspace();
-  const run = useRunAutomation();
   const bots = useBots();
   const now = Date.now();
   return automations.map((automation) => {
@@ -145,7 +144,7 @@ function Schedules({ onEdit }: { onEdit: (automation: Automation) => void }) {
             Last run
           </button>
         ) : null}
-        <button type="button" title="Run now" aria-label={`Run ${automation.name} now`} onClick={() => void run(automation).then(selectChat)} className={iconButton}>
+        <button type="button" title="Run now" aria-label={`Run ${automation.name} now`} onClick={() => void runAutomation(automation).then((chatId) => chatId && selectChat(chatId))} className={iconButton}>
           <Play size={14} strokeWidth={1.7} />
         </button>
         <button type="button" title="Edit" aria-label={`Edit ${automation.name}`} onClick={() => onEdit(automation)} className={iconButton}>

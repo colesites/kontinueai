@@ -1,7 +1,8 @@
 // Pull requests in the workspace panel: GitHub CLI data (src-tauri/src/panel.rs),
 // a merge-readiness score for sorting, and which Kode chat opened each PR
-// (found by spotting the PR's URL in that chat's messages).
+// (src-tauri/src/prs/links.rs).
 
+import { deviceStore, onDeviceChange } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 
@@ -114,10 +115,6 @@ export function reviewersOf(pr: PullRequest): { login: string; state: "APPROVED"
   return [...seen].map(([login, state]) => ({ login, state }));
 }
 
-/** One PR by URL (src-tauri panel_pr_view): found however old it is. */
-export const getPullRequest = (root: string, url: string) =>
-  invoke<PullRequest>("panel_pr_view", { root, url });
-
 export const mergePullRequest = (root: string, number: number, method: "squash" | "merge" | "rebase") =>
   invoke<void>("panel_pr_merge", { root, number, method });
 
@@ -171,118 +168,35 @@ export const reviewPullRequest = (
 export type PrThread = { chatId: string; chatTitle: string };
 
 const LINKS_KEY = "kode.pr-threads";
-// GitHub /pull/N, GitLab (any host) /-/merge_requests/N, Bitbucket /pull-requests/N.
-const PR_URL =
-  /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|[\w.-]+\/(?:[\w.-]+\/)+-\/merge_requests\/\d+|bitbucket\.org\/[\w.-]+\/[\w.-]+\/pull-requests\/\d+)/g;
-
-let links: Record<string, PrThread> = loadLinks();
-const listeners = new Set<() => void>();
 
 function loadLinks(): Record<string, PrThread> {
   try {
-    return JSON.parse(localStorage.getItem(LINKS_KEY) ?? "{}") as Record<string, PrThread>;
+    return JSON.parse(deviceStore.getItem(LINKS_KEY) ?? "{}") as Record<string, PrThread>;
   } catch {
     return {};
   }
 }
 
-/** PR URLs mentioned in a piece of text (deduplicated, normalized). */
-export function findPrUrls(text: string): string[] {
-  return [...new Set((text.match(PR_URL) ?? []).map((url) => url.toLowerCase()))];
-}
-
-/** Remember the first chat that mentioned each PR URL in `texts`. */
-export function recordPrLinks(chatId: string, chatTitle: string, texts: string[]) {
-  let changed = false;
-  const next = { ...links };
-  for (const url of texts.flatMap(findPrUrls)) {
-    if (!next[url]) {
-      next[url] = { chatId, chatTitle };
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  links = next;
-  try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify(links));
-  } catch {
-    // Storage blocked: links last for this session.
-  }
+let links = loadLinks();
+const listeners = new Set<() => void>();
+onDeviceChange(LINKS_KEY, () => {
+  links = loadLinks();
   for (const listener of listeners) listener();
-}
-
-/** A command that publishes work, so the branch's PR belongs to the chat that ran it. */
-const SHIP_COMMAND = /\bgit\s+push\b|\bgh\s+pr\s+(?:create|merge|ready|edit|reopen)\b|\bglab\s+mr\b/;
-/** A merged PR found by branch counts only if it changed this recently (this turn, not an old PR on a reused branch name). */
-const RECENT_MERGE_MS = 60 * 60 * 1000;
+});
 
 type TurnStep = { args?: unknown; result?: string; description?: string };
 
-function stepText(step: TurnStep): string {
-  const args = step.args && typeof step.args === "object" ? JSON.stringify(step.args) : "";
-  return [step.description ?? "", args, step.result ?? ""].join("\n");
-}
-
-/** The command a step ran (not its output: printed text can mention `git push`). */
-function stepCommand(step: TurnStep): string {
-  const args = step.args && typeof step.args === "object" ? (step.args as Record<string, unknown>) : {};
-  return typeof args.command === "string" ? args.command : (step.description ?? "");
-}
-
-/** "host/owner/repo" for a remote URL (https, ssh or scp-style). */
-export function repoOfRemote(remote: string): string | null {
-  const match =
-    /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)[:/](.+?)(?:\.git)?\/?$/i.exec(remote.trim());
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
-}
-
-/** "host/owner/repo" for a GitHub, GitLab or Bitbucket PR URL. */
-export function repoOfPrUrl(url: string): string | null {
-  const match = /^https:\/\/([^/]+)\/(.+?)\/(?:pull|-\/merge_requests|pull-requests)\/\d+/i.exec(url);
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
-}
-
-/**
- * Link the PRs a turn opened or pushed to, whichever agent ran it. Only a
- * turn that published work (`git push`, `gh pr create`, …) links anything,
- * and only PRs of this project's own repo: a chat that merely read, quoted
- * or searched for a PR link isn't that PR's chat. The URL can sit anywhere
- * in the command's output, and a push to a branch that already has a PR
- * prints no URL, so the branch's own PR is looked up too.
- */
-export async function linkTurnPrs(chatId: string, chatTitle: string, root: string | null, steps: TurnStep[], reply = "") {
-  const shipped = steps.filter((step) => SHIP_COMMAND.test(stepCommand(step)));
-  if (!root || shipped.length === 0) return;
-  try {
-    const status = await invoke<{ branch: string | null; remoteUrl?: string | null }>("panel_git_status", { root });
-    const repo = status.remoteUrl ? repoOfRemote(status.remoteUrl) : null;
-    if (!repo) return;
-    const urls = [reply, ...shipped.map(stepText)].flatMap(findPrUrls).filter((url) => repoOfPrUrl(url) === repo);
-    recordPrLinks(chatId, chatTitle, urls);
-    if (!status.branch) return;
-    const prs = (await listPullRequests(root, "all")).filter((pr) => pr.headRefName === status.branch);
-    const pr =
-      prs.find((candidate) => candidate.state === "OPEN") ??
-      prs.find((candidate) => candidate.state === "MERGED" && Date.now() - Date.parse(candidate.updatedAt) < RECENT_MERGE_MS);
-    if (pr) recordPrLinks(chatId, chatTitle, [pr.url]);
-  } catch {
+/** Link the PRs a turn opened or pushed to, whichever agent ran it (src-tauri/src/prs/links.rs). */
+export function linkTurnPrs(chatId: string, chatTitle: string, root: string | null, steps: TurnStep[], reply = "") {
+  if (!root || steps.length === 0) return;
+  const turn = steps.map(({ args, result, description }) => ({ args: args && typeof args === "object" ? args : {}, result, description }));
+  void invoke("pr_link_turn", { link: { chatId, chatTitle }, root, steps: turn, reply }).catch(() => {
     // No git remote, no GitHub CLI or not signed in: nothing to link.
-  }
+  });
 }
 
 /** "Not this chat's PR": forget the link (the PR bar's ×). */
-export function unlinkPr(url: string) {
-  const key = url.toLowerCase();
-  if (!links[key]) return;
-  const { [key]: _gone, ...rest } = links;
-  links = rest;
-  try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify(links));
-  } catch {
-    // Storage blocked: the change lasts for this session.
-  }
-  for (const listener of listeners) listener();
-}
+export const unlinkPr = (url: string) => void invoke("pr_unlink", { url }).catch((error) => console.error("Could not unlink", error));
 
 export function usePrThreads(): Record<string, PrThread> {
   return useSyncExternalStore(
@@ -293,9 +207,6 @@ export function usePrThreads(): Record<string, PrThread> {
     () => links,
   );
 }
-
-/** Current PR-to-chat links (outside React). */
-export const getPrThreads = () => links;
 
 export const prThreadFor = (threads: Record<string, PrThread>, url: string) =>
   threads[url.toLowerCase()] ?? null;

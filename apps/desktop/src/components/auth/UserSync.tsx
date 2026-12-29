@@ -1,9 +1,10 @@
 import { useAuth, useUser } from "@clerk/clerk-react";
-import { persistedPlanForTier, type PlanTier } from "@repo/core/plan-tier";
+import type { PlanTier } from "@repo/core/plan-tier";
 import { useMutation } from "convex/react";
 import { useEffect, useState } from "react";
 
 import { api } from "@/lib/convex-api";
+import { syncBilling } from "@/lib/web-research";
 
 type SyncResult = { key: string; error: boolean };
 
@@ -28,10 +29,10 @@ export function useUserSync(planTier: PlanTier | null) {
       email,
       name,
       imageUrl,
-      subscriptionStatus: planTier === "free" ? "inactive" : "active",
-      plan: persistedPlanForTier(planTier),
     }).then(() => {
       if (active) setResult({ key, error: false });
+      // The server asks Clerk for the plan and saves it; the app can't.
+      void syncBilling();
     }).catch((error) => {
       console.warn("[user-sync] failed to sync user", error);
       if (active) setResult({ key, error: true });

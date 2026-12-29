@@ -3,6 +3,7 @@
 // preserving the original file tree, and source attribution is recorded locally
 // so the UI can show where a skill came from.
 
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { parseSkillMarkdown } from "@repo/ai/lib/skills/schema";
@@ -308,7 +309,7 @@ export type InstalledSkillMeta = {
 
 export function readInstalledRegistry(): Record<string, InstalledSkillMeta> {
   try {
-    const parsed = JSON.parse(localStorage.getItem(REGISTRY_KEY) ?? "{}");
+    const parsed = JSON.parse(deviceStore.getItem(REGISTRY_KEY) ?? "{}");
     return typeof parsed === "object" && parsed ? parsed : {};
   } catch {
     return {};
@@ -318,13 +319,13 @@ export function readInstalledRegistry(): Record<string, InstalledSkillMeta> {
 export function recordInstall(meta: InstalledSkillMeta): void {
   const registry = readInstalledRegistry();
   registry[meta.name] = meta;
-  localStorage.setItem(REGISTRY_KEY, JSON.stringify(registry));
+  deviceStore.setItem(REGISTRY_KEY, JSON.stringify(registry));
 }
 
 export function forgetInstall(name: string): void {
   const registry = readInstalledRegistry();
   delete registry[name];
-  localStorage.setItem(REGISTRY_KEY, JSON.stringify(registry));
+  deviceStore.setItem(REGISTRY_KEY, JSON.stringify(registry));
 }
 
 // ─── Curated repos for quick browsing ───────────────────────────────────────

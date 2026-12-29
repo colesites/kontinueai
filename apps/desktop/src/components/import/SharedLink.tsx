@@ -76,7 +76,7 @@ export function SharedLink({ onStarted }: { onStarted: (chatId: string) => void 
         {problem ? <span className="text-danger">{problem}</span> : null}
       </p>
 
-      <p className="px-1 pt-1 text-label text-muted-foreground">In the chat you want to bring over, choose Share and copy the link it gives you. It opens in Chat, where you can carry on with any model.</p>
+      <p className="px-1 pt-1 text-label text-muted-foreground">In the chat you want to bring over, choose Share and copy the link it gives you. It opens in Chat, where you can continue with any model.</p>
       <ul className="mt-4 grid grid-cols-3 gap-2">
         {KNOWN.map(({ id, logo }) => (
           <li key={id} className="flex h-10 items-center gap-2.5 rounded-xl border border-edge px-3 text-body">

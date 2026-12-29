@@ -10,6 +10,7 @@
 //
 // The in-memory fan-out state (kode-fanout.ts) is lost on restart, so the link
 // is persisted here, keyed by chat id.
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 import { isWorktreePath, slugify } from "./kode-branches";
 
@@ -26,7 +27,7 @@ export type SubagentLink = {
 
 function load(): Record<string, SubagentLink> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStore.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, Partial<SubagentLink>>) : {};
     const out: Record<string, SubagentLink> = {};
     for (const [chatId, link] of Object.entries(parsed)) {
@@ -49,7 +50,7 @@ const listeners = new Set<() => void>();
 function commit(next: Record<string, SubagentLink>) {
   links = next;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(links));
+    deviceStore.setItem(STORAGE_KEY, JSON.stringify(links));
   } catch {
     // Storage blocked: links hold for this session.
   }

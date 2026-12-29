@@ -2,6 +2,7 @@
 // bottom and the workspace panel on the right. It stays mounted while another
 // screen is open, so shells, pages and running threads carry on.
 
+import { deviceStore } from "@/lib/device-store";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ViewErrorBoundary } from "@/components/layout/ViewErrorBoundary";
 import { ViewHeader } from "@/components/layout/ViewHeader";
@@ -64,7 +65,6 @@ import { BottomTerminal } from "./kode/BottomTerminal";
 import { DiffPane } from "./kode/DiffPane";
 import { PaneDrop } from "./kode/PaneDrop";
 import { type PaneActions, PaneTabs } from "./kode/PaneTabs";
-import { isMac } from "@/lib/platform";
 
 const PlanView = memo(PlanViewBase);
 
@@ -79,12 +79,12 @@ const boxOf = ({ x, y, w, h }: Rect, below = 0) => ({ left: percent(x), width: p
 
 /** Remembered on this computer. */
 function useFlag(key: string): [boolean, (open: boolean) => void] {
-  const [on, setOn] = useState(() => localStorage.getItem(key) === "1");
+  const [on, setOn] = useState(() => deviceStore.getItem(key) === "1");
   return [
     on,
     (open) => {
       setOn(open);
-      localStorage.setItem(key, open ? "1" : "0");
+      deviceStore.setItem(key, open ? "1" : "0");
     },
   ];
 }
@@ -211,7 +211,7 @@ export default function KodeView({ visible }: { visible: boolean }) {
   // The app opens on the project you were in last, or the one with the newest thread.
   const started = useRef(false);
   useEffect(() => {
-    const last = localStorage.getItem(PROJECT_KEY);
+    const last = deviceStore.getItem(PROJECT_KEY);
     if (started.current || folders.length === 0 || (!last && chatsLoading)) return;
     started.current = true;
     const draft = getPanes().tabs[DRAFT];
@@ -221,7 +221,7 @@ export default function KodeView({ visible }: { visible: boolean }) {
     updatePanes((now) => ({ ...now, tabs: { ...now.tabs, [DRAFT]: { kind: "draft", projectId: next.id } } }));
   }, [folders, kodeChats, chatsLoading]);
   useEffect(() => {
-    if (projectId) localStorage.setItem(PROJECT_KEY, projectId);
+    if (projectId) deviceStore.setItem(PROJECT_KEY, projectId);
   }, [projectId]);
 
   /* ---- Panel, terminal and diffs ---- */
@@ -319,7 +319,7 @@ export default function KodeView({ visible }: { visible: boolean }) {
   };
 
   useKeybinding("kode.newChat", () => startAgent(visible ? projectId : undefined));
-  useKeybinding("kode.snapshot", () => visible && isMac && getSettings().snapshotsEnabled && setDialog("snapshot"));
+  useKeybinding("kode.snapshot", () => visible && getSettings().snapshotsEnabled && setDialog("snapshot"));
   useKeybinding("file.goTo", () => (onScreen && root ? setDialog("file") : false));
   useKeybinding("app.panel", () => (onScreen ? setPanelOpen(!panelOpen) : false));
   useKeybinding("app.terminal", () => (onScreen ? setTerminalOpen(!terminalOpen) : false));

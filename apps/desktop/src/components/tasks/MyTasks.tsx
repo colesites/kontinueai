@@ -3,6 +3,7 @@
 // selected task's details on the right, and a quick-add line that takes
 // focus with N.
 
+import { deviceStore } from "@/lib/device-store";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { Bell, BellOff, CalendarDays, Columns3, List, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,7 +37,7 @@ const CONTENT_WIDTH: Record<TaskViewMode, string> = {
 
 function loadView(): TaskViewMode {
   try {
-    const saved = localStorage.getItem(VIEW_KEY);
+    const saved = deviceStore.getItem(VIEW_KEY);
     return saved === "board" || saved === "calendar" ? saved : "list";
   } catch {
     return "list";
@@ -114,7 +115,7 @@ export function MyTasks() {
   const changeView = (next: TaskViewMode) => {
     setView(next);
     try {
-      localStorage.setItem(VIEW_KEY, next);
+      deviceStore.setItem(VIEW_KEY, next);
     } catch {
       // The choice still holds for this session.
     }

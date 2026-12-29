@@ -2,6 +2,7 @@
 // and Gemini CLI don't say how much of a plan is used, so this is what the
 // status bar and Usage can honestly show for them. Kept on this computer.
 
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 import type { Spent } from "@/lib/agent-plan-usage";
 
@@ -46,7 +47,7 @@ export function spentFrom(ledger: Ledger, id: string, now: number): Spent[] {
 
 let ledger: Ledger = (() => {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const raw: unknown = JSON.parse(deviceStore.getItem(KEY) ?? "{}");
     if (!raw || typeof raw !== "object") return {};
     return Object.fromEntries(Object.entries(raw as Ledger).filter(([, entry]) => Array.isArray(entry?.days)));
   } catch {
@@ -59,7 +60,7 @@ const listeners = new Set<() => void>();
 export function recordAgentRun(id: string, tokens: number) {
   ledger = addRun(ledger, id, tokens, Date.now());
   try {
-    localStorage.setItem(KEY, JSON.stringify(ledger));
+    deviceStore.setItem(KEY, JSON.stringify(ledger));
   } catch {
     // Counted until the app closes.
   }

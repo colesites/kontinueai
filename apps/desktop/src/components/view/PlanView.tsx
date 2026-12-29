@@ -1,3 +1,4 @@
+import { deviceStore } from "@/lib/device-store";
 import { useTemporaryChatCleanup } from "@/lib/kode-temporary";
 import { hasCheckpoint, previewRestore, restoreCheckpoint, type TurnChange, useCheckpoints } from "@/lib/kode-checkpoints";
 import { RewindDialog, type RewindRequest } from "./plan/RewindDialog";
@@ -138,7 +139,7 @@ import { PrStatusBar } from "@/components/kode/PrStatusBar";
 import { isWebhookEvent, WebhookEventCard } from "@/components/kode/WebhookEventCard";
 import { CodeRunContext } from "@/components/ai-elements/code-run-context";
 import { envVarsFor } from "@/lib/kode-environments";
-import { FILE_AND_SHELL_TOOLS, needsApproval, type KodeAgentMode, type KodeTodo } from "@/lib/kode-tools";
+import { type KodeAgentMode, type KodeTodo, stillNeedsApproval } from "@/lib/kode-tools";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { useReasoningPreference } from "@/lib/use-reasoning-preference";
 import { LimitCard, ScheduledBar } from "@/components/kode/ScheduledPrompts";
@@ -335,8 +336,10 @@ const PlanView = () => {
     if (mode === "plan") return;
     for (const step of runtime.pendingByChat[modeChatKey] ?? []) {
       if (step.state !== "pending-approval") continue;
-      if (!FILE_AND_SHELL_TOOLS.has(step.name)) continue;
-      if (!needsApproval(step.name, mode, step.args)) runtime.resolveApproval(step.id, true);
+      void stillNeedsApproval(step.name, mode, step.args).then((asks) => {
+        // The mode may have changed again while this was checked.
+        if (!asks && liveModes.get(modeChatKey) === mode) runtime.resolveApproval(step.id, true);
+      });
     }
   }, [mode, modeChatKey, runtime]);
 
@@ -381,7 +384,7 @@ const PlanView = () => {
   const activeProject =
     projects.find((project) => project.id === activeProjectId) ?? null;
 
-  // Continuation context for imported coding sessions. Kept in localStorage
+  // Continuation context for imported coding sessions. Kept on this computer
   // (per chat), kept current by the background sync, and appended to the
   // agent's system context so the captured project state grounds later turns.
   const importContext = useImportContext(activeChatId, chats, projects);
@@ -391,7 +394,7 @@ const PlanView = () => {
     if (!importContext || nativeContinueOf(importContext) === "off") return;
     const flag = `kode.native-model-set.${importContext.chatId}`;
     try {
-      if (localStorage.getItem(flag)) return;
+      if (deviceStore.getItem(flag)) return;
     } catch {
       return;
     }
@@ -405,7 +408,7 @@ const PlanView = () => {
     if (!match) return;
     setSelectedModelId(match.id);
     try {
-      localStorage.setItem(flag, "1");
+      deviceStore.setItem(flag, "1");
     } catch {
       // Not remembered: it picks the CLI again next time.
     }
@@ -931,7 +934,8 @@ const PlanView = () => {
     });
   };
   useEffect(() => {
-    const now = scheduleNow;
+    // Due by the clock: the shown time only moves now and then.
+    const now = Math.max(scheduleNow, Date.now());
     const due = getScheduledPrompts().filter((item) => item.fireAt <= now);
     if (due.length === 0) return;
     // A chat that was deleted can't receive its prompt.

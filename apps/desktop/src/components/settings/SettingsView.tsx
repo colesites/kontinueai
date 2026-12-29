@@ -1,3 +1,4 @@
+import { deviceStore } from "@/lib/device-store";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useClerk, useUser } from "@clerk/clerk-react";
 import {
@@ -63,7 +64,6 @@ import {
 import { AGENTS, type AgentDefinition } from "@repo/ai/lib/agents";
 import { usePlanTier } from "@/hooks/use-plan-tier";
 import { cn } from "@/lib/utils";
-import { isMac } from "@/lib/platform";
 
 const WEB_APP = "https://chat.kontinueai.com";
 
@@ -107,7 +107,7 @@ const NAV_GROUPS: { label: string | null; items: NavItem[] }[] = [
       { id: "source-control", label: "Git and review", icon: GitBranch, keywords: "git github gitlab bitbucket pull request pr merge auto-fix ci diff whitespace source control" },
       { id: "terminal", label: "Terminal and editor", icon: SquareTerminal, keywords: "shell font size cursor scrollback copy format on save wrap minimap tags" },
       { id: "storage", label: "Worktrees and storage", icon: HardDrive, keywords: "worktrees disk space cleanup delete" },
-      ...(isMac ? [{ id: "snapshots" as const, label: "Snapshots", icon: Camera, keywords: "screenshot screen capture accessibility" }] : []),
+      { id: "snapshots", label: "Snapshots", icon: Camera, keywords: "screenshot screen capture accessibility" },
     ],
   },
   {
@@ -581,7 +581,7 @@ function DataSection() {
   const clearLocal = () => {
     for (const key of LOCAL_KEYS) {
       try {
-        localStorage.removeItem(key);
+        deviceStore.removeItem(key);
       } catch {
         // ignore
       }

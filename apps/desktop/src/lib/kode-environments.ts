@@ -1,5 +1,6 @@
 // Per-project environment settings (Edit environment dialog): a display name
 // and environment variables applied to Kode terminals and agent commands.
+import { deviceStore, onDeviceChange } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 
 export type EnvVariable = { name: string; value: string };
@@ -21,17 +22,21 @@ const listeners = new Set<() => void>();
 
 function load(): Record<string, KodeEnvironment> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, KodeEnvironment>;
+    return JSON.parse(deviceStore.getItem(KEY) ?? "{}") as Record<string, KodeEnvironment>;
   } catch {
     return {};
   }
 }
 
+// A new worktree gets its project's (src-tauri/src/worktrees.rs).
+onDeviceChange(KEY, () => {
+  store = load();
+  for (const listener of listeners) listener();
+});
+
 // Shared empty value: useSyncExternalStore needs the same object back on every
 // read, or React re-renders forever.
 const EMPTY_ENVIRONMENT: KodeEnvironment = Object.freeze({ variables: [] }) as KodeEnvironment;
-
-export const hasEnvironment = (path: string): boolean => path in store;
 
 export function getEnvironment(path: string | null): KodeEnvironment {
   return (path && store[path]) || EMPTY_ENVIRONMENT;
@@ -40,7 +45,7 @@ export function getEnvironment(path: string | null): KodeEnvironment {
 export function saveEnvironment(path: string, env: KodeEnvironment) {
   store = { ...store, [path]: env };
   try {
-    localStorage.setItem(KEY, JSON.stringify(store));
+    deviceStore.setItem(KEY, JSON.stringify(store));
   } catch {
     // Storage unavailable: applies for this session only.
   }

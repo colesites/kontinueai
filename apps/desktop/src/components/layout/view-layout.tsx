@@ -17,7 +17,7 @@ import { useImportContextUpload } from "@/lib/kode-import-cloud";
 import { useWebhookThreads } from "@/lib/kode-webhooks";
 import { KodeRemoteHost } from "@/lib/kode-remote-host";
 import { threadsOnScreen, usePanes } from "@/lib/kode-panes";
-import { usePrWatcher } from "@/lib/kode-pr-watcher";
+import { usePrWatcher } from "@/lib/kode-pr-watch";
 import { RunNotifications } from "./RunNotifications";
 import { ViewErrorBoundary } from "./ViewErrorBoundary";
 import { GlobalShortcuts } from "./GlobalShortcuts";
@@ -26,10 +26,8 @@ import { KodePersonalSync } from "@/lib/kode-personal-sync";
 import { UpdateDialog } from "./UpdateDialog";
 import { CommandPalette } from "./CommandPalette";
 import { useTrackUnseen } from "@/lib/kode-attention";
-import { useAutomationRunner } from "@/lib/kode-automations";
 import { useAutoArchive } from "@/lib/kode-auto-archive";
 import { useAutoReview } from "@/lib/kode-auto-review";
-import { useAutoCleanup } from "@/lib/kode-cleanup";
 import { useTaskReminders } from "@/lib/task-reminders";
 import { BotDialogHost } from "@/components/kode/BotDialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -64,8 +62,6 @@ const ViewLayout = () => {
   useTrackUnseen(activeTab === "kode" ? threadsOnScreen(panes) : []);
   useAutoArchive();
   useAutoReview();
-  useAutomationRunner();
-  useAutoCleanup();
   // Task reminders show as macOS notifications from any screen.
   useTaskReminders();
 

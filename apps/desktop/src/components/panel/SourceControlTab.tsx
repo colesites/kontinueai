@@ -1,6 +1,7 @@
 // Source control: write the message, commit, and go through what changed.
 // Diffs open as a tab in the main area.
 
+import { deviceStore } from "@/lib/device-store";
 import { ArrowDown, ArrowUp, Check, ChevronDown, FolderTree, GitBranch, Loader2, Minus, Plus, RefreshCw, ScanSearch, PenLine, Undo2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { BranchPicker } from "@/components/kode/BranchPicker";
@@ -88,7 +89,7 @@ export function SourceControlTab({ projectPath, git }: { projectPath: string; gi
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [ship, setShip] = useState<ShipAction | null>(null);
-  const [tree, setTree] = useState(() => localStorage.getItem(TREE_KEY) === "1");
+  const [tree, setTree] = useState(() => deviceStore.getItem(TREE_KEY) === "1");
   const input = useRef<HTMLTextAreaElement>(null);
   const abort = useRef<AbortController | null>(null);
   const chatTitle = chats.find((chat) => chat.id === activeChatId)?.title ?? null;
@@ -178,7 +179,7 @@ export function SourceControlTab({ projectPath, git }: { projectPath: string; gi
   };
   const setTreeMode = (next: boolean) => {
     setTree(next);
-    localStorage.setItem(TREE_KEY, next ? "1" : "0");
+    deviceStore.setItem(TREE_KEY, next ? "1" : "0");
   };
 
   const rows = (files: GitFileChange[], on: boolean) => {

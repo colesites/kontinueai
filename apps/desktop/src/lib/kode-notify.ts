@@ -5,8 +5,9 @@
 // Events come from RunNotifications (run status changes) and PlanView
 // (failures and limits, which look like an ordinary finish otherwise).
 
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { getSettings } from "./app-settings";
 
 export type RunEventKind = "finished" | "failed" | "limit" | "awaiting";
@@ -60,7 +61,7 @@ const MAX_NOTICES = 200;
 
 let notices: Notice[] = (() => {
   try {
-    const saved = JSON.parse(localStorage.getItem(NOTICES_KEY) ?? "[]") as Notice[];
+    const saved = JSON.parse(deviceStore.getItem(NOTICES_KEY) ?? "[]") as Notice[];
     return Array.isArray(saved) ? saved.filter((item) => typeof item?.id === "string" && item.kind in KIND_TEXT) : [];
   } catch {
     return [];
@@ -70,7 +71,7 @@ const noticeListeners = new Set<() => void>();
 function setNotices(next: Notice[]) {
   notices = next.slice(0, MAX_NOTICES);
   try {
-    localStorage.setItem(NOTICES_KEY, JSON.stringify(notices));
+    deviceStore.setItem(NOTICES_KEY, JSON.stringify(notices));
   } catch {
     // Kept for this session.
   }
@@ -134,7 +135,14 @@ export function notifyRunEvent(event: RunEvent) {
   }
 }
 
-export const NOTIFICATION_SOUNDS = ["Glass", "Ping", "Pop", "Hero", "Purr", "Tink", "Blow", "Bottle", "Frog", "Funk", "Morse", "Submarine", "Sosumi", "Basso"];
+/** Names of the alert sounds this computer has (Rust list_sounds). */
+export function useSounds(): string[] {
+  const [sounds, setSounds] = useState<string[]>([]);
+  useEffect(() => {
+    void invoke<string[]>("list_sounds").then(setSounds, () => {});
+  }, []);
+  return sounds;
+}
 
 export function playSound(name: string) {
   void invoke("play_sound", { name }).catch(() => {});

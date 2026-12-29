@@ -9,8 +9,6 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
-const EDIT_ACTIONS: Record<string, string> = { v: "paste", c: "copy", x: "cut" };
-
 const NOT_TEXT = new Set(["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"]);
 
 function textField(target: EventTarget | null): Field | null {
@@ -37,7 +35,10 @@ export function installTextFields() {
     },
     { capture: true },
   );
-  if (mac && isTauri()) returnKeyboardFromBrowserTabs();
+  if (mac && isTauri()) {
+    returnKeyboardFromBrowserTabs();
+    handBackUnusedKeys();
+  }
   document.addEventListener("focusin", (event) => {
     const field = textField(event.target);
     if (!field) return;
@@ -50,10 +51,8 @@ export function installTextFields() {
 
 /**
  * A browser tab is its own webview and, once clicked, keeps macOS's keyboard
- * focus even after the app focuses one of its own fields from code. ⌘V, ⌘C
- * and ⌘X then went to the page. While this page is not the one with the
- * keyboard, a field gaining focus takes it back, and those shortcuts are
- * carried out here.
+ * focus even after the app focuses one of its own fields from code. While this
+ * page is not the one with the keyboard, a field gaining focus takes it back.
  */
 function returnKeyboardFromBrowserTabs() {
   let elsewhere = !document.hasFocus();
@@ -66,16 +65,37 @@ function returnKeyboardFromBrowserTabs() {
   document.addEventListener("focusin", () => {
     if (elsewhere) void invoke("app_take_keyboard").catch(() => {});
   });
+}
+
+/** Keys that are only a modifier going down say nothing yet. */
+const MODIFIERS = new Set(["Meta", "Control", "Alt", "Shift", "CapsLock", "Fn"]);
+
+/**
+ * On macOS the page gets ⌘ keys before the menu bar does, and WebKit never
+ * passes on the ones it has no use for: Copy, Paste, Undo and the rest are menu
+ * items, so they must be handed back (src-tauri/src/macos_webview.rs).
+ */
+function handBackUnusedKeys() {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (!elsewhere || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const action = EDIT_ACTIONS[event.key.toLowerCase()];
-      if (!action) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      void invoke("app_take_keyboard", { action }).catch(() => {});
+      if ((!event.metaKey && !event.ctrlKey) || event.isComposing || MODIFIERS.has(event.key)) return;
+      // After every other listener has had it, even when one stops it from spreading.
+      setTimeout(() => {
+        if (!event.defaultPrevented) void invoke("app_key_unused", { key: event.key }).catch(() => {});
+      }, 0);
     },
     { capture: true },
   );
+  // Keys typed in a frame (a PDF, a design) never reach this page.
+  let framed = false;
+  const check = () => {
+    const now = document.activeElement instanceof HTMLIFrameElement;
+    if (now === framed) return;
+    framed = now;
+    void invoke("app_menu_first", { on: now }).catch(() => {});
+  };
+  window.addEventListener("blur", () => setTimeout(check, 0));
+  window.addEventListener("focus", check);
+  document.addEventListener("focusin", check);
 }

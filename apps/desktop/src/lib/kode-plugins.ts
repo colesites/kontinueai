@@ -2,6 +2,7 @@
 // Enabled plugins add slash commands, skills (via skill discovery in Rust)
 // and MCP servers, which show as "Provided by the … plugin" connectors.
 
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 import { useMemo, useSyncExternalStore } from "react";
 import { notifyMcpChanged, type McpServerConfig } from "./kode-mcp";
@@ -237,7 +238,7 @@ const DISABLED_SERVERS_KEY = "kode.plugin-mcp-disabled";
 
 function disabledServers(): string[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DISABLED_SERVERS_KEY) ?? "[]");
+    const parsed = JSON.parse(deviceStore.getItem(DISABLED_SERVERS_KEY) ?? "[]");
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -249,7 +250,7 @@ export function setPluginServerEnabled(id: string, enabled: boolean) {
   const next = new Set(disabledServers());
   if (enabled) next.delete(id);
   else next.add(id);
-  localStorage.setItem(DISABLED_SERVERS_KEY, JSON.stringify([...next]));
+  deviceStore.setItem(DISABLED_SERVERS_KEY, JSON.stringify([...next]));
   emit([...plugins]);
   notifyMcpChanged();
 }
@@ -300,7 +301,7 @@ let savedMarketplaces: PluginMarketplace[] = readSavedMarketplaces();
 
 function readSavedMarketplaces(): PluginMarketplace[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(MARKETPLACES_KEY) ?? "[]");
+    const parsed = JSON.parse(deviceStore.getItem(MARKETPLACES_KEY) ?? "[]");
     return Array.isArray(parsed) ? parsed.filter((m) => typeof m?.source === "string") : [];
   } catch {
     return [];
@@ -310,7 +311,7 @@ function readSavedMarketplaces(): PluginMarketplace[] {
 function writeSavedMarketplaces(next: PluginMarketplace[]) {
   savedMarketplaces = next;
   try {
-    localStorage.setItem(MARKETPLACES_KEY, JSON.stringify(next));
+    deviceStore.setItem(MARKETPLACES_KEY, JSON.stringify(next));
   } catch {
     // storage unavailable; keep it for this session
   }

@@ -1,6 +1,7 @@
 // Getting started: what there is to set up and try. A step is done when the
 // app can see it is; once done it stays done.
 
+import { deviceStore } from "@/lib/device-store";
 import { type LucideIcon, Bot, CalendarClock, FolderPlus, GitPullRequest, Globe, MessageSquarePlus, MonitorSmartphone, PenTool, Rows3, Wrench } from "lucide-react";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useAppSettings } from "@/lib/app-settings";
@@ -31,7 +32,7 @@ export const STEPS: { id: StepId; group: "Set up" | "Try next"; title: string; t
 const KEY = "kontinue.getting-started";
 let finished: ReadonlySet<StepId> = (() => {
   try {
-    return new Set(JSON.parse(localStorage.getItem(KEY) ?? "[]") as StepId[]);
+    return new Set(JSON.parse(deviceStore.getItem(KEY) ?? "[]") as StepId[]);
   } catch {
     return new Set<StepId>();
   }
@@ -42,7 +43,7 @@ export function finish(ids: StepId[]) {
   if (ids.every((id) => finished.has(id))) return;
   finished = new Set([...finished, ...ids]);
   try {
-    localStorage.setItem(KEY, JSON.stringify([...finished]));
+    deviceStore.setItem(KEY, JSON.stringify([...finished]));
   } catch {
     // Kept for this session.
   }

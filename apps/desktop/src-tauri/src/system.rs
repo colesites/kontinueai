@@ -15,6 +15,31 @@ pub fn prepare() {
             std::env::set_var("HOME", home);
         }
     }
+    #[cfg(unix)]
+    more_files();
+}
+
+/// A Mac lets an app opened from the Finder have 256 files at once. Watching
+/// one project takes more, and then nothing opens any more: no agent, no icon.
+#[cfg(unix)]
+fn more_files() {
+    const WANTED: libc::rlim_t = 10_240;
+    let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only read or fill the struct they are given.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut now) != 0 || now.rlim_cur >= WANTED {
+            return;
+        }
+        now.rlim_cur = WANTED.min(now.rlim_max);
+        if libc::setrlimit(libc::RLIMIT_NOFILE, &now) != 0 {
+            eprintln!("this system keeps the app at few open files");
+        }
+    }
+}
+
+/// Where a program is, on the PATH your own terminal has.
+pub fn program(name: &str) -> Option<std::path::PathBuf> {
+    crate::cli_agents::find_binary(name)
 }
 
 /// `Command::new`, except that on Windows it doesn't flash a console window
@@ -77,6 +102,92 @@ pub fn hook_line(line: &str) -> tokio::process::Command {
     }
 }
 
+/// Ends a program and everything it started, without waiting for it.
+pub fn end_tree(pid: u32) {
+    if pid > 0 {
+        std::thread::spawn(move || end_trees(&[pid]));
+    }
+}
+
+/// Asks these programs, and all they started, to end; what is still there a
+/// moment later is ended for them. An agent that only got the polite request
+/// could go on for minutes, still using its plan.
+pub fn end_trees(roots: &[u32]) {
+    #[cfg(windows)]
+    for pid in roots {
+        let _ = command("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status();
+    }
+    #[cfg(unix)]
+    {
+        let mut all = family(roots, &running());
+        let signal = |how: &str, pids: &[u32]| {
+            if !pids.is_empty() {
+                let pids = pids.iter().map(u32::to_string);
+                let _ = command("kill").arg(how).args(pids).stderr(std::process::Stdio::null()).status();
+            }
+        };
+        signal("-TERM", &all);
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let now = running();
+            // Also what they started since, and what lost its parent just now.
+            all.extend(family(&all, &now));
+            all.sort_unstable();
+            all.dedup();
+            all.retain(|pid| now.iter().any(|one| one.pid == *pid));
+            if all.is_empty() {
+                return;
+            }
+        }
+        signal("-KILL", &all);
+    }
+}
+
+#[cfg(unix)]
+struct Running {
+    pid: u32,
+    parent: u32,
+    group: u32,
+}
+
+/// What runs now. Programs that ended and only wait to be counted are left out.
+#[cfg(unix)]
+fn running() -> Vec<Running> {
+    let listed = command("ps").args(["-axo", "pid=,ppid=,pgid=,stat="]).output().map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    listed
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let mut number = || words.next()?.parse::<u32>().ok();
+            let (pid, parent, group) = (number()?, number()?, number()?);
+            (!words.next()?.starts_with('Z')).then_some(Running { pid, parent, group })
+        })
+        .collect()
+}
+
+#[cfg(all(unix, test))]
+pub fn runs(pid: u32) -> bool {
+    running().iter().any(|one| one.pid == pid)
+}
+
+/// These programs, those in a group they lead, and all of their children.
+#[cfg(unix)]
+fn family(roots: &[u32], now: &[Running]) -> Vec<u32> {
+    let mut found: Vec<u32> = now.iter().filter(|one| roots.contains(&one.pid) || roots.contains(&one.group)).map(|one| one.pid).collect();
+    let mut at = 0;
+    while at < found.len() {
+        let parent = found[at];
+        at += 1;
+        for one in now {
+            if one.parent == parent && !found.contains(&one.pid) {
+                found.push(one.pid);
+            }
+        }
+    }
+    found.retain(|pid| *pid > 1 && *pid != std::process::id());
+    found
+}
+
 /// The shell this person uses. Not every Linux has zsh, so look before naming one.
 /// (Windows has no such setting and never gets here.)
 pub fn user_shell() -> String {
@@ -133,6 +244,19 @@ pub fn folder_size(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_from_the_finder_may_open_enough_files() {
+        let limit = || {
+            let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut now) }, 0);
+            now
+        };
+        let before = limit();
+        prepare();
+        assert!(limit().rlim_cur >= before.rlim_cur.max(before.rlim_max.min(10_240)));
+    }
 
     #[test]
     fn resolved_windows_paths_read_like_normal_ones() {

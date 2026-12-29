@@ -1,6 +1,6 @@
 # Kode Review: plan
 
-Status: planned, not built yet. Comes after personalization, project instructions, memory, file rewind, remembered permissions and temporary chats.
+Status: built. The engine is `src-tauri/src/review`, the tab is `src/components/panel/ReviewTab.tsx`. This is the original plan.
 
 The workflow:
 

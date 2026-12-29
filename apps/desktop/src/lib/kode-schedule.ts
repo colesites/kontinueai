@@ -1,11 +1,14 @@
 // Prompts queued to send later, mostly "send when my limit resets".
 //
-// Kept in localStorage so they survive a restart, and mirrored to Convex
-// (kode-continuity.ts) for other computers. A thread's own view (PlanView)
+// Rust keeps the queue and says when a prompt is due (src-tauri/src/schedule.rs);
+// it is mirrored to Convex (kode-continuity.ts) for other computers. A thread's own view (PlanView)
 // sends its due prompts: the one in a pane, or a hidden one for a thread that
 // isn't open (view/kode/BackgroundRuns.tsx).
 
-import { useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { deviceStore, onDeviceChange } from "@/lib/device-store";
+import { useEffect, useSyncExternalStore } from "react";
 import type { StagedAttachment } from "@/components/chat/ChatInput";
 import type { KodeAgentMode } from "./kode-tools";
 
@@ -25,8 +28,6 @@ export type ScheduledPrompt = {
 };
 
 const STORAGE_KEY = "kode.scheduled-prompts";
-/** Attachments bigger than this aren't kept (localStorage is small). */
-const MAX_ATTACHMENT_CHARS = 1_500_000;
 /** Send a little after the reset so the provider has rolled over. */
 export const RESET_BUFFER_MS = 60_000;
 
@@ -36,7 +37,7 @@ const listeners = new Set<() => void>();
 
 function load(): ScheduledPrompt[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStore.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as ScheduledPrompt[]) : [];
     return Array.isArray(parsed) && parsed.length ? parsed : EMPTY;
   } catch {
@@ -44,15 +45,40 @@ function load(): ScheduledPrompt[] {
   }
 }
 
-function commit(next: ScheduledPrompt[]) {
+function show(next: ScheduledPrompt[]) {
   items = next.length ? [...next].sort((a, b) => a.fireAt - b.fireAt) : EMPTY;
-  try {
-    if (items.length) localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    else localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Storage full or blocked: keep the queue in memory for this session.
-  }
   for (const listener of listeners) listener();
+}
+
+type Change = { op: "add"; prompts: ScheduledPrompt[] } | { op: "move"; id: string; fireAt: number } | { op: "remove"; id: string };
+
+/** Changes on their way: a queue from before them would bring back a prompt that was just sent. */
+let pending = 0;
+let sending: Promise<unknown> = Promise.resolve();
+
+/** Shown at once, then as Rust has it. */
+function commit(next: ScheduledPrompt[], change: Change) {
+  show(next);
+  pending += 1;
+  sending = sending
+    .then(() => invoke<ScheduledPrompt[]>("schedule_change", { change }))
+    .catch((error) => console.error("Could not save the queue", error))
+    .then((queue) => {
+      pending -= 1;
+      if (queue && pending === 0) show(queue);
+    });
+}
+
+onDeviceChange(STORAGE_KEY, () => {
+  if (pending === 0) show(load());
+});
+
+/** Mount once: look at the queue again the moment a prompt is due. */
+export function useDuePrompts() {
+  useEffect(() => {
+    const due = listen("schedule-due", () => show(items));
+    return () => void due.then((stop) => stop());
+  }, []);
 }
 
 export function useScheduledPrompts(): ScheduledPrompt[] {
@@ -79,34 +105,21 @@ export function subscribeScheduledPrompts(listener: () => void): () => void {
 export function mergeScheduledPrompts(incoming: ScheduledPrompt[]) {
   const known = new Set(items.map((item) => item.id));
   const fresh = incoming.filter((item) => !known.has(item.id));
-  if (fresh.length) commit([...items, ...fresh]);
+  if (fresh.length) commit([...items, ...fresh], { op: "add", prompts: fresh });
 }
 
-/** Queue a prompt. Returns false when attachments had to be dropped. */
-export function schedulePrompt(
-  input: Omit<ScheduledPrompt, "id" | "createdAt">,
-): { id: string; droppedAttachments: boolean } {
-  const size = JSON.stringify(input.attachments ?? []).length;
-  const keep = size <= MAX_ATTACHMENT_CHARS;
+export function schedulePrompt(input: Omit<ScheduledPrompt, "id" | "createdAt">) {
   const id = `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  commit([
-    ...items,
-    {
-      ...input,
-      attachments: keep && input.attachments?.length ? input.attachments : undefined,
-      id,
-      createdAt: Date.now(),
-    },
-  ]);
-  return { id, droppedAttachments: !keep };
+  const prompt = { ...input, id, createdAt: Date.now() };
+  commit([...items, prompt], { op: "add", prompts: [prompt] });
 }
 
 export function reschedulePrompt(id: string, fireAt: number) {
-  commit(items.map((item) => (item.id === id ? { ...item, fireAt } : item)));
+  commit(items.map((item) => (item.id === id ? { ...item, fireAt } : item)), { op: "move", id, fireAt });
 }
 
 export function removeScheduledPrompt(id: string) {
-  if (items.some((item) => item.id === id)) commit(items.filter((item) => item.id !== id));
+  if (items.some((item) => item.id === id)) commit(items.filter((item) => item.id !== id), { op: "remove", id });
 }
 
 // Last keyboard / pointer activity, for "has the user stepped away?".

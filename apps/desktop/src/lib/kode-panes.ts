@@ -6,6 +6,7 @@
 // Everything here is plain data. KodeView keeps the pane in focus and the
 // app's open thread (kode-workspace) pointing at the same place.
 
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 
 export type TabInfo =
@@ -323,7 +324,7 @@ export function fromDisk(raw: unknown): Panes {
 
 let state: Panes = (() => {
   try {
-    return fromDisk(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
+    return fromDisk(JSON.parse(deviceStore.getItem(STORAGE_KEY) ?? "null"));
   } catch {
     return emptyPanes();
   }
@@ -340,7 +341,7 @@ export function updatePanes(change: (state: Panes) => Panes) {
   saving ??= setTimeout(() => {
     saving = null;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(forDisk(state)));
+      deviceStore.setItem(STORAGE_KEY, JSON.stringify(forDisk(state)));
     } catch {
       // Kept for this session only.
     }

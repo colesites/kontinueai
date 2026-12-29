@@ -1,5 +1,4 @@
 import { Check, ChevronRight } from "lucide-react";
-import { canRemember } from "@/lib/kode-permissions";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { KodeToolStep } from "@/lib/kode-agent";
@@ -160,7 +159,7 @@ function ApprovalPrompt({
   onAlwaysAllow?: (id: string, prefix: string) => void;
 }) {
   const command = typeof step.args.command === "string" ? step.args.command.trim() : "";
-  const prefix = onAlwaysAllow ? canRemember(step.name, step.args) : null;
+  const prefix = onAlwaysAllow ? step.remember : null;
   const path = typeof step.args.path === "string" ? step.args.path : "";
   const fileName = path.split(/[\\/]/).pop() || path;
   const isEdit = step.name === "edit_file";

@@ -3,6 +3,8 @@
 // each project's "new thread" composer) now keeps its own draft: the text is
 // kept across restarts, attachments for this session only (they can be big).
 
+import { deviceStore } from "@/lib/device-store";
+
 const STORAGE_KEY = "kode.drafts";
 const MAX_SAVED = 100;
 const MAX_TEXT = 50_000;
@@ -16,7 +18,7 @@ let writeTimer: ReturnType<typeof setTimeout> | null = null;
 
 function load(): Saved {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStore.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Saved) : {};
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
@@ -32,8 +34,8 @@ function persist() {
     const entries = Object.entries(saved).sort((a, b) => b[1].at - a[1].at).slice(0, MAX_SAVED);
     saved = Object.fromEntries(entries);
     try {
-      if (entries.length) localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-      else localStorage.removeItem(STORAGE_KEY);
+      if (entries.length) deviceStore.setItem(STORAGE_KEY, JSON.stringify(saved));
+      else deviceStore.removeItem(STORAGE_KEY);
     } catch {
       // Storage full or blocked: drafts still work for this session.
     }

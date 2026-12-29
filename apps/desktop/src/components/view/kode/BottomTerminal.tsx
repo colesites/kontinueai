@@ -1,6 +1,7 @@
 // The terminal along the bottom of the window. Every project keeps its own
 // shells, and they keep running while it is hidden.
 
+import { deviceStore } from "@/lib/device-store";
 import { PanelBottomClose } from "lucide-react";
 import { useRef, useState } from "react";
 import { setPanelResizing } from "@/components/panel/panel-api";
@@ -13,7 +14,7 @@ const MIN = 120;
 const DEFAULT = 260;
 
 function savedHeight() {
-  const height = Number(localStorage.getItem(HEIGHT_KEY));
+  const height = Number(deviceStore.getItem(HEIGHT_KEY));
   return height >= MIN ? height : DEFAULT;
 }
 
@@ -28,7 +29,7 @@ export function BottomTerminal({ open, visible, root, run, onClose }: { /** The 
     const limit = Math.max(MIN, (box.current?.parentElement?.clientHeight ?? 800) - 160);
     const value = Math.min(limit, Math.max(MIN, next));
     setHeight(value);
-    localStorage.setItem(HEIGHT_KEY, String(Math.round(value)));
+    deviceStore.setItem(HEIGHT_KEY, String(Math.round(value)));
   };
   const drag = (event: React.PointerEvent<HTMLHRElement>) => {
     if (event.button !== 0) return;

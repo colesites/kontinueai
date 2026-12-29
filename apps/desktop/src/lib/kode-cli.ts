@@ -10,19 +10,21 @@
 // forward the CLIs' own credentials; secret variables the user adds are kept
 // in the keychain and only read by Rust when starting the CLI.
 
+import { deviceStore } from "@/lib/device-store";
 import { recordAgentRun } from "@/lib/agent-ledger";
-import { agentRules, withUltraKeyword } from "@/lib/kode-ultra";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { loadMcpConfigs } from "./kode-mcp";
 import { isActiveAccount } from "./kode-accounts";
-import { getPlugins, pluginMcpConfigs } from "./kode-plugins";
+import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
+import catalog from "./agent-catalog.json";
+import builtIn from "./agent-models.json";
 import { KODE_MODELS } from "@repo/ai/lib/kode";
 import type { ModelOption } from "@repo/ai/lib/models";
 import {
   EMPTY_CLI_CONFIG,
   EMPTY_CLI_MODELS,
   getSettings,
+  settingsSaved,
   updateSettings,
   type AcpPreset,
   type AppSettings,
@@ -31,7 +33,7 @@ import {
   type RegistryRef,
 } from "./app-settings";
 import type { KodeToolStep } from "./kode-agent";
-import type { KodeTodo, KodeTodoStatus } from "./kode-tools";
+import type { KodeTodo } from "./kode-tools";
 import { isWindows } from "@/lib/platform";
 
 export type { ProviderInstance, ProviderKind, AcpPreset };
@@ -60,9 +62,9 @@ export type CliEvent =
   | { type: "session"; sessionId: string; model: string | null }
   | { type: "text"; delta: string }
   | { type: "reasoning"; delta: string }
-  | { type: "toolStart"; id: string; name: string; input: unknown }
-  | { type: "toolEnd"; id: string; output: string; isError: boolean }
-  | { type: "todos"; items: { title: string; status: string }[] }
+  /** A tool it uses, sent again as its state changes. */
+  | { type: "step"; step: KodeToolStep }
+  | { type: "todos"; items: KodeTodo[] }
   | { type: "notice"; message: string }
   /** Context the agent reported: tokens in its window now, and the window size. */
   | { type: "usage"; used: number | null; window: number | null }
@@ -96,29 +98,7 @@ type KindInfo = {
   install: string;
 };
 
-const KIND_INFO: Record<Exclude<ProviderKind, "acp">, KindInfo> = {
-  claude: {
-    name: "Claude Code",
-    logo: "anthropic",
-    plan: "Claude",
-    loginCommand: "claude auth login",
-    install: "https://docs.anthropic.com/en/docs/claude-code/setup",
-  },
-  codex: {
-    name: "Codex",
-    logo: "openai",
-    plan: "ChatGPT",
-    loginCommand: "codex login",
-    install: "https://developers.openai.com/codex/cli",
-  },
-  cursor: {
-    name: "Cursor",
-    logo: "cursor",
-    plan: "Cursor",
-    loginCommand: "cursor-agent login",
-    install: "https://cursor.com/cli",
-  },
-};
+const KIND_INFO: Record<Exclude<ProviderKind, "acp">, KindInfo> = catalog.kinds;
 
 export type AcpPresetInfo = KindInfo & {
   command: string;
@@ -132,131 +112,8 @@ export type AcpPresetInfo = KindInfo & {
 /** Where managed registry downloads live (see acp_registry.rs). */
 export const ACP_AGENTS_DIR = "~/.kontinue/acp-agents";
 
-export const ACP_PRESETS: Record<AcpPreset, AcpPresetInfo> = {
-  gemini: {
-    name: "Gemini CLI",
-    logo: "google",
-    plan: "Google",
-    loginCommand: null,
-    install: "https://github.com/google-gemini/gemini-cli",
-    command: "gemini --acp",
-    description: "Google's agent. Use a Gemini or Vertex AI key. Google no longer allows personal Google accounts here.",
-    authMethods: [
-      { id: "gemini-api-key", label: "Gemini API key", description: "Billed to your key. Add GEMINI_API_KEY." },
-      { id: "oauth-personal", label: "Google account", description: "Work accounts with Gemini Code Assist only. Google turned this off for personal accounts." },
-      { id: "vertex-ai", label: "Vertex AI", description: "Billed to your Google Cloud project." },
-    ],
-  },
-  antigravity: {
-    name: "Antigravity",
-    logo: "antigravity",
-    plan: "Google",
-    loginCommand: null,
-    install: "https://antigravity.google/docs/ide/extensions",
-    command: `${ACP_AGENTS_DIR}/antigravity-acp/agy_acp_server.par`,
-    description: "Google's official Antigravity agent. Kontinue downloads and updates it for you.",
-    authMethods: [
-      { id: "oauth-personal", label: "Google account", description: "Uses your Google subscription." },
-      { id: "oauth-business", label: "Gemini Enterprise", description: "Signs in with your Gemini Enterprise account." },
-      { id: "gemini-api-key", label: "Gemini API key", description: "Billed to your key. Add GEMINI_API_KEY." },
-      { id: "agent-platform", label: "Agent Platform (Vertex AI)", description: "Billed to your Google Cloud project." },
-    ],
-    registryId: "antigravity-acp",
-  },
-  opencode: {
-    name: "OpenCode",
-    logo: "opencode",
-    plan: null,
-    loginCommand: "opencode auth login",
-    install: "https://opencode.ai/docs",
-    command: "opencode acp",
-    description: "Open-source agent that works with the providers you have set up in OpenCode.",
-  },
-  // From the ACP agent registry (agentclientprotocol.com/overview/agents).
-  // Commands checked 2026-11-09 against each agent's docs / npm package. The
-  // command stays editable when adding the provider.
-  copilot: {
-    name: "GitHub Copilot",
-    logo: "github-copilot",
-    plan: "GitHub Copilot",
-    loginCommand: "copilot",
-    install: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server",
-    command: "copilot --acp --stdio",
-    description: "GitHub's coding agent. Uses your Copilot subscription.",
-  },
-  amp: {
-    name: "Amp",
-    logo: "amp",
-    plan: "Amp",
-    loginCommand: "amp login",
-    install: "https://github.com/tao12345666333/amp-acp",
-    command: "npx -y amp-acp",
-    description: "Sourcegraph's Amp through its ACP adapter. Uses your Amp account.",
-  },
-  qwen: {
-    name: "Qwen Code",
-    logo: "alibaba",
-    plan: "Qwen",
-    loginCommand: null,
-    install: "https://github.com/QwenLM/qwen-code",
-    command: "qwen --acp",
-    description: "Alibaba's terminal agent. Sign in with Qwen OAuth or an API key.",
-  },
-  goose: {
-    name: "Goose",
-    logo: "",
-    plan: null,
-    loginCommand: "goose configure",
-    install: "https://block.github.io/goose/docs/getting-started/installation",
-    command: "goose acp",
-    description: "Block's open-source agent, with the providers you set up in Goose.",
-  },
-  auggie: {
-    name: "Auggie",
-    logo: "",
-    plan: "Augment",
-    loginCommand: "auggie login",
-    install: "https://docs.augmentcode.com/cli/overview",
-    command: "auggie --acp",
-    description: "Augment Code's agent. Uses your Augment plan.",
-  },
-  kimi: {
-    name: "Kimi CLI",
-    logo: "moonshotai",
-    plan: "Moonshot",
-    loginCommand: null,
-    install: "https://github.com/MoonshotAI/kimi-cli",
-    command: "kimi acp",
-    description: "Moonshot's Kimi agent.",
-  },
-  "claude-acp": {
-    name: "Claude Code (ACP)",
-    logo: "anthropic",
-    plan: "Claude",
-    loginCommand: "claude auth login",
-    install: "https://github.com/zed-industries/claude-code-acp",
-    command: "npx -y @zed-industries/claude-code-acp",
-    description: "Claude Code through Zed's ACP adapter, as an alternative to the built-in Claude provider.",
-  },
-  "codex-acp": {
-    name: "Codex (ACP)",
-    logo: "openai",
-    plan: "ChatGPT",
-    loginCommand: "codex login",
-    install: "https://github.com/zed-industries/codex-acp",
-    command: "npx -y @zed-industries/codex-acp",
-    description: "Codex through Zed's ACP adapter.",
-  },
-  custom: {
-    name: "ACP agent",
-    logo: "",
-    plan: null,
-    loginCommand: null,
-    install: "https://agentclientprotocol.com/overview/agents",
-    command: "",
-    description: "Any agent that speaks the Agent Client Protocol, started with your own command.",
-  },
-};
+/** Shared with Rust, which starts them (src-tauri/src/providers). */
+export const ACP_PRESETS = catalog.presets as Record<AcpPreset, AcpPresetInfo>;
 
 type InstanceRef = Pick<ProviderInstance, "kind" | "preset" | "registry">;
 
@@ -469,37 +326,13 @@ export type CliModelInfo = {
   efforts?: string[];
 };
 
-const claude = (name: string, id: string, fast = false, tags = ["Reasoning"]): CliModelInfo => ({
-  id,
-  name,
-  tags: fast ? ["Fast mode", ...tags] : tags,
-});
-const older = (model: CliModelInfo): CliModelInfo => ({ ...model, older: true });
-
 // Claude Code accepts these names with `--model`. Codex, Cursor and ACP agents
 // list the account's models themselves; Codex's list here only fills in until
-// it has answered.
+// it has answered. The native app reads the same file.
 const BUILTIN_MODELS: Record<ProviderKind, CliModelInfo[]> = {
-  claude: [
-    claude("Claude Opus 5.6", "claude-opus-5-6"),
-    claude("Claude Sonnet 5.6", "claude-sonnet-5-6"),
-    claude("Claude Fable 5.2", "claude-fable-5-2"),
-    claude("Claude Opus 5.5", "claude-opus-5-5", true),
-    claude("Claude Sonnet 5.5", "claude-sonnet-5-5"),
-    claude("Claude Haiku 5.5", "claude-haiku-5-5"),
-    older(claude("Claude Fable 5.1", "claude-fable-5-1")),
-    older(claude("Claude Fable 5", "claude-fable-5")),
-    older(claude("Claude Opus 5", "claude-opus-5", true)),
-    older(claude("Claude Opus 4.8", "claude-opus-4-8", true)),
-    older(claude("Claude Opus 4.7", "claude-opus-4-7", true)),
-    older(claude("Claude Opus 4.6", "claude-opus-4-6", true)),
-    older(claude("Claude Opus 4.5", "claude-opus-4-5", true)),
-    older(claude("Claude Sonnet 5", "claude-sonnet-5")),
-    older(claude("Claude Sonnet 4.6", "claude-sonnet-4-6")),
-    older(claude("Claude Haiku 4.5", "claude-haiku-4-5", false, ["Thinking"])),
-  ],
+  claude: builtIn.claude,
   codex: [
-    { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", tags: ["Reasoning"] },
+    ...builtIn.codex,
     ...KODE_MODELS.filter((m) => m.provider === "openai").map((m) => ({
       id: m.gatewayId.replace(/^openai\//, ""),
       name: m.name,
@@ -593,36 +426,6 @@ export function cliModelDisplayName(id: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Rust config for an instance
-// ---------------------------------------------------------------------------
-
-/** Split typed arguments like a shell would (quotes group words). */
-export function parseLaunchArgs(text: string): string[] {
-  const args: string[] = [];
-  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text))) args.push(match[1] ?? match[2] ?? match[3] ?? "");
-  return args;
-}
-
-function rustConfig(instance: ProviderInstance) {
-  const config = instance.config;
-  return {
-    instance: instance.id,
-    binaryPath: config.binaryPath.trim(),
-    homeDir: config.homeDir.trim(),
-    launchArgs: parseLaunchArgs(config.launchArgs),
-    command: parseLaunchArgs(config.command),
-    preset: instance.preset ?? "",
-    authMethod: config.authMethod,
-    env: Object.fromEntries(
-      instance.variables.filter((v) => !v.secret && v.name.trim()).map((v) => [v.name.trim(), v.value]),
-    ),
-    secretEnv: instance.variables.filter((v) => v.secret && v.name.trim()).map((v) => v.name.trim()),
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Secret variables (keychain; values are write-only from here)
 // ---------------------------------------------------------------------------
 
@@ -641,8 +444,8 @@ export function secretStatus(instanceId: string, names: string[]): Promise<boole
 }
 
 // ---------------------------------------------------------------------------
-// Status store: install / version / sign-in and account model lists per
-// instance, re-checked in the background (Health check interval).
+// What Rust found out about each instance (src-tauri/src/providers/health.rs):
+// installed, version, sign-in and models, checked again every so often.
 // ---------------------------------------------------------------------------
 
 export type CliStore = {
@@ -656,131 +459,38 @@ export type CliStore = {
 };
 let store: CliStore = { statuses: null, accountModels: {}, modelErrors: {}, checkedAt: null, checking: false };
 const storeListeners = new Set<() => void>();
-let inflight: Promise<CliStatus[]> | null = null;
-let healthTimer: ReturnType<typeof setTimeout> | null = null;
+let following = false;
 
-function setStore(patch: Partial<CliStore>) {
-  store = { ...store, ...patch };
-  storeListeners.forEach((fn) => fn());
+function follow() {
+  if (following) return;
+  following = true;
+  const show = (next: CliStore) => {
+    store = next;
+    storeListeners.forEach((fn) => fn());
+  };
+  // The first question also starts the checks, so listen before asking.
+  void listen<CliStore>("providers-changed", ({ payload }) => show(payload))
+    .then(() => invoke<CliStore>("providers_state"))
+    .then((now) => !store.statuses && show(now))
+    .catch((error) => console.error("Could not check your agents", error));
 }
 
 /** Ask an instance for its model list (Cursor: `models`; ACP: a test session). */
-export async function loadInstanceModels(instance: ProviderInstance): Promise<void> {
-  try {
-    const models = await invoke<{ id: string; name: string; efforts?: string[] }[]>("kode_cli_models", {
-      provider: instance.kind,
-      config: rustConfig(instance),
-    });
-    const { [instance.id]: _, ...errors } = store.modelErrors;
-    void _;
-    modelsLoadedAt[instance.id] = Date.now();
-    setStore({ accountModels: { ...store.accountModels, [instance.id]: models }, modelErrors: errors });
-  } catch (error) {
-    setStore({ modelErrors: { ...store.modelErrors, [instance.id]: String(error) } });
-  }
-}
-
-/** Model lists rarely change, so background checks re-ask Codex and ACP agents only this often. */
-const MODELS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
-const modelsLoadedAt: Record<string, number> = {};
-
-async function loadAccountModels(statuses: CliStatus[], force: boolean) {
-  const jobs = getProviders()
-    .filter((instance) => {
-      const status = statuses.find((s) => s.instance === instance.id);
-      if (!status?.installed) return false;
-      if (instance.kind === "cursor") return status.loggedIn === true;
-      if (instance.kind === "claude" || !instance.enabled) return false;
-      if (instance.kind === "codex" && status.loggedIn !== true) return false;
-      // ACP agents list models only from a test session, which can land in
-      // the agent's own history, so only for enabled ones and not on every check.
-      const loadedAt = modelsLoadedAt[instance.id];
-      return force || !store.accountModels[instance.id]?.length || !loadedAt || Date.now() - loadedAt > MODELS_MAX_AGE_MS;
-    })
-    .map(loadInstanceModels);
-  await Promise.all(jobs);
-}
-
-/** Agents worth looking for that aren't in your list. (`npx` ones always look installed.) */
-const LOOK_FOR: AcpPreset[] = ["gemini", "antigravity", "opencode", "copilot", "qwen", "goose", "auggie", "kimi"];
-
-export function unlistedAgents(settings: Pick<AppSettings, "kodeProviders" | "kodeAgentsSeen">): ProviderInstance[] {
-  return LOOK_FOR.filter(
-    (preset) => !settings.kodeAgentsSeen.includes(preset) && !settings.kodeProviders.some((p) => p.preset === preset || p.id === preset || (p.registry && p.registry.id === ACP_PRESETS[preset].registryId)),
-  ).map((preset) => newInstance("acp", preset, preset, ACP_PRESETS[preset].name));
-}
-
-/**
- * An agent found on this computer for the first time joins the list, switched
- * on. Only once: turn it off or remove it and it stays that way.
- */
-export function withFoundAgents(
-  settings: Pick<AppSettings, "kodeProviders" | "kodeAgentsSeen">,
-  looking: ProviderInstance[],
-  statuses: Pick<CliStatus, "instance" | "installed">[],
-): Pick<AppSettings, "kodeProviders" | "kodeAgentsSeen"> | null {
-  const installed = new Set(statuses.filter((s) => s.installed).map((s) => s.instance));
-  const isNew = (p: ProviderInstance) => installed.has(p.id) && !settings.kodeAgentsSeen.includes(p.id);
-  const added = looking.filter(isNew);
-  const builtIn = settings.kodeProviders.filter((p) => p.builtIn && isNew(p));
-  if (added.length === 0 && builtIn.length === 0) return null;
-  // Someone who already chose among Claude Code, Codex and Cursor keeps that choice.
-  const chose = settings.kodeProviders.some((p) => p.builtIn && p.enabled);
-  return {
-    kodeProviders: [...settings.kodeProviders.map((p) => (!chose && builtIn.includes(p) ? { ...p, enabled: true } : p)), ...added],
-    kodeAgentsSeen: [...settings.kodeAgentsSeen, ...[...builtIn, ...added].map((p) => p.id)],
-  };
-}
-
-function detectClis(force = false): Promise<CliStatus[]> {
-  if (inflight) return inflight;
-  setStore({ checking: true });
-  const looking = unlistedAgents(getSettings());
-  inflight = invoke<CliStatus[]>("kode_cli_detect", {
-    instances: [...getProviders(), ...looking].map((p) => ({ id: p.id, provider: p.kind, config: rustConfig(p) })),
-  })
-    .catch(() => [] as CliStatus[])
-    .then(async (all) => {
-      const found = withFoundAgents(getSettings(), looking, all);
-      if (found) updateSettings(found);
-      const known = new Set(getProviders().map((p) => p.id));
-      const statuses = all.filter((s) => known.has(s.instance));
-      setStore({ statuses });
-      await loadAccountModels(statuses, force);
-      setStore({ checkedAt: Date.now(), checking: false });
-      return statuses;
-    })
-    .finally(() => {
-      inflight = null;
-    });
-  return inflight;
-}
-
-function scheduleHealthCheck() {
-  if (healthTimer) clearTimeout(healthTimer);
-  const seconds = getSettings().kodeCliHealthInterval ?? 300;
-  // 0 turns background checks off; look again later in case it changes.
-  healthTimer = setTimeout(
-    () => {
-      if (seconds > 0) void detectClis();
-      scheduleHealthCheck();
-    },
-    Math.max(seconds, 60) * 1000,
-  );
+export function loadInstanceModels(instance: ProviderInstance): Promise<void> {
+  return invoke<void>("providers_load_models", { instance }).catch(() => {});
 }
 
 /** Re-check every instance (install, version, sign-in, models) now. */
-export function refreshCliProviders(): Promise<CliStatus[]> {
-  scheduleHealthCheck();
-  return detectClis(true);
+export async function refreshCliProviders(): Promise<void> {
+  follow();
+  // With what was just changed in Settings.
+  await settingsSaved();
+  await invoke("providers_refresh").catch(() => {});
 }
 
 function subscribeStore(listener: () => void) {
   storeListeners.add(listener);
-  if (!store.statuses && !inflight) {
-    void detectClis();
-    scheduleHealthCheck();
-  }
+  follow();
   return () => storeListeners.delete(listener);
 }
 
@@ -863,15 +573,13 @@ export function startCliTask(
     if (cancelled) await invoke("kode_cli_stop", { runId }).catch(() => {});
     const channel = new Channel<string>();
     channel.onmessage = onLine;
-    const config = rustConfig(instance);
-    const provider = instance.kind;
     try {
       if (task.kind === "install") {
         return await invoke<CliTaskResult>("kode_acp_install", { runId, agentId: task.agentId, onLine: channel });
       }
       return task.kind === "update"
-        ? await invoke<CliTaskResult>("kode_cli_update", { runId, provider, config, onLine: channel })
-        : await invoke<CliTaskResult>("kode_cli_auth", { runId, provider, action: task.kind, config, onLine: channel });
+        ? await invoke<CliTaskResult>("kode_cli_update", { runId, instance, onLine: channel })
+        : await invoke<CliTaskResult>("kode_cli_auth", { runId, instance, action: task.kind, onLine: channel });
     } finally {
       void refreshCliProviders();
     }
@@ -887,7 +595,7 @@ const SESSION_KEY = (chatId: string) => `kode.cli-session.${chatId}`;
 
 export function getCliSession(chatId: string, instanceId: string): string | null {
   try {
-    const raw = localStorage.getItem(SESSION_KEY(chatId));
+    const raw = deviceStore.getItem(SESSION_KEY(chatId));
     if (!raw) return null;
     const stored = JSON.parse(raw) as { provider?: string; sessionId?: string };
     return stored.provider === instanceId && stored.sessionId ? stored.sessionId : null;
@@ -907,7 +615,7 @@ export function onCliSessionSaved(listener: (chatId: string, instanceId: string,
 export function saveCliSession(chatId: string, instanceId: string, sessionId: string, { silent = false } = {}) {
   if (getCliSession(chatId, instanceId) === sessionId) return;
   try {
-    localStorage.setItem(SESSION_KEY(chatId), JSON.stringify({ provider: instanceId, sessionId }));
+    deviceStore.setItem(SESSION_KEY(chatId), JSON.stringify({ provider: instanceId, sessionId }));
   } catch {
     // Storage unavailable: follow-ups just start a fresh session.
   }
@@ -949,110 +657,7 @@ export type RunCliTurnParams = {
   onReady?: (send: (id: string, text: string) => Promise<boolean>) => void;
 };
 
-/**
- * Plugins and MCP servers for a CLI turn. Claude Code loads enabled plugins
- * itself (--plugin-dir, which brings their MCP servers), so it only gets the
- * servers you added; other CLIs get yours plus the plugin ones.
- */
-function cliExtensions(kind: ProviderKind, kontinue: McpSpec | null) {
-  const plugins = getPlugins().filter((p) => p.enabled);
-  const own = loadMcpConfigs().filter((c) => c.enabled);
-  const servers = kind === "claude" ? own : [...own, ...pluginMcpConfigs(plugins).filter((c) => c.enabled)];
-  const specs: McpSpec[] = servers.map((c) => ({
-    name: c.name,
-    command: c.command ?? null,
-    args: c.args ?? [],
-    env: c.env ?? {},
-    url: c.url ?? null,
-  }));
-  return {
-    pluginDirs: kind === "claude" ? plugins.map((p) => p.dir) : [],
-    // Ours replaces a copy the user added by hand (that one has no chat id).
-    mcpServers: kontinue ? [...specs.filter((spec) => spec.name !== KONTINUE_MCP_NAME), kontinue] : specs,
-  };
-}
-
-type McpSpec = { name: string; command: string | null; args: string[]; env: Record<string, string>; url: string | null };
-
-const KONTINUE_MCP_NAME = "kontinue";
-let kontinueMcpCommand: Promise<{ command: string; args: string[] } | null> | null = null;
-
-/** Kontinue's own MCP server for a main agent's turn in `chatId`. */
-async function kontinueMcp(chatId: string | null | undefined, root: string): Promise<McpSpec | null> {
-  if (!chatId) return null;
-  kontinueMcpCommand ??= invoke<{ command: string; args: string[] }>("kode_mcp_server_command").catch(() => null);
-  const command = await kontinueMcpCommand;
-  if (!command) return null;
-  return {
-    name: KONTINUE_MCP_NAME,
-    command: command.command,
-    args: command.args,
-    env: { KODE_PARENT_CHAT_ID: chatId, KODE_PROJECT_ROOT: root },
-    url: null,
-  };
-}
-
-/** Each CLI agent's own checklist tool; its updates show as the plan in Kode. */
-const PLAN_TOOL: Record<ProviderKind, string> = {
-  claude: "the TodoWrite tool",
-  codex: "the update_plan tool",
-  cursor: "your todo list tool",
-  acp: "your plan or todo tool",
-};
-
-/** Modes where a CLI agent's commands that need approval are refused: it runs
- *  non-interactively, so nobody can approve them mid-turn. */
-const REFUSES_COMMANDS = new Set(["supervised", "ask", "auto_edits", "design"]);
-
-/**
- * Kontinue's working rules for a CLI agent's turn. Kode's own agent opens every
- * multi-step task with a checklist that the user watches fill in; CLI agents
- * have the same kind of tool but only use it when they feel like it, so each
- * turn asks for it. In modes that refuse commands, a refused command is
- * reported instead of retried over and over.
- */
-export function withKontinueInstructions(
-  kind: ProviderKind,
-  mode: string,
-  prompt: string,
-  options: { ultra?: boolean; tokenSaver?: boolean; personalContext?: string } = {},
-): string {
-  const rules = [
-    `For any task with more than one step, your first action is a short checklist with ${PLAN_TOOL[kind]}, exactly one item in progress.`,
-    "Update it the moment each item finishes (mark it completed and the next one in progress), so the user sees live progress.",
-    "Do not end the turn while an item is still pending or in progress, unless you are deliberately dropping it.",
-    "Skip the checklist for a simple question or a one-step change.",
-  ];
-  if (REFUSES_COMMANDS.has(mode)) {
-    rules.push(
-      "In this mode, commands that need approval are refused automatically, because nobody can approve them during the run.",
-      "If one is refused, do not retry it or work around it: finish what you can, then list the commands for the user to run or suggest switching Kode to Auto or Full access.",
-    );
-  }
-  rules.push(...agentRules(kind, options));
-  const body = options.ultra ? withUltraKeyword(kind, prompt) : prompt;
-  const personal = options.personalContext?.trim() ? `\n\n${options.personalContext.trim()}` : "";
-  return `<kontinue-instructions>\n${rules.join(" ")}${personal}\n</kontinue-instructions>\n\n${body}`;
-}
-
-export async function runCliTurn({
-  instance,
-  root,
-  prompt,
-  sessionId,
-  fork = false,
-  model,
-  mode,
-  effort = null,
-  parentChatId = null,
-  ultra = false,
-  tokenSaver = false,
-  personalContext = "",
-  allowCommands = [],
-  signal,
-  onEvent,
-  onReady,
-}: RunCliTurnParams): Promise<CliRunResult> {
+export async function runCliTurn({ signal, onEvent, onReady, ...request }: RunCliTurnParams): Promise<CliRunResult> {
   const runId = await invoke<number>("kode_cli_new_run");
   const stop = () => void invoke("kode_cli_stop", { runId }).catch(() => {});
   if (signal?.aborted) stop();
@@ -1073,131 +678,12 @@ export async function runCliTurn({
     onEvent(event);
   };
   try {
-    return await invoke<CliRunResult>("kode_cli_run", {
-      runId,
-      request: {
-        provider: instance.kind,
-        root,
-        prompt: withKontinueInstructions(instance.kind, mode, prompt, { ultra, tokenSaver, personalContext }),
-        sessionId,
-        fork: fork && !!sessionId,
-        model: model && model !== DEFAULT_MODEL.id ? model : null,
-        mode,
-        effort,
-        allowCommands,
-        config: rustConfig(instance),
-        ...cliExtensions(instance.kind, await kontinueMcp(parentChatId, root)),
-      },
-      onEvent: channel,
-    });
+    return await invoke<CliRunResult>("kode_cli_run", { runId, request, onEvent: channel });
   } finally {
     signal?.removeEventListener("abort", stop);
     // The token count can land just after the answer.
-    if (ready && instance.kind === "acp") window.setTimeout(() => recordAgentRun(instance.id, tokens), 1000);
+    if (ready && request.instance.kind === "acp") window.setTimeout(() => recordAgentRun(request.instance.id, tokens), 1000);
   }
-}
-
-// ---------------------------------------------------------------------------
-// Mapping agent tool activity onto Kode's tool step cards
-// ---------------------------------------------------------------------------
-
-function str(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
-function shorten(text: string, max = 90): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-}
-
-function describeCliTool(name: string, input: Record<string, unknown>): string {
-  const path = str(input.file_path) || str(input.path) || str(input.notebook_path);
-  switch (name) {
-    // Claude Code tools (Cursor's are mapped to these names in Rust)
-    case "Bash":
-      return `Ran ${shorten(str(input.command))}`;
-    case "Read":
-      return `Read ${path}`;
-    case "Edit":
-    case "MultiEdit":
-    case "NotebookEdit":
-      return `Edited ${path}`;
-    case "Write":
-      return `Wrote ${path}`;
-    case "Delete":
-      return `Deleted ${path}`;
-    case "LS":
-      return `Listed ${path || "files"}`;
-    case "Grep":
-    case "Glob":
-      return `Searched ${shorten(str(input.pattern) || str(input.globPattern))}`;
-    case "WebFetch":
-      return `Fetched ${shorten(str(input.url))}`;
-    case "WebSearch":
-      return `Searched the web for ${shorten(str(input.query))}`;
-    case "TodoWrite":
-      return "Updated the plan";
-    case "Task":
-    case "Agent":
-      return shorten(str(input.description)) || "Sub-agent";
-    // Codex items
-    case "command_execution":
-      return `Ran ${shorten(str(input.command))}`;
-    case "file_change": {
-      const changes = Array.isArray(input.changes)
-        ? (input.changes as { path?: string }[]).map((c) => c.path).filter(Boolean)
-        : [];
-      return changes.length ? `Edited ${shorten(changes.join(", "))}` : "Edited files";
-    }
-    case "web_search":
-      return `Searched the web for ${shorten(str(input.query))}`;
-    case "mcp_tool_call":
-      return `Used ${str(input.server)}.${str(input.tool)}`;
-    // ACP agents send a human-readable title
-    case "acp":
-      return shorten(str(input.title)) || "Used a tool";
-    default:
-      return name;
-  }
-}
-
-/** Fold one tool event into a Kode tool step (by id). */
-export function cliToolStep(
-  event: Extract<CliEvent, { type: "toolStart" | "toolEnd" }>,
-  previous: KodeToolStep | undefined,
-  /** The project folder: files in it are named from there. */
-  root?: string | null,
-): KodeToolStep {
-  if (event.type === "toolStart") {
-    const args =
-      event.input && typeof event.input === "object" ? (event.input as Record<string, unknown>) : {};
-    const description = describeCliTool(event.name, args);
-    return {
-      id: event.id,
-      name: event.name,
-      args,
-      description: root && !description.startsWith("Run:") ? description.replaceAll(`${root.replace(/\/$/, "")}/`, "") : description,
-      state: previous?.state === "done" || previous?.state === "error" ? previous.state : "running",
-      result: previous?.result,
-    };
-  }
-  return {
-    id: event.id,
-    name: previous?.name ?? "tool",
-    args: previous?.args ?? {},
-    description: previous?.description ?? "Tool",
-    state: event.isError ? "error" : "done",
-    result: event.output,
-  };
-}
-
-const TODO_STATUSES: KodeTodoStatus[] = ["pending", "in_progress", "completed"];
-
-export function cliTodos(items: { title: string; status: string }[]): KodeTodo[] {
-  return items.map((item) => ({
-    title: item.title,
-    status: (TODO_STATUSES as string[]).includes(item.status) ? (item.status as KodeTodoStatus) : "pending",
-  }));
 }
 
 // ---------------------------------------------------------------------------

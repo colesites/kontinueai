@@ -60,7 +60,7 @@ fn other_host(root: &str) -> Option<crate::git_hosts::GitRemote> {
     crate::git_hosts::remote_for(root).filter(|r| r.kind == "gitlab" || r.kind == "bitbucket")
 }
 
-const PR_FIELDS: &str = "number,title,url,state,isDraft,author,headRefName,baseRefName,updatedAt,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,additions,deletions,latestReviews,reviewRequests,labels";
+const PR_FIELDS: &str = "number,title,url,state,isDraft,author,headRefName,headRefOid,baseRefName,updatedAt,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,additions,deletions,latestReviews,reviewRequests,labels";
 
 /// Pull requests for the project's GitHub repo. `state`: "open" | "all".
 #[tauri::command]
@@ -86,6 +86,12 @@ pub async fn panel_issue_list(root: String, state: Option<String>) -> Result<ser
     let fields = "number,title,url,state,author,assignees,labels,updatedAt,comments,body";
     let out = gh(&root, &["issue", "list", "--state", state, "--limit", "50", "--json", fields]).await?;
     serde_json::from_str(&out).map_err(|error| format!("Couldn't read gh output: {error}"))
+}
+
+/// Your name on GitHub.
+#[cfg(feature = "native")]
+pub async fn github_login(root: &str) -> Result<String, String> {
+    gh(root, &["api", "user", "--jq", ".login"]).await.map(|login| login.trim().to_string())
 }
 
 /// Opens an issue and returns its URL.
@@ -184,15 +190,15 @@ pub struct GitFileChange {
 #[serde(rename_all = "camelCase")]
 pub struct GitStatus {
     is_repo: bool,
-    branch: Option<String>,
+    pub branch: Option<String>,
     upstream: Option<String>,
     ahead: u32,
     behind: u32,
-    files: Vec<GitFileChange>,
-    additions: u32,
-    deletions: u32,
+    pub files: Vec<GitFileChange>,
+    pub additions: u32,
+    pub deletions: u32,
     /// `origin` remote URL, if any (used for "Create PR").
-    remote_url: Option<String>,
+    pub remote_url: Option<String>,
 }
 
 fn git(root: &str, args: &[&str]) -> Result<std::process::Output, String> {
@@ -222,6 +228,12 @@ fn count_lines(path: &Path) -> u32 {
         .filter(|bytes| !bytes.contains(&0))
         .map(|bytes| bytes.iter().filter(|b| **b == b'\n').count() as u32)
         .unwrap_or(0)
+}
+
+/// Where `origin` points, if there is one.
+pub fn remote_url(root: &str) -> Option<String> {
+    let out = git(root, &["remote", "get-url", "origin"]).ok().filter(|out| out.status.success())?;
+    Some(stdout(&out).trim().to_string()).filter(|url| !url.is_empty())
 }
 
 #[tauri::command(async)]
@@ -333,11 +345,7 @@ pub fn panel_git_status(root: String) -> Result<GitStatus, String> {
 
     let additions = files.iter().map(|f| f.additions).sum();
     let deletions = files.iter().map(|f| f.deletions).sum();
-    let remote_url = git(&root, &["remote", "get-url", "origin"])
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| stdout(&o).trim().to_string())
-        .filter(|u| !u.is_empty());
+    let remote_url = remote_url(&root);
     Ok(GitStatus {
         is_repo: true,
         branch,
@@ -658,67 +666,7 @@ pub fn panel_git_pull(root: String) -> Result<(), String> {
     })
 }
 
-/// What a review reads: a diff, and what it was compared with.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewDiff {
-    diff: String,
-    /// "HEAD", or the branch point on "origin/main".
-    base: String,
-    /// Shown to people: "main".
-    base_name: String,
-}
-
-/// Files whose diffs are noise in a review.
-const GENERATED: [&str; 7] = [
-    ":(exclude,glob)**/*.lock",
-    ":(exclude,glob)**/bun.lockb",
-    ":(exclude,glob)**/package-lock.json",
-    ":(exclude,glob)**/pnpm-lock.yaml",
-    ":(exclude,glob)**/*.min.js",
-    ":(exclude,glob)**/*.snap",
-    ":(exclude,glob)**/*.map",
-];
-const REVIEW_NEW_FILES: usize = 200;
-const REVIEW_FILE_BYTES: u64 = 300_000;
-
-/// `scope`: "uncommitted" (since the last commit) or "branch" (everything since
-/// this branch left the default one, uncommitted work included).
-#[tauri::command(async)]
-pub fn panel_git_review_diff(root: String, scope: String) -> Result<ReviewDiff, String> {
-    let inside = git(&root, &["rev-parse", "--is-inside-work-tree"])?;
-    if !inside.status.success() {
-        return Err("Not a git repository.".into());
-    }
-    let has_head = git_ok(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
-    // The empty tree: before the first commit, everything is new.
-    let (base, base_name) = if !has_head {
-        ("4b825dc642cb6eb9a060e54bf8d69288fbee4904".to_string(), "nothing committed yet".to_string())
-    } else if scope == "branch" {
-        let name = default_branch(&root).ok_or("Can't tell which branch this one started from. Review the uncommitted changes instead.")?;
-        let point = git_ok(&root, &["merge-base", &format!("origin/{name}"), "HEAD"])?;
-        (point.trim().to_string(), name)
-    } else {
-        ("HEAD".to_string(), "the last commit".to_string())
-    };
-    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--relative", base.as_str(), "--", "."];
-    args.extend(GENERATED);
-    let mut diff = git_ok(&root, &args)?;
-    let mut listing = vec!["ls-files", "--others", "--exclude-standard", "--", "."];
-    listing.extend(GENERATED);
-    for path in git_ok(&root, &listing)?.lines().take(REVIEW_NEW_FILES) {
-        let path = path.trim_matches('"');
-        let small = std::fs::metadata(Path::new(&root).join(path)).is_ok_and(|meta| meta.len() <= REVIEW_FILE_BYTES);
-        if small {
-            // Exits 1 when the files differ, which is the point.
-            diff.push_str(&stdout(&git(&root, &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", path])?));
-        }
-    }
-    Ok(ReviewDiff { diff, base, base_name })
-}
-
 /// A pull request's diff, without checking it out.
-#[tauri::command]
 pub async fn panel_pr_diff(root: String, number: u32) -> Result<String, String> {
     if other_host(&root).is_some() {
         return Err("AI review reads pull requests from GitHub. Check the branch out and review it here instead.".into());
@@ -781,7 +729,6 @@ pub fn panel_git_switch(root: String, branch: String, create: bool) -> Result<()
 
 /// Create a git worktree for `branch` (new branch if it doesn't exist) under
 /// ~/.kontinue/worktrees/<repo>/<branch>. Returns the project folder inside it.
-#[tauri::command(async)]
 pub fn panel_git_worktree_add(
     root: String,
     branch: String,
@@ -1008,6 +955,8 @@ pub fn panel_pr_cleanup_merged(root: String, branch: String, base: String) -> Re
             .parent()
             .map(|p| p.to_string_lossy().to_string())
             .ok_or("Couldn't find the main checkout.")?;
+        // An agent waiting in it would keep the folder in use on Windows.
+        crate::cli_agents::stop_waiting_agents();
         git_ok(&main, &["worktree", "remove", &top])?;
         done.push("Removed the worktree for this branch.".into());
         if current.trim() == branch {
@@ -1098,6 +1047,11 @@ pub fn pty_spawn(
     cmd.args(args);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    // Opened from the Dock there is no language set, and shells then take
+    // anything but English letters apart into bytes.
+    if cfg!(not(windows)) && ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty())) {
+        cmd.env("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" });
+    }
     for (name, value) in allowed_env(env) {
         cmd.env(name, value);
     }
@@ -1285,7 +1239,6 @@ mod tests {
         // Before the first commit, everything is new, and unstaging still works.
         panel_git_stage(root.clone(), vec!["src/a.txt".into()], true).unwrap();
         panel_git_stage(root.clone(), vec!["src/a.txt".into()], false).unwrap();
-        assert!(panel_git_review_diff(root.clone(), "uncommitted".into()).unwrap().diff.contains("+one"));
         git_ok(&root, &["add", "-A"]).unwrap();
         git_ok(&root, &["commit", "-q", "-m", "first"]).unwrap();
 
@@ -1296,8 +1249,6 @@ mod tests {
             panel_git_status(root.to_string()).unwrap().files.into_iter().map(|f| (f.path, f.staged, f.unstaged)).collect()
         };
         assert!(state(&root).contains(&("café [1].txt".into(), false, true)));
-        let review = panel_git_review_diff(root.clone(), "uncommitted".into()).unwrap();
-        assert!(review.diff.contains("+two") && review.diff.contains("+new") && !review.diff.contains("noise"));
 
         // Only what is staged is committed.
         panel_git_stage(root.clone(), vec!["café [1].txt".into()], true).unwrap();

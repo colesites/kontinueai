@@ -190,8 +190,6 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         None
     };
 
-    // Snapshots read the screen through macOS, so only a Mac offers them.
-    let snapshot = mac.then(|| shortcut_item(app, &state, &cmd("kode.snapshot", "Snapshot the Screen…", Some("mod+shift+2")))).transpose()?;
     let mut file = SubmenuBuilder::new(app, "File")
         .item(&action(app, "new-chat", "New Chat", Some("CmdOrCtrl+N"))?)
         .item(&shortcut_item(app, &state, &cmd("kode.newChat", "New Thread", Some("mod+shift+o")))?)
@@ -199,11 +197,8 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         .item(&shortcut_item(app, &state, &cmd("pane.browser", "New Browser Tab", Some("mod+shift+b")))?)
         .item(&separator()?)
         .item(&action(app, "open-project", "Open Project…", Some("CmdOrCtrl+O"))?)
-        .item(&shortcut_item(app, &state, &cmd("kode.importSession", "Import Session or Chat…", Some("mod+shift+i")))?);
-    if let Some(snapshot) = &snapshot {
-        file = file.item(snapshot);
-    }
-    file = file
+        .item(&shortcut_item(app, &state, &cmd("kode.importSession", "Import Session or Chat…", Some("mod+shift+i")))?)
+        .item(&shortcut_item(app, &state, &cmd("kode.snapshot", "Snapshot the Screen…", Some("mod+shift+2")))?)
         .item(&separator()?)
         .item(&action(app, "save", "Save", if mac { Some("CmdOrCtrl+S") } else { None })?)
         .item(&edit_action(app, "kontinue.saveAll", "Save All")?)

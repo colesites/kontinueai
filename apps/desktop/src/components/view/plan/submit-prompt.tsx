@@ -3,10 +3,9 @@
 // messages, usage limits and failures.
 
 import { recordTurnChanges, recordTurnCheckpoint } from "@/lib/kode-checkpoints";
-import { isAllowedByRule } from "@/lib/kode-permissions";
 import { buildMemoryTool } from "@/lib/kode-memory";
 import { buildPersonalContext } from "@/lib/kode-personal";
-import { highestEffort, KODE_SAVER_PROMPT, KODE_ULTRA_PROMPT, KODE_ULTRA_STEPS } from "@/lib/kode-ultra";
+import { highestEffort } from "@/lib/kode-ultra";
 import { canUseKodeModel } from "@repo/ai/lib/kode";
 import { useMutation } from "convex/react";
 import { type StagedAttachment } from "@/components/chat/ChatInput";
@@ -27,7 +26,7 @@ import { useSkills } from "@/hooks/use-skills";
 import { getActiveSkills, setActiveSkills } from "@/lib/kode-skills";
 import { usePlugins } from "@/lib/kode-plugins";
 import { buildPluginAgentTool } from "@/lib/kode-plugin-agents";
-import { hasHooks, runHooks } from "@/lib/kode-hooks";
+import { runHooks } from "@/lib/kode-hooks";
 import type { KodeExtraTool } from "@/lib/kode-agent";
 import type { KodeContentPart, KodeToolDefinition } from "@/lib/kode-chat";
 import { createDeltaBatcher, liveModes, runAborts, useRunSlot } from "@/lib/kode-run-state";
@@ -38,8 +37,6 @@ import { recordChatContextUsage } from "@/lib/kode-context-usage";
 import {
   cliLoginCommand,
   cliPickerModels,
-  cliTodos,
-  cliToolStep,
   cliVersionIssue,
   getCliSession,
   getProvider,
@@ -66,7 +63,6 @@ import { scrubHistory } from "@/lib/kode-secrets";
 import { linkTurnPrs } from "@/lib/kode-prs";
 import { condenseSteps, withSteps } from "@/lib/kode-steps";
 import { clearInterruptedTurn, getInterruptedTurn, interruptedTurnNote, ledgerFromSteps, recordInterruptedTurn } from "@/lib/kode-tool-ledger";
-import { buildSubagentTool } from "@/lib/kode-fanout";
 import { formatEditorContext, getEditorContext } from "@/lib/editor-context";
 import { finishSetup } from "@/lib/kode-worktree-setup";
 import { annotationPictures, formatAnnotations, NOTES_ONLY, notesText, type KodeAnnotation } from "@/lib/kode-annotations";
@@ -219,7 +215,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
     // their status whichever agent ran it (in the background).
     const linkPrsOfTurn = (chatId: string, steps: KodeToolStep[], reply: string) => {
       const title = chatsRef.current.find((chat) => chat.id === chatId)?.title ?? "Kode chat";
-      void linkTurnPrs(chatId, title, projectRoot, steps, reply);
+      linkTurnPrs(chatId, title, projectRoot, steps, reply);
     };
     // Settings → General → Auto-resume limited threads: queue it for the
     // reset time instead of waiting for a click on the limit card.
@@ -742,7 +738,6 @@ export function createSubmitPrompt(deps: SubmitDeps) {
           );
         }
 
-        const steps = new Map<string, KodeToolStep>();
         const notices: string[] = [];
         // Files as they are before this turn, for "Rewind chat and code".
         await checkpoint(userMessageId, cliRoot);
@@ -821,15 +816,11 @@ export function createSubmitPrompt(deps: SubmitDeps) {
               case "reasoning":
                 applyDelta("reasoning", event.delta);
                 break;
-              case "toolStart":
-              case "toolEnd": {
-                const step = cliToolStep(event, steps.get(event.id), cliRoot);
-                steps.set(event.id, step);
-                upsertToolStep(step);
+              case "step":
+                upsertToolStep(event.step);
                 break;
-              }
               case "todos":
-                upsertTodos(cliTodos(event.items));
+                upsertTodos(event.items);
                 break;
               case "notice":
                 notices.push(event.message);
@@ -948,17 +939,11 @@ export function createSubmitPrompt(deps: SubmitDeps) {
       // first message, UserPromptSubmit on every message.
       const hookContext: string[] = [];
       if (projectRoot && chatId) {
-        const hookPayload = { cwd: projectRoot, sessionId: chatId, prompt: modelText };
-        if (history.length === 0 && hasHooks(plugins, "SessionStart")) {
-          hookContext.push(...(await runHooks(plugins, "SessionStart", hookPayload)).context);
-        }
-        if (hasHooks(plugins, "UserPromptSubmit")) {
-          const submitted = await runHooks(plugins, "UserPromptSubmit", hookPayload);
-          if (submitted.blocked) throw new Error(`A plugin hook stopped this message: ${submitted.blocked}`);
-          hookContext.push(...submitted.context);
-        }
+        if (history.length === 0) hookContext.push(...(await runHooks("SessionStart", projectRoot, chatId, modelText)).context);
+        const submitted = await runHooks("UserPromptSubmit", projectRoot, chatId, modelText);
+        if (submitted.blocked) throw new Error(`A plugin hook stopped this message: ${submitted.blocked}`);
+        hookContext.push(...submitted.context);
       }
-      const hookSession = chatId ?? "";
       const pluginAgentTool = projectRoot
         ? buildPluginAgentTool({ plugins, root: projectRoot, modelId, mode: activeMode })
         : null;
@@ -998,42 +983,17 @@ export function createSubmitPrompt(deps: SubmitDeps) {
             personalContext,
             importContext?.contextPrompt,
             ...hookContext,
-            chatUltra ? KODE_ULTRA_PROMPT : null,
-            appSettings.kodeTokenSaver ? KODE_SAVER_PROMPT : null,
           ]
             .filter(Boolean)
             .join("\n\n") || undefined,
-        toolHooks:
-          projectRoot && chatId
-            ? {
-                before: async (name, args) =>
-                  hasHooks(plugins, "PreToolUse")
-                    ? (
-                        await runHooks(plugins, "PreToolUse", {
-                          cwd: projectRoot,
-                          sessionId: hookSession,
-                          toolName: name,
-                          toolInput: args,
-                        })
-                      ).blocked
-                    : null,
-                after: async (name, args, result) =>
-                  hasHooks(plugins, "PostToolUse")
-                    ? (
-                        await runHooks(plugins, "PostToolUse", {
-                          cwd: projectRoot,
-                          sessionId: hookSession,
-                          toolName: name,
-                          toolInput: args,
-                          toolResponse: result,
-                        })
-                      ).context
-                    : [],
-              }
-            : undefined,
         activeSkills: chatId ? getActiveSkills(chatId) : [],
         mcpTools,
-        // Connected apps, plus "use 3 sub-agents with …" → run_subagents.
+        // "Use 3 sub-agents with …" → its run_subagents tool.
+        subagents: projectRoot
+          ? kodeModels
+              .filter((m) => parseCliModelId(m.id) || canUseKodeModel(m.id, planTier))
+              .map((m) => ({ id: m.id, name: m.name, provider: m.provider }))
+          : [],
         extraTools: projectRoot
           ? [
               ...connectorTools,
@@ -1041,38 +1001,19 @@ export function createSubmitPrompt(deps: SubmitDeps) {
               ...(appSettings.kodeMemory && appSettings.kodeMemorySave && !chatTemporary
                 ? [buildMemoryTool(projectRoot)]
                 : []),
-              buildSubagentTool({
-                root: projectRoot,
-                models: kodeModels
-                  .filter(
-                    (m) =>
-                      parseCliModelId(m.id) || canUseKodeModel(m.id, planTier),
-                  )
-                  .map((m) => ({ id: m.id, name: m.name })),
-                deps: {
-                  ensureFolder,
-                  createChatRecord,
-                  addMessageRecord,
-                  modelName: getModelName,
-                  modelProvider: (id) => kodeModels.find((m) => m.id === id)?.provider,
-                },
-                parentChatId: chatId,
-              }),
             ]
           : [],
         reasoningEnabled: chatUltra || (sendReasoningEnabled ?? reasoningEnabled),
         // Ultra: the server maps "max" to the model's highest level.
         reasoningEffort: chatUltra ? "max" : chatReasoning === "off" ? undefined : chatReasoning,
         tokenSaver: appSettings.kodeTokenSaver,
-        maxIterations: chatUltra ? KODE_ULTRA_STEPS : undefined,
+        ultra: chatUltra,
         onText: (delta) => applyDelta("content", delta),
         onReasoning: (delta) => applyDelta("reasoning", delta),
         onToolStep: upsertToolStep,
         requestApproval: (step) =>
           // "Allow edits in this chat" was clicked: don't ask again for edits.
-          // "Always allow <command>" saved a rule for this project.
-          (CHAT_APPROVABLE_TOOLS.has(step.name) && autoEditChats.current.has(runKey)) ||
-          isAllowedByRule(projectRoot, step.name, step.args)
+          CHAT_APPROVABLE_TOOLS.has(step.name) && autoEditChats.current.has(runKey)
             ? Promise.resolve(true)
             : new Promise<boolean>((resolve) => {
                 runtime.registerApproval(step.id, resolve);
@@ -1085,9 +1026,7 @@ export function createSubmitPrompt(deps: SubmitDeps) {
         signal: abortController.signal,
       });
 
-      if (projectRoot && hookSession && hasHooks(plugins, "Stop")) {
-        void runHooks(plugins, "Stop", { cwd: projectRoot, sessionId: hookSession });
-      }
+      if (projectRoot && chatId) void runHooks("Stop", projectRoot, chatId);
 
       await splits;
       if (chatId && response.loadedSkills.length > 0) {

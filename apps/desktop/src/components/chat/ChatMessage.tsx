@@ -3,8 +3,11 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtHeader } from "@/components/ai-elements/chain-of-thought";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Shimmer } from "@/components/ai-elements/shimmer";
+import { ResearchSources } from "@/components/chat/ResearchInfo";
 import { CollapsibleUserText } from "@/components/chat/CollapsibleUserText";
 import { CopyIcon, EditIcon, ForkIcon, RewindIcon, SpeakIcon } from "@/components/chat/message-action-icons";
+import { LinkedText } from "@/components/ui/text-link";
+import type { ResearchKind, WebSource } from "@repo/core/web-research";
 import { cn } from "@/lib/utils";
 
 function useTextToSpeech(content: string) {
@@ -90,9 +93,11 @@ export interface ChatMessageProps {
   onRewind?: () => void;
   createdAt?: number;
   images?: string[];
+  /** Set when the web was searched for this answer. */
+  research?: { kind: ResearchKind; sources: WebSource[] };
 }
 
-export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onFork, onRewind, createdAt, images }: ChatMessageProps) {
+export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onFork, onRewind, createdAt, images, research }: ChatMessageProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(content);
   const [copied, setCopied] = useState(false);
@@ -213,7 +218,7 @@ export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onF
             ) : (
               <div className="user-bubble px-4 py-2.5 text-lead leading-relaxed">
                 <CollapsibleUserText>
-                  <div className="whitespace-pre-wrap">{content}</div>
+                  <div className="whitespace-pre-wrap [overflow-wrap:anywhere]"><LinkedText>{content}</LinkedText></div>
                 </CollapsibleUserText>
               </div>
             )}
@@ -254,6 +259,7 @@ export function ChatMessage({ role, content, reasoning, isStreaming, onEdit, onF
             <div className="prose max-w-none break-words text-foreground dark:prose-invert text-lead leading-relaxed">
               <MessageResponse>{content}</MessageResponse>
             </div>
+            {research ? <ResearchSources {...research} /> : null}
 
             {!isStreaming && (
               <div className="msg-actions mt-0.5 -ml-1 flex items-center gap-0.5 text-faint transition-opacity">

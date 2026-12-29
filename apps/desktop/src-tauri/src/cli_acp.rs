@@ -1,7 +1,9 @@
 // Agent Client Protocol (ACP) client: drives agents such as Gemini CLI or
-// OpenCode over stdio JSON-RPC (https://agentclientprotocol.com). One agent
-// process per turn: initialize → session/new (or session/load to continue) →
-// session/prompt, streaming `session/update` notifications to the frontend.
+// OpenCode over stdio JSON-RPC (https://agentclientprotocol.com): initialize →
+// session/new (or session/load to continue) → session/prompt, streaming
+// `session/update` notifications to the frontend. After a turn the agent stays
+// ready for the next message for a while: starting one takes seconds, and it
+// then reads the whole chat again.
 //
 // We advertise no file-system or terminal capabilities, so the agent does its
 // own reads, writes and commands in the project folder; permission requests
@@ -9,7 +11,7 @@
 
 use super::{
     cli_command, kill_tree, clip, resolve_binary, CliConfig, CliEvent, CliModel, CliProvider,
-    CliRunRequest, CliRunResult, CliRunState, CliTaskResult, CliTodo, Parser,
+    CliRunRequest, CliRunResult, CliRunState, CliTaskResult, CliTodo, OnEvent, Parser,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -39,10 +41,7 @@ impl AcpError {
             return "Google no longer lets personal Google accounts use Gemini CLI. Switch this provider's sign-in to Gemini API key (add GEMINI_API_KEY) or Vertex AI, or use Antigravity instead.".to_string();
         }
         if self.code == AUTH_REQUIRED {
-            format!(
-                "{} Sign in first: Settings → Providers → this provider → Sign in.",
-                self.message.trim_end_matches('.')
-            )
+            format!("{}. Set it up in Settings, Agents.", self.message.trim_end_matches('.'))
         } else {
             self.message
         }
@@ -62,6 +61,8 @@ struct Conn {
     next_id: u64,
     pid: u32,
     stderr: Arc<Mutex<String>>,
+    /// It can look at pictures.
+    sees: bool,
 }
 
 impl Conn {
@@ -121,7 +122,7 @@ impl Conn {
                 }
             });
         }
-        Ok(Self { child, stdin, lines: BufReader::new(stdout).lines(), next_id: 0, pid, stderr })
+        Ok(Self { child, stdin, lines: BufReader::new(stdout).lines(), next_id: 0, pid, stderr, sees: false })
     }
 
     async fn write(&mut self, message: &Value) -> Result<(), AcpError> {
@@ -138,10 +139,40 @@ impl Conn {
         params: Value,
         handler: &mut (dyn Handler + Send),
     ) -> Result<Value, AcpError> {
+        let id = self.ask(method, params).await?;
+        self.answer(id, handler).await
+    }
+
+    async fn ask(&mut self, method: &str, params: Value) -> Result<u64, AcpError> {
         self.next_id += 1;
         let id = self.next_id;
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
-            .await?;
+        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })).await?;
+        Ok(id)
+    }
+
+    /// A turn. When you stop it the agent is told so and ends it itself, which
+    /// keeps its session open for the next message.
+    async fn prompt(
+        &mut self,
+        session: &str,
+        text: &str,
+        images: &[String],
+        handler: &mut (dyn Handler + Send),
+        stopped: impl std::future::Future<Output = ()>,
+    ) -> Result<Value, AcpError> {
+        let images = images.iter().filter(|_| self.sees).filter_map(|url| super::picture(url));
+        let images = images.map(|(kind, data)| json!({ "type": "image", "mimeType": kind, "data": data }));
+        let parts: Vec<Value> = images.chain([json!({ "type": "text", "text": text })]).collect();
+        let id = self.ask("session/prompt", json!({ "sessionId": session, "prompt": parts })).await?;
+        tokio::select! {
+            answer = self.answer(id, handler) => return answer,
+            () = stopped => {}
+        }
+        self.write(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } })).await?;
+        self.answer(id, handler).await
+    }
+
+    async fn answer(&mut self, id: u64, handler: &mut (dyn Handler + Send)) -> Result<Value, AcpError> {
         loop {
             let line = self
                 .lines
@@ -195,6 +226,89 @@ impl Conn {
     fn stop(&mut self) {
         kill_tree(self.pid);
         let _ = self.child.start_kill();
+    }
+}
+
+/// How long an agent may take to stop a turn when you ask, before it is ended.
+const STOPS_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long an agent waits for another message, and how many wait at once
+/// (each is a program of a few hundred MB).
+const WAITS_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const WAIT_AT_ONCE: usize = 3;
+
+/// An agent between two turns, with its session open.
+struct Waiting {
+    conn: Conn,
+    session: String,
+    /// The answer that opened the session: its models and options.
+    setup: Value,
+    started_with: Value,
+    number: u64,
+}
+
+static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
+
+/// Everything an agent is started with. One started with anything else can't
+/// take this turn.
+fn started_with(binary: &Path, req: &CliRunRequest) -> Value {
+    let config = &req.config;
+    json!({
+        "binary": binary, "command": config.command, "args": config.launch_args, "env": config.env, "secrets": config.secret_env,
+        "home": config.home_dir, "instance": config.instance, "root": req.root,
+        "mcp": req.mcp_servers.iter().map(|one| json!([one.name, one.command, one.args, one.env])).collect::<Vec<_>>(),
+    })
+}
+
+/// The agent that has this session open, if it can go on with it.
+async fn take_waiting(session: &str, started_with: &Value, fork: bool) -> Option<(Conn, Value)> {
+    let mut found = {
+        let mut waiting = WAITING.lock().ok()?;
+        let at = waiting.iter().position(|one| one.session == session)?;
+        waiting.remove(at)
+    };
+    // What it said since its last turn belongs to nothing on screen.
+    let open = loop {
+        match tokio::time::timeout(std::time::Duration::from_millis(1), found.conn.lines.next_line()).await {
+            Ok(Ok(Some(_))) => {}
+            Ok(_) => break false,
+            Err(_) => break matches!(found.conn.child.try_wait(), Ok(None)),
+        }
+    };
+    if !open || fork || found.started_with != *started_with {
+        found.conn.stop();
+        return None;
+    }
+    if let Ok(mut said) = found.conn.stderr.lock() {
+        said.clear();
+    }
+    Some((found.conn, found.setup))
+}
+
+fn keep_waiting(conn: Conn, session: String, setup: Value, started_with: Value) {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let Ok(mut waiting) = WAITING.lock() else { return };
+    waiting.push(Waiting { conn, session, setup, started_with, number });
+    if waiting.len() > WAIT_AT_ONCE {
+        waiting.remove(0).conn.stop();
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(WAITS_FOR).await;
+        if let Ok(mut waiting) = WAITING.lock() {
+            if let Some(at) = waiting.iter().position(|one| one.number == number) {
+                waiting.remove(at).conn.stop();
+            }
+        }
+    });
+}
+
+/// Stops the agents that wait for a message: the app closes, their sign-in
+/// changed, or their folder is going away.
+pub fn stop_waiting() {
+    let waiting = WAITING.lock().map(|mut all| std::mem::take(&mut *all)).unwrap_or_default();
+    for mut one in waiting {
+        one.conn.stop();
     }
 }
 
@@ -256,7 +370,7 @@ fn permission_reply(mode: &str, params: &Value) -> (Value, bool) {
 
 struct TurnHandler<'a> {
     parser: &'a mut Parser,
-    channel: &'a Channel<CliEvent>,
+    on_event: &'a OnEvent,
     mode: String,
     /// While `session/load` replays history, ignore its updates.
     replaying: bool,
@@ -266,7 +380,7 @@ struct TurnHandler<'a> {
 impl TurnHandler<'_> {
     fn emit(&self, events: Vec<CliEvent>) {
         for event in events {
-            let _ = self.channel.send(event);
+            (self.on_event)(event);
         }
     }
 }
@@ -419,7 +533,7 @@ fn models_from(setup: &Value) -> Vec<CliModel> {
             .filter_map(|m| {
                 let id = m.get("modelId").and_then(Value::as_str)?;
                 let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
-                Some(CliModel { id: id.to_string(), name: name.to_string(), efforts: Vec::new() })
+                Some(CliModel { id: id.to_string(), name: name.to_string(), efforts: Vec::new(), asked: false })
             })
             .collect();
     }
@@ -442,7 +556,7 @@ fn collect_options(options: &Value, out: &mut Vec<CliModel>) {
             collect_options(nested, out); // grouped options
         } else if let Some(value) = option.get("value").and_then(Value::as_str) {
             let name = option.get("name").and_then(Value::as_str).unwrap_or(value);
-            out.push(CliModel { id: value.to_string(), name: name.to_string(), efforts: Vec::new() });
+            out.push(CliModel { id: value.to_string(), name: name.to_string(), efforts: Vec::new(), asked: false });
         }
     }
 }
@@ -469,7 +583,7 @@ async fn select_model(
 }
 
 /// Kode's effort names, lowest first.
-const EFFORT_ORDER: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const EFFORT_ORDER: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// "Xhigh", "extra-high", "Extra High" → "xhigh"; anything else lowercased.
 fn effort_name(text: &str) -> String {
@@ -478,6 +592,7 @@ fn effort_name(text: &str) -> String {
         "extrahigh" | "veryhigh" => "xhigh".into(),
         "maximum" => "max".into(),
         "med" => "medium".into(),
+        "none" | "disabled" => "off".into(),
         other => other.to_string(),
     }
 }
@@ -510,6 +625,8 @@ fn thought_choices(option: &Value) -> Vec<(String, String)> {
 fn pick_thought(choices: &[(String, String)], effort: &str) -> Option<String> {
     let want = EFFORT_ORDER.iter().position(|e| *e == effort)?;
     let rank = |name: &str| EFFORT_ORDER.iter().position(|e| *e == name).unwrap_or(0);
+    // Thinking goes off only when you ask for that.
+    let choices: Vec<&(String, String)> = choices.iter().filter(|(_, name)| (name == "off") == (effort == "off")).collect();
     choices
         .iter()
         .filter(|(_, name)| rank(name) <= want)
@@ -576,54 +693,66 @@ pub(super) async fn run(
     run_id: u32,
     binary: &Path,
     req: &CliRunRequest,
-    on_event: Channel<CliEvent>,
+    on_event: OnEvent,
 ) -> Result<CliRunResult, String> {
     let root = Path::new(&req.root);
-    let mut conn = Conn::spawn(binary, &req.config, root, None)?;
+    let started_with = started_with(binary, req);
+    let previous = req.session_id.as_deref().filter(|id| !id.is_empty());
+    let ready = match previous {
+        Some(id) => take_waiting(id, &started_with, req.fork).await,
+        None => None,
+    };
+    let (mut conn, ready) = match ready {
+        Some((conn, setup)) => (conn, previous.map(|id| (id.to_string(), setup))),
+        None => (Conn::spawn(binary, &req.config, root, None)?, None),
+    };
+    let mut opened: Option<(String, Value)> = None;
     state.runs.lock().map_err(|_| "Run state unavailable")?.insert(run_id, conn.pid);
-    if state.stopped.lock().map(|set| set.contains(&run_id)).unwrap_or(false) {
-        conn.stop();
+    if let Ok(mut asks) = state.asks.lock() {
+        asks.insert(run_id);
     }
 
     let mut parser = Parser::new(CliProvider::Acp, req.session_id.clone());
     let mut notices = Vec::new();
     let mut handler = TurnHandler {
         parser: &mut parser,
-        channel: &on_event,
+        on_event: &on_event,
         mode: req.mode.clone(),
         replaying: false,
         denied: Vec::new(),
     };
 
-    let outcome: Result<(), AcpError> = async {
-        let init = conn.request("initialize", initialize_params(), &mut handler).await?;
-        let can_load = init.pointer("/agentCapabilities/loadSession").and_then(Value::as_bool).unwrap_or(false);
-        let cwd = root.to_string_lossy().to_string();
-
-        let mut session: Option<(String, Value)> = None;
-        if let Some(previous) = req.session_id.as_deref().filter(|id| !id.is_empty()) {
-            if can_load {
-                handler.replaying = true;
-                let params = json!({ "sessionId": previous, "cwd": cwd, "mcpServers": super::acp_mcp_servers(req) });
-                match conn.request("session/load", params, &mut handler).await {
-                    Ok(setup) => session = Some((previous.to_string(), setup)),
-                    Err(error) if error.code == AUTH_REQUIRED => return Err(error),
-                    Err(_) => notices.push("Could not continue the earlier agent session, so this turn started a new one.".to_string()),
+    let work = async {
+        let mut session = ready;
+        if session.is_none() {
+            let init = conn.request("initialize", initialize_params(), &mut handler).await?;
+            conn.sees = init.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false);
+            let can_load = init.pointer("/agentCapabilities/loadSession").and_then(Value::as_bool).unwrap_or(false);
+            if let Some(previous) = previous {
+                if can_load {
+                    handler.replaying = true;
+                    let params = json!({ "sessionId": previous, "cwd": req.root, "mcpServers": super::acp_mcp_servers(req) });
+                    match conn.request("session/load", params, &mut handler).await {
+                        Ok(setup) => session = Some((previous.to_string(), setup)),
+                        Err(error) if error.code == AUTH_REQUIRED => return Err(error),
+                        Err(_) => notices.push("Could not continue the earlier agent session, so this turn started a new one.".to_string()),
+                    }
+                    handler.replaying = false;
+                } else {
+                    notices.push("This agent cannot continue earlier sessions, so this turn started a new one.".to_string());
                 }
-                handler.replaying = false;
-            } else {
-                notices.push("This agent cannot continue earlier sessions, so this turn started a new one.".to_string());
             }
         }
         let (session_id, setup) = match session {
             Some(found) => found,
             None => {
-                let params = json!({ "cwd": cwd, "mcpServers": super::acp_mcp_servers(req) });
+                let params = json!({ "cwd": req.root, "mcpServers": super::acp_mcp_servers(req) });
                 let setup = new_session(&mut conn, &mut handler, params, &req.config, true).await?;
                 let id = setup.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
                 (id, setup)
             }
         };
+        opened = Some((session_id.clone(), setup.clone()));
         let mut events = Vec::new();
         handler.parser.set_session(Some(&session_id), None, &mut events);
         handler.emit(events);
@@ -669,11 +798,7 @@ pub(super) async fn run(
             }
         }
 
-        let params = json!({
-            "sessionId": session_id,
-            "prompt": [{ "type": "text", "text": req.prompt }]
-        });
-        let result = conn.request("session/prompt", params, &mut handler).await?;
+        let result = conn.prompt(&session_id, &req.prompt, &req.images, &mut handler, state.until_stopped(run_id)).await?;
         if let Some(tokens) = turn_tokens(&result) {
             handler.emit(vec![CliEvent::Spent { tokens }]);
         }
@@ -683,9 +808,16 @@ pub(super) async fn run(
             Some("max_turn_requests") => notices.push("The agent stopped at its step limit.".to_string()),
             _ => {}
         }
-        Ok(())
-    }
-    .await;
+        Ok::<(), AcpError>(())
+    };
+    let given_up = async {
+        state.until_stopped(run_id).await;
+        tokio::time::sleep(STOPS_WITHIN).await;
+    };
+    let outcome: Result<(), AcpError> = tokio::select! {
+        outcome = work => outcome,
+        () = given_up => Err(AcpError::closed()),
+    };
 
     if !handler.denied.is_empty() {
         let mut denied = std::mem::take(&mut handler.denied);
@@ -696,15 +828,21 @@ pub(super) async fn run(
         ));
     }
     for message in notices {
-        let _ = on_event.send(CliEvent::Notice { message });
+        on_event(CliEvent::Notice { message });
     }
 
     let stderr = conn.stderr_tail();
-    conn.stop();
     if let Ok(mut runs) = state.runs.lock() {
         runs.remove(&run_id);
     }
     let stopped = state.stopped.lock().map(|mut set| set.remove(&run_id)).unwrap_or(false);
+    if let Ok(mut asks) = state.asks.lock() {
+        asks.remove(&run_id);
+    }
+    match opened.filter(|(id, _)| outcome.is_ok() && !id.is_empty()) {
+        Some((session, setup)) => keep_waiting(conn, session, setup, started_with),
+        None => conn.stop(),
+    }
 
     let error = match outcome {
         Ok(()) => None,
@@ -744,17 +882,41 @@ pub(super) async fn probe_models(config: &CliConfig) -> Result<Vec<CliModel>, St
         new_session(&mut conn, &mut handler, params, config, false).await
     })
     .await;
+    let mut models = match &result {
+        Ok(Ok(setup)) => models_from(setup),
+        _ => Vec::new(),
+    };
+    if let Ok(Ok(setup)) = &result {
+        // Takes a few milliseconds each; an agent that is slower is cut short.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(8), ask_levels(&mut conn, &mut handler, setup, &mut models)).await;
+    }
     conn.stop();
     // The test session is now an empty chat in the agent's own history; clear
     // it (and any left by earlier versions) in the background.
     let (binary, config, probe_dir) = (binary.clone(), config.clone(), dir.clone());
     tokio::spawn(async move { forget_probe_sessions(&binary, &config, &probe_dir).await });
     match result {
-        Ok(Ok(setup)) => Ok(models_from(&setup)),
+        Ok(Ok(_)) => Ok(models),
         Ok(Err(error)) => Err(error.into_message()),
         Err(_) => Err(
             "The agent didn't answer within 45 seconds, so its models couldn't load. Press Update to get its newest version. If it still doesn't answer, the agent itself isn't starting on this computer.".to_string(),
         ),
+    }
+}
+
+/// Which reasoning levels each model has: the agent only says it of the one
+/// that is chosen, so the empty test session goes through them all.
+async fn ask_levels(conn: &mut Conn, handler: &mut NullHandler, setup: &Value, models: &mut [CliModel]) {
+    if setup.get("models").is_some() || thought_option(setup.get("configOptions").unwrap_or(&Value::Null)).is_none() && model_option(setup).is_none() {
+        return;
+    }
+    let Some(session) = setup.get("sessionId").and_then(Value::as_str) else { return };
+    for model in models.iter_mut().take(400) {
+        let Ok(Some(options)) = select_model(conn, handler, session, setup, &model.id).await else { continue };
+        model.asked = true;
+        let mut levels: Vec<String> = thought_option(&options).map(thought_choices).unwrap_or_default().into_iter().map(|(_, name)| name).collect();
+        levels.dedup();
+        model.efforts = levels;
     }
 }
 
@@ -947,6 +1109,125 @@ mod tests {
         assert_eq!(model_with_effort("anthropic/claude-sonnet-5", "high"), None);
     }
     use super::*;
+
+    /// Agents that wait are shared, so these tests take turns.
+    #[cfg(unix)]
+    static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Plays an agent that says how often it was started and opened.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_stays_ready_for_the_next_message() {
+        let _turn = TURNS.lock().await;
+        let dir = std::env::temp_dir().join(format!("kontinue-acp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let agent = dir.join("agent.sh");
+        std::fs::write(
+            &agent,
+            r#"echo start >> log
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"initialize"'*) r='{"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}}}' ;;
+    *'"session/new"'*) echo new >> log; r='{"sessionId":"s1"}' ;;
+    *'"session/load"'*) echo load >> log; r='{}' ;;
+    *) case "$line" in *'"mimeType":"image/png"'*) echo picture >> log ;; *) echo prompt >> log ;; esac
+       echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hi"}}}}'
+       r='{"stopReason":"end_turn"}' ;;
+  esac
+  echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$r}"
+done
+"#,
+        )
+        .unwrap();
+        let request = |session: Option<&str>, args: &[&str]| -> CliRunRequest {
+            serde_json::from_value(json!({
+                "provider": "acp", "root": dir, "prompt": "Hello", "sessionId": session, "model": null, "mode": "auto",
+                "config": { "command": ["/bin/sh", agent], "launchArgs": args },
+            }))
+            .unwrap()
+        };
+        let log = || std::fs::read_to_string(dir.join("log")).unwrap().replace('\n', " ");
+        let state = CliRunState::default();
+        let quiet = || -> OnEvent { Arc::new(|_| {}) };
+
+        let first = run(&state, 1, Path::new("/bin/sh"), &request(None, &[]), quiet()).await.unwrap();
+        assert_eq!((first.text.as_str(), first.session_id.as_deref(), first.error), ("Hi", Some("s1"), None));
+        // The next message goes to the same agent, which still knows the chat.
+        let second = run(&state, 2, Path::new("/bin/sh"), &request(Some("s1"), &[]), quiet()).await.unwrap();
+        assert_eq!((second.text.as_str(), second.error), ("Hi", None));
+        assert_eq!(log(), "start new prompt prompt ");
+        // Other settings need a new one, which opens the chat again.
+        run(&state, 3, Path::new("/bin/sh"), &request(Some("s1"), &["--other"]), quiet()).await.unwrap();
+        assert_eq!(log(), "start new prompt prompt start load prompt ");
+        // So does one that was let go.
+        stop_waiting();
+        run(&state, 4, Path::new("/bin/sh"), &request(Some("s1"), &["--other"]), quiet()).await.unwrap();
+        assert_eq!(log(), "start new prompt prompt start load prompt start load prompt ");
+        // An agent that said it can look at pictures gets them, also when it was ready already.
+        std::fs::write(dir.join("log"), "").unwrap();
+        let seen = CliRunRequest { images: vec!["data:image/png;base64,aGk=".into()], ..request(Some("s1"), &["--other"]) };
+        run(&state, 5, Path::new("/bin/sh"), &seen, quiet()).await.unwrap();
+        assert_eq!(log(), "picture ");
+        stop_waiting();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent in the middle of a turn: one that ends it when told to, and one
+    /// that doesn't listen.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_asks_the_agent_first_and_then_ends_it() {
+        let _turn = TURNS.lock().await;
+        let dir = std::env::temp_dir().join(format!("kontinue-acp-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let agent = dir.join("agent.sh");
+        std::fs::write(
+            &agent,
+            r#"trap '' TERM
+echo $$ > "$1.pid"
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"initialize"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+    *'"session/new"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"sessionId\":\"$1\"}}" ;;
+    *'"session/prompt"'*) turn=$id
+       echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working"}}}}' ;;
+    *'"session/cancel"'*) echo cancel >> "$1.log"
+       [ "$1" = kind ] && echo "{\"jsonrpc\":\"2.0\",\"id\":$turn,\"result\":{\"stopReason\":\"cancelled\"}}" ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        for (kind, stays) in [("kind", true), ("deaf", false)] {
+            let request: CliRunRequest = serde_json::from_value(json!({
+                "provider": "acp", "root": dir, "prompt": "Hello", "sessionId": null, "model": null, "mode": "auto",
+                "config": { "command": ["/bin/sh", agent, kind] },
+            }))
+            .unwrap();
+            let state = Arc::new(CliRunState::default());
+            let number = state.new_run();
+            let hear: OnEvent = {
+                let state = state.clone();
+                Arc::new(move |event| {
+                    if matches!(event, CliEvent::Text { .. }) {
+                        state.stop(number).unwrap();
+                    }
+                })
+            };
+            let started = std::time::Instant::now();
+            let ended = run(&state, number, Path::new("/bin/sh"), &request, hear).await.unwrap();
+            assert!(ended.stopped && ended.error.is_none(), "{kind}: {:?}", ended.error);
+            assert!(started.elapsed().as_secs() < 6, "{kind} took {:?}", started.elapsed());
+            assert_eq!(std::fs::read_to_string(dir.join(format!("{kind}.log"))).unwrap(), "cancel\n");
+            let pid: u32 = std::fs::read_to_string(dir.join(format!("{kind}.pid"))).unwrap().trim().parse().unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+            assert_eq!(crate::system::runs(pid), stays, "{kind}");
+        }
+        stop_waiting();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn maps_updates_and_permissions() {

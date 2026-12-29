@@ -2,12 +2,11 @@
 
 import { openBot } from "@/components/kode/BotDialog";
 import { BotFace } from "@/components/kode/BotFace";
-import { describeSchedule, useAutomations, useRunAutomation } from "@/lib/kode-automations";
+import { describeSchedule, useAutomations, runAutomation } from "@/lib/kode-automations";
 import type { Bot } from "@/lib/kode-bots";
 
 export function BotIntro({ bot }: { bot: Bot }) {
   const work = useAutomations().filter((item) => item.botId === bot.id);
-  const run = useRunAutomation();
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
       <BotFace face={bot.face} className="size-12" />
@@ -17,7 +16,7 @@ export function BotIntro({ bot }: { bot: Bot }) {
         {work.map((item) => (
           <p key={item.id} className="flex items-center gap-1 text-label text-muted-foreground">
             {item.name}, {describeSchedule(item)}
-            <button type="button" onClick={() => void run(item)} className="h-7 rounded-lg px-2 text-foreground row-hover">
+            <button type="button" onClick={() => void runAutomation(item)} className="h-7 rounded-lg px-2 text-foreground row-hover">
               Run now
             </button>
           </p>

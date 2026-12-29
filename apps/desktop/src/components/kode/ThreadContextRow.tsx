@@ -7,7 +7,8 @@ import { openPanel } from "@/lib/kode-panel";
 import { useComputerName } from "@/lib/kode-remote-host";
 import { type KodeProject, useKodeWorkspace } from "@/lib/kode-workspace";
 import { projectNameOf } from "@/lib/kode-worktree-home";
-import { BranchPicker, useBranches } from "./BranchPicker";
+import { BranchPicker } from "./BranchPicker";
+import { useBranches } from "@/lib/git-branches";
 import { BarButton } from "./KodeComposerBar";
 
 export function ThreadContextRow({ project }: { project: KodeProject }) {

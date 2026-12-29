@@ -1,37 +1,33 @@
-import { describe, expect, test } from "bun:test";
-import { buildOrchestrationState, handoffPrompt, planInboxRequest } from "./kode-orchestration";
+import { expect, test } from "bun:test";
+import { saveSubagentRun, type SubagentRecord } from "./kode-orchestration";
+import { getCliSession } from "./kode-cli";
+import { getSubagentLinks } from "./kode-subagent-links";
 
-const folders = [{ id: "f1", name: "web", path: "/repo/web" }];
-const chats = [
-  { id: "c1", title: "Old", projectId: "f1", updatedAt: 1, pinnedAt: null, archived: false },
-  { id: "c2", title: "New", projectId: null, updatedAt: 2, pinnedAt: null, archived: false, importSource: { provider: "codex", sessionId: "t", projectPath: "/repo/api", importedAt: 0 } },
-];
+const record: SubagentRecord = {
+  title: "Fix it · M", prompt: "Fix it", modelId: "cli:codex:m", modelName: "M", parentChatId: "parent", root: "/trees/a",
+  reply: "Did it.", steps: [{ id: "1", name: "Read", args: {}, description: "Read a", state: "done" }], todos: [], session: ["codex", "s1"],
+};
 
-describe("orchestration", () => {
-  test("publishes threads newest first with their project", () => {
-    const state = buildOrchestrationState(folders, chats, 9);
-    expect(state.threads.map((t) => t.id)).toEqual(["c2", "c1"]);
-    expect(state.threads[1].projectPath).toBe("/repo/web");
-    expect(state.threads[0]).toMatchObject({ projectPath: "/repo/api", importedFrom: "codex" });
-  });
-
-  test("plans inbox requests", () => {
-    expect(planInboxRequest({ id: "1", type: "start_thread", projectPath: "/r", prompt: "Add CI\nmore" }, chats)).toEqual({
-      kind: "new_thread",
-      projectPath: "/r",
-      title: "Add CI",
-      prompt: "Add CI\nmore",
-    });
-    expect(planInboxRequest({ id: "2", type: "message_thread", threadId: "c1", message: "hi" }, chats)).toEqual({ kind: "message", chatId: "c1", text: "hi" });
-    expect(planInboxRequest({ id: "3", type: "message_thread", threadId: "zz", message: "hi" }, chats)).toBeNull();
-    const handoff = planInboxRequest({ id: "4", type: "handoff", projectPath: "/r", summary: "Did X", nextStep: "Do Y", files: ["a.ts"] }, chats);
-    expect(handoff?.kind).toBe("new_thread");
-  });
-
-  test("hand-off prompt carries summary, files and next step", () => {
-    const text = handoffPrompt({ id: "x", type: "handoff", projectPath: "/r", summary: "Did X", nextStep: "Do Y", files: ["a.ts"] });
-    expect(text).toContain("Did X");
-    expect(text).toContain("- a.ts");
-    expect(text).toContain("Next step: Do Y");
-  });
+test("a sub-agent's chat holds its task and work, under the chat that asked", async () => {
+  const saved: { role: string; content: string; todos?: unknown }[] = [];
+  const web = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k: string) => web.get(k) ?? null, setItem: (k: string, v: string) => web.set(k, v) } });
+  try {
+    const chatId = await saveSubagentRun(record, {
+      ensureFolder: (path: string) => `folder:${path}`,
+      createKodeChatRecord: async ({ projectId }: { projectId?: string | null }) => `chat in ${projectId}`,
+      addMessageRecord: async (message: { role: string; content: string }) => void saved.push(message),
+    } as unknown as Parameters<typeof saveSubagentRun>[1]);
+    expect(chatId).toBe("chat in folder:/trees/a");
+    expect(getSubagentLinks()[chatId]).toEqual({ parentChatId: "parent", model: "M", root: "/trees/a" });
+    expect(getCliSession(chatId, "codex")).toBe("s1");
+    expect(saved.map((message) => message.role)).toEqual(["user", "assistant"]);
+    expect(saved[1].content).toContain("Did it.");
+    expect(saved[1].content).toContain("```kode-steps");
+    expect(saved[1].todos).toBeUndefined();
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });

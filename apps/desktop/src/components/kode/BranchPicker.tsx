@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, GitBranch, GitFork, Loader2, Plus, Search } from "lucide-react";
+import { useBranches } from "@/lib/git-branches";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
+import { errorText } from "@/components/panel/panel-api";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,43 +11,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
-export type Branches = {
-  isRepo: boolean;
-  current: string | null;
-  branches: string[];
-  uncommitted: number;
-  /** Branches open in another worktree (a separate folder). */
-  worktrees: { branch: string; path: string }[];
-};
-
-const errorText = (error: unknown) =>
-  typeof error === "string"
-    ? error
-    : error instanceof Error
-      ? error.message
-      : "Something went wrong.";
-
-/** Current branch for a folder, refreshed when the folder changes. */
-export function useBranches(root: string | null) {
-  const [branches, setBranches] = useState<Branches | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const reload = async () => {
-    if (!root) return;
-    setError(null);
-    try {
-      setBranches(await invoke<Branches>("panel_git_branches", { root }));
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-  useEffect(() => {
-    setBranches(null);
-    void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root]);
-  return { branches, error, reload };
-}
 
 /**
  * Search, switch and create branches for `root`. `children` is the trigger.

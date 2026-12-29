@@ -1,51 +1,83 @@
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use tauri::ipc::Channel;
 
-mod checkpoint;
-mod kode_import;
-mod kode_hooks;
-mod kode_mcp_server;
-mod snapshot;
-mod system;
-mod git_hosts;
-mod triage;
-mod project_move;
-mod text_tool_markup;
-mod anthropic;
-mod bg_tasks;
-mod mcp;
-mod mcp_auth;
-mod mcp_import;
-mod open_in;
+// Without Tauri, one small crate stands in for it and its plugins.
+#[cfg(feature = "native")]
+extern crate tauri as tauri_plugin_notification;
+#[cfg(feature = "native")]
+extern crate tauri as tauri_plugin_oauth;
+#[cfg(feature = "native")]
+extern crate tauri as tauri_plugin_opener;
 
+pub mod checkpoint;
+pub mod kode_import;
+pub mod kode_hooks;
+pub mod kode_mcp_server;
+pub mod snapshot;
+pub mod system;
+pub mod git_hosts;
+pub mod triage;
+pub mod project_move;
+pub mod text_tool_markup;
+pub mod anthropic;
+pub mod bg_tasks;
+pub mod mcp;
+pub mod mcp_auth;
+pub mod mcp_import;
+pub mod open_in;
+
+#[cfg(not(feature = "native"))]
 mod browser_view;
+#[cfg(not(feature = "native"))]
 mod desktop_auth;
-mod panel;
-mod settings_info;
+pub mod panel;
+pub mod settings_info;
+#[cfg(not(feature = "native"))]
 mod menu;
+#[cfg(not(feature = "native"))]
 mod permissions;
-mod agent_usage;
-mod agent_versions;
-mod editor;
+pub mod agent_usage;
+pub mod agent_versions;
+pub mod editor;
+#[cfg(not(feature = "native"))]
 mod editor_fs;
-mod editor_format;
-mod project_watch;
-mod plugins;
-mod cli_agents;
-mod remote_host;
-mod activity;
-mod logos;
+pub mod editor_format;
+pub mod project_watch;
+pub mod plugins;
+pub mod plugin_hooks;
+pub mod cli_agents;
+pub mod remote_host;
+pub mod review;
+pub mod agent;
+pub mod session;
+pub mod device;
+pub mod providers;
+pub mod desk;
+pub mod schedule;
+pub mod automations;
+pub mod cleanup;
+pub mod prs;
+pub mod worktrees;
+pub mod subagents;
+pub mod inbox;
+pub mod threads;
+#[cfg(feature = "native")]
+pub mod pages;
+pub mod activity;
+pub mod logos;
 
 #[cfg(target_os = "macos")]
+#[cfg(not(feature = "native"))]
 mod macos_window;
 #[cfg(target_os = "macos")]
+#[cfg(not(feature = "native"))]
 mod macos_webview;
 
 // Center-to-center distance (points) between the macOS traffic lights.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "native")))]
 const TRAFFIC_LIGHT_SPACING: f64 = 22.0;
 
 const OPENROUTER_CHAT_COMPLETIONS_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
@@ -76,7 +108,7 @@ const KODE_IDENTITY_PROMPT: &str = "You are Kontinue AI, the intelligent AI assi
 
 const KODE_AGENT_PROMPT: &str = "You are a professional, careful, repo-aware AI assistant inside Kontinue AI desktop application. Prefer concrete, modern, correct code. Explain decisions briefly. Never expose secrets or run destructive actions without confirmation.\n\nYou have tools available to navigate, inspect, and modify the project environment. Always verify tool call results before declaring success. Finish the task: do not stop after a search, and do not repeat the same command. On a multi-step task, start with update_todos and update that checklist as you go, including at the end. Close with a short report of what you did and what you did not do. Ask the user with ask_options when a decision is theirs, instead of writing a questionnaire into the message.";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct KodeChatRequest {
     model_id: String,
     // Raw OpenAI-style chat messages. Kept as `Value` so the frontend agent loop
@@ -175,6 +207,27 @@ async fn kode_chat(
     request: KodeChatRequest,
     on_event: Channel<KodeStreamEvent>,
 ) -> Result<KodeChatResponse, String> {
+    stream_chat(request, &|event| {
+        let _ = on_event.send(event);
+    })
+    .await
+}
+
+/// One plain question to a model on Kontinue's server, without tools.
+#[cfg(feature = "native")]
+pub async fn ask_once(model: &str, token: String, said: &str) -> Result<String, String> {
+    let request = serde_json::json!({
+        "model_id": model, "messages": [{ "role": "user", "content": said }], "reasoning_enabled": false, "kontinue_server": true, "session_token": token,
+    });
+    let request = serde_json::from_value(request).map_err(|error| error.to_string())?;
+    stream_chat(request, &|_| {}).await.map(|reply| reply.content)
+}
+
+/// Where the pieces of a reply go as they arrive.
+type OnChatEvent<'a> = &'a (dyn Fn(KodeStreamEvent) + Send + Sync);
+
+/// One model call. Used by the window (`kode_chat`) and by Kode's own loop.
+async fn stream_chat(request: KodeChatRequest, on_event: OnChatEvent<'_>) -> Result<KodeChatResponse, String> {
     let direct = resolve_model_route(&request.model_id);
     let is_byok_direct = matches!(&direct, Ok(route) if route.name.ends_with("(BYOK)"));
     let use_server = request.kontinue_server.unwrap_or(false) && !is_byok_direct;
@@ -342,12 +395,12 @@ async fn kode_chat(
                     for piece in anthropic_stream.event(&value) {
                         match piece {
                             anthropic::Piece::Text(text) => {
-                                push_content(&mut content, &mut streamed, &text, &on_event)
+                                push_content(&mut content, &mut streamed, &text, on_event)
                             }
                             anthropic::Piece::Reasoning(text) => {
                                 if !text.is_empty() {
                                     reasoning.push_str(&text);
-                                    let _ = on_event.send(KodeStreamEvent::Reasoning { delta: text });
+                                    on_event(KodeStreamEvent::Reasoning { delta: text });
                                 }
                             }
                             anthropic::Piece::ToolStart { slot, id, name } => {
@@ -433,7 +486,7 @@ async fn kode_chat(
 
                 if let Some(delta) = delta {
                     if let Some(text) = delta.get("content").and_then(Value::as_str) {
-                        push_content(&mut content, &mut streamed, text, &on_event);
+                        push_content(&mut content, &mut streamed, text, on_event);
                     }
                     if let Some(text) = delta
                         .get("reasoning")
@@ -442,7 +495,7 @@ async fn kode_chat(
                     {
                         if !text.is_empty() {
                             reasoning.push_str(text);
-                            let _ = on_event.send(KodeStreamEvent::Reasoning {
+                            on_event(KodeStreamEvent::Reasoning {
                                 delta: text.to_string(),
                             });
                         }
@@ -479,7 +532,7 @@ async fn kode_chat(
     }
     // Text after the markup that wasn't streamed (rare): send it now.
     if streamed < content.len() && content.is_char_boundary(streamed) && text_calls.is_empty() {
-        let _ = on_event.send(KodeStreamEvent::Content { delta: content[streamed..].to_string() });
+        on_event(KodeStreamEvent::Content { delta: content[streamed..].to_string() });
     }
     let serialized_tool_calls: Option<Value> = if !text_calls.is_empty() {
         Some(Value::Array(text_calls))
@@ -535,14 +588,14 @@ async fn kode_chat(
 /// Add reply text and stream what is safe to show. Some models (DeepSeek)
 /// write tool calls as markup in the text, so only the part before any markup
 /// is streamed; it never flashes on screen and is parsed at the end.
-fn push_content(content: &mut String, streamed: &mut usize, text: &str, on_event: &Channel<KodeStreamEvent>) {
+fn push_content(content: &mut String, streamed: &mut usize, text: &str, on_event: OnChatEvent) {
     if text.is_empty() {
         return;
     }
     content.push_str(text);
     let safe = text_tool_markup::safe_prefix_len(content);
     if safe > *streamed {
-        let _ = on_event.send(KodeStreamEvent::Content { delta: content[*streamed..safe].to_string() });
+        on_event(KodeStreamEvent::Content { delta: content[*streamed..safe].to_string() });
         *streamed = safe;
     }
 }
@@ -1035,6 +1088,7 @@ async fn kontinue_api_post(path: String, session_token: String, body: Value) -> 
     let response = reqwest::Client::new()
         .post(format!("{}{}", kontinue_base_url(), path))
         .bearer_auth(session_token)
+        .header("x-kontinue-surface", "desktop")
         .json(&body)
         .send()
         .await
@@ -1243,10 +1297,10 @@ fn extract_error_message(body: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
-struct KodeFileEntry {
-    name: String,
-    path: String,
-    is_dir: bool,
+pub struct KodeFileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
 }
 
 // Resolve `rel` against the canonical project `root`, rejecting any path that
@@ -1517,7 +1571,6 @@ fn exclude_from_git(root: &str, pattern: &str) {
     let _ = std::fs::write(exclude, next);
 }
 
-#[tauri::command(async)]
 fn kode_edit_file(
     root: String,
     path: String,
@@ -1873,7 +1926,6 @@ struct KodeRepoProfile {
 
 // Inspect the project root and detect framework, package manager, and notable
 // dependencies so the agent can pick the right skills and conventions.
-#[tauri::command(async)]
 fn kode_repo_profile(root: String) -> Result<KodeRepoProfile, String> {
     let root_path = crate::system::real_path(&root)
         .map_err(|error| format!("Invalid project root '{root}': {error}"))?;
@@ -1964,7 +2016,7 @@ struct KodeCommandResult {
 // Run a shell command. The working directory is jailed to the project root (or a
 // subdirectory of it). This is intentionally powerful — scaffolding stacks
 // (`bun create`, `npm create vite`, `git init`, installs, tests) — so the
-// frontend ALWAYS gates it behind explicit user approval before calling here.
+// agent asks first, by the rules in agent/rules.rs.
 #[tauri::command]
 async fn kode_run_command(
     root: String,
@@ -2042,6 +2094,51 @@ fn kode_rename_path(root: String, from: String, to: String) -> Result<(), String
     std::fs::rename(&source, &target).map_err(|error| format!("Could not rename {from}: {error}"))
 }
 
+/// Open a project file in the app the system uses for it.
+#[tauri::command(async)]
+fn kode_open_path(app: tauri::AppHandle, root: String, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let target = safe_join_for_write(&root, &path)?;
+    if !target.is_file() {
+        return Err(format!("{path} no longer exists."));
+    }
+    app.opener().open_path(target.to_string_lossy(), None::<&str>).map_err(|error| format!("Could not open {path}: {error}"))
+}
+
+/// Copy a file or a folder inside the project. Never overwrites.
+#[tauri::command(async)]
+fn kode_copy_path(root: String, from: String, to: String) -> Result<(), String> {
+    let source = safe_join_for_write(&root, &from)?;
+    let target = safe_join_for_write(&root, &to)?;
+    if !source.exists() {
+        return Err(format!("{from} no longer exists."));
+    }
+    if target.symlink_metadata().is_ok() {
+        return Err(format!("{to} already exists."));
+    }
+    if target.starts_with(&source) {
+        return Err("A folder can't be copied into itself.".into());
+    }
+    copy_tree(&source, &target).map_err(|error| format!("Could not copy {from}: {error}"))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let kind = from.symlink_metadata()?.file_type();
+    // A link is left out: it can point outside the project.
+    if kind.is_symlink() {
+        return Ok(());
+    }
+    if !kind.is_dir() {
+        return std::fs::copy(from, to).map(|_| ());
+    }
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
 /// Create an empty file or a folder inside the project. Never overwrites.
 #[tauri::command(async)]
 fn kode_create_entry(root: String, path: String, is_dir: bool) -> Result<(), String> {
@@ -2105,7 +2202,6 @@ pub(crate) fn trash(target: &std::path::Path) -> Result<(), String> {
     std::fs::rename(target, &dest).map_err(|error| format!("Could not move {path} to the Trash: {error}"))
 }
 
-#[tauri::command(async)]
 fn kode_delete_file(root: String, path: String) -> Result<(), String> {
     let target = safe_join_for_write(&root, &path)?;
     if target.is_dir() {
@@ -2203,6 +2299,7 @@ async fn kode_model_context_windows() -> Result<std::collections::HashMap<String
     Ok(map)
 }
 
+#[cfg(not(feature = "native"))]
 #[tauri::command]
 async fn start_desktop_auth_server(app: tauri::AppHandle) -> Result<u16, String> {
     desktop_auth::start(app)
@@ -2212,6 +2309,7 @@ async fn start_desktop_auth_server(app: tauri::AppHandle) -> Result<u16, String>
 // `src-tauri` working dir in dev) so OPENROUTER_API_KEY / VERCEL_AI_GATEWAY_API_KEY
 // are available to `std::env::var`. Best-effort: ignore if a file is absent, and
 // don't override variables already set in the real environment.
+#[cfg(not(feature = "native"))]
 fn load_env_files() {
     // Dev builds (`tauri dev`) read .env.local; release builds read
     // .env.production. Earlier files win (dotenvy never overrides a set value).
@@ -2225,16 +2323,97 @@ fn load_env_files() {
     let _ = dotenvy::dotenv();
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// `--kode-mcp`: run Kode's MCP server on stdio instead of the app.
 pub fn run_mcp_server() {
     system::prepare();
     kode_mcp_server::run_stdio();
 }
 
+/// What an app without a web view calls from here. Tauri can't have public
+/// commands in this file, so they are passed on.
+#[cfg(feature = "native")]
+pub mod api {
+    pub use super::KodeFileEntry;
+
+    pub fn set_base_url(url: String) -> Result<String, String> { super::kontinue_set_base_url(url) }
+    /// Asks the web app's API as whoever the token is for.
+    pub async fn post(path: String, token: String, body: serde_json::Value) -> Result<serde_json::Value, String> { super::kontinue_api_post(path, token, body).await }
+    /// The model Kontinue runs on when none is picked.
+    pub const KODE_MODEL: &str = super::KODE_MODEL_ID;
+    pub fn read_file(root: String, path: String) -> Result<String, String> { super::kode_read_file(root, path, None) }
+    pub fn read_attachment(root: String, path: String) -> Result<String, String> { super::kode_read_attachment(root, path) }
+    pub fn save_attachment(root: String, name: String, data: String) -> Result<String, String> { super::kode_save_attachment(root, name, data) }
+    pub fn write_file(root: String, path: String, content: String) -> Result<(), String> { super::kode_write_file(root, path, content) }
+    pub fn list_dir(root: String, path: String) -> Result<Vec<KodeFileEntry>, String> { super::kode_list_dir(root, path, None) }
+    pub fn project_files(root: String) -> Result<Vec<String>, String> { super::kode_list_project_files(root) }
+    pub fn create_entry(root: String, path: String, is_dir: bool) -> Result<(), String> { super::kode_create_entry(root, path, is_dir) }
+    pub fn rename_path(root: String, from: String, to: String) -> Result<(), String> { super::kode_rename_path(root, from, to) }
+    pub fn copy_path(root: String, from: String, to: String) -> Result<(), String> { super::kode_copy_path(root, from, to) }
+    pub fn trash_path(root: String, path: String) -> Result<(), String> { super::kode_trash_path(root, path) }
+    pub fn open_path(app: tauri::AppHandle, root: String, path: String) -> Result<(), String> { super::kode_open_path(app, root, path) }
+    /// Every skill for a project; a project's own wins over yours.
+    pub fn skills(app: &tauri::AppHandle, root: Option<&str>) -> Vec<super::agent::skills::Skill> { super::agent::skills::load(Some(app), root, &[]) }
+    /// Skills in your home folder and from plugins: name, folder, where from, and the file.
+    pub fn your_skills(app: tauri::AppHandle) -> Vec<(String, String, String, String)> {
+        super::kode_discover_user_skills(app).unwrap_or_default().into_iter().map(|one| (one.name, one.dir, one.source, one.skill_md)).collect()
+    }
+    /// The name, description and text of a SKILL.md, or None if it isn't one.
+    pub fn skill(text: &str) -> Option<(String, String, String)> { super::agent::skills::read(text) }
+    pub fn write_skill(app: tauri::AppHandle, name: String, text: String) -> Result<String, String> { super::kode_write_user_skill(app, name, text) }
+    pub fn delete_skill(app: tauri::AppHandle, dir: String) -> Result<(), String> { super::kode_delete_user_skill(app, dir) }
+    pub fn install_skill(app: tauri::AppHandle, name: String, files: Vec<(String, String)>) -> Result<String, String> {
+        super::kode_install_user_skill(app, name, files.into_iter().map(|(path, content)| super::SkillWriteFile { path, content }).collect())
+    }
+    /// The files of a skill in a folder or a ZIP file.
+    pub fn skill_files(from: String) -> Result<Vec<(String, String)>, String> {
+        let zipped = std::path::Path::new(&from).is_file();
+        let files = if zipped { super::kode_extract_skill_zip(from) } else { super::kode_read_local_skill_dir(from) };
+        files.map(|all| all.into_iter().map(|one| (one.path, one.content)).collect())
+    }
+    pub async fn fetch_text(url: String) -> Result<String, String> { super::kode_fetch_text(url).await }
+    /// Which of your own API keys the keychain has. The keys themselves stay there.
+    pub fn saved_keys() -> Vec<String> { super::kode_byok_status().into_iter().filter(|one| one.configured).map(|one| one.provider).collect() }
+    pub fn router_address() -> Option<String> { super::kode_byok_get_setting("agent_router_base_url".into()).ok().flatten() }
+    pub fn save_key(provider: String, key: String) -> Result<(), String> { super::kode_byok_set_key(provider, key) }
+    pub fn drop_key(provider: String) -> Result<(), String> { super::kode_byok_remove_key(provider) }
+}
+
+/// The same start for an app without a web view: what runs for as long as it does.
+#[cfg(feature = "native")]
+pub fn start(app: &tauri::AppHandle) {
+    system::prepare();
+    device::start();
+    app.manage(panel::PtyState::default());
+    app.manage(cli_agents::CliRunState::default());
+    app.manage(mcp::McpManager::default());
+    app.manage(project_watch::WatchState::default());
+    if !device::first_open() {
+        return;
+    }
+    tauri::async_runtime::spawn(schedule::watch(app.clone()));
+    tauri::async_runtime::spawn(automations::watch(app.clone()));
+    tauri::async_runtime::spawn(prs::watch::watch(app.clone()));
+    tauri::async_runtime::spawn(cleanup::watch(app.clone()));
+    tauri::async_runtime::spawn(inbox::watch(app.clone()));
+}
+
+/// Don't leave agents, or what they started, running after quit.
+#[cfg(feature = "native")]
+pub fn stop(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    subagents::stop_all();
+    app.state::<cli_agents::CliRunState>().stop_all();
+    cli_agents::stop_waiting_agents();
+    bg_tasks::stop_all();
+    device::store().flush();
+}
+
+#[cfg(not(feature = "native"))]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     system::prepare();
     load_env_files();
+    device::start();
     #[cfg(target_os = "macos")]
     macos_webview::disable_typing_corrections();
 
@@ -2273,6 +2452,11 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(editor_fs::handle(&label, &request)));
         })
         .setup(|_app| {
+            tauri::async_runtime::spawn(schedule::watch(_app.handle().clone()));
+            tauri::async_runtime::spawn(inbox::watch(_app.handle().clone()));
+            tauri::async_runtime::spawn(automations::watch(_app.handle().clone()));
+            tauri::async_runtime::spawn(prs::watch::watch(_app.handle().clone()));
+            tauri::async_runtime::spawn(cleanup::watch(_app.handle().clone()));
             // Linux and Windows dev builds need the scheme registered at runtime;
             // macOS registers it from the bundle's Info.plist.
             #[cfg(all(desktop, any(windows, target_os = "linux")))]
@@ -2318,6 +2502,25 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desk::desk_open,
+            schedule::schedule_change,
+            automations::automations_change,
+            automations::automation_run,
+            prs::links::pr_link_turn,
+            prs::links::pr_unlink,
+            prs::watch::pr_watch_change,
+            prs::watch::pr_watch_check,
+            prs::watch::pr_fix_prompt,
+            cleanup::cleanup_run,
+            worktrees::worktree_create,
+            worktrees::worktree_finish_setup,
+            subagents::subagents_state,
+            subagents::subagents_stop,
+            inbox::inbox_publish,
+            device::device_open,
+            device::device_import,
+            device::device_apply,
+            device::settings::settings_update,
             menu::menu_set_accelerators,
             menu::ui_set_text_scale,
             checkpoint::kode_checkpoint_create,
@@ -2331,9 +2534,9 @@ pub fn run() {
             kode_list_project_files,
             kode_write_file,
             kode_save_attachment,
-            kode_edit_file,
-            kode_delete_file,
             kode_rename_path,
+            kode_copy_path,
+            kode_open_path,
             kode_create_entry,
             kode_trash_path,
             editor::editor_file_stat,
@@ -2344,9 +2547,15 @@ pub fn run() {
             project_watch::project_unwatch,
             mcp_import::kode_mcp_discover,
             kode_run_command,
-            kode_repo_profile,
             kode_fetch_text,
             kode_discover_user_skills,
+            agent::agent_run,
+            session::run_answer,
+            session::run_stop,
+            session::run_stop_all,
+            review::engine::review_run,
+            review::engine::review_recheck,
+            agent::agent_needs_approval,
             kode_list_user_skill_files,
             kode_read_user_skill_file,
             kode_write_user_skill,
@@ -2356,7 +2565,6 @@ pub fn run() {
             kode_extract_skill_zip,
             mcp::mcp_start,
             mcp::mcp_list_tools,
-            mcp::mcp_call_tool,
             mcp::mcp_stop,
             kode_model_context_windows
             ,kode_byok_status
@@ -2386,9 +2594,6 @@ pub fn run() {
             ,bg_tasks::kode_bg_output
             ,bg_tasks::kode_bg_stop
             ,bg_tasks::kode_bg_clear_finished
-            ,kode_mcp_server::kode_orch_write_state
-            ,kode_mcp_server::kode_orch_take_inbox
-            ,kode_mcp_server::kode_orch_write_result
             ,kode_mcp_server::kode_mcp_server_command
             ,snapshot::kode_capture_snapshot
             ,kode_read_attachment
@@ -2421,10 +2626,10 @@ pub fn run() {
             ,panel::panel_git_stage
             ,panel::panel_git_discard
             ,panel::panel_git_pull
-            ,panel::panel_git_review_diff
-            ,panel::panel_pr_diff
+            ,review::review_apply
+            ,review::review_head
+            ,review::review_commits
             ,panel::panel_pr_create
-            ,panel::panel_git_worktree_add
             ,settings_info::settings_tool_status
             ,settings_info::settings_list_worktrees
             ,settings_info::settings_remove_worktree
@@ -2435,27 +2640,31 @@ pub fn run() {
             ,settings_info::settings_reveal
             ,settings_info::notify_send
             ,settings_info::play_sound
+            ,settings_info::list_sounds
             ,settings_info::settings_clean_attachments
             ,panel::pty_spawn
             ,panel::pty_write
             ,panel::pty_resize
             ,panel::pty_kill
-            ,cli_agents::kode_cli_detect
+            ,providers::providers_state
+            ,providers::providers_refresh
+            ,providers::providers_load_models
             ,cli_agents::kode_cli_new_run
-            ,cli_agents::kode_cli_run
+            ,providers::kode_cli_run
             ,cli_agents::kode_cli_stop
             ,cli_agents::kode_cli_steer
             ,cli_agents::kode_cli_update
             ,cli_agents::kode_acp_registry
             ,cli_agents::kode_acp_install
             ,cli_agents::kode_cli_auth
-            ,cli_agents::kode_cli_models
             ,cli_agents::kode_cli_secret_set
             ,cli_agents::kode_cli_secret_remove
             ,cli_agents::kode_cli_secret_status
             ,browser_view::browser_place
             ,browser_view::browser_hide
             ,browser_view::app_take_keyboard
+            ,browser_view::app_key_unused
+            ,browser_view::app_menu_first
             ,browser_view::clipboard_read_text
             ,browser_view::browser_close
             ,browser_view::browser_reload
@@ -2471,7 +2680,7 @@ pub fn run() {
             ,plugins::plugin_set_enabled
             ,plugins::plugin_remove
             ,plugins::plugin_set_hooks_allowed
-            ,plugins::plugin_run_hook
+            ,plugin_hooks::plugin_hooks_run
             ,plugins::plugin_install_deps
             ,plugins::kode_list_user_commands
             ,mcp_auth::mcp_oauth_login
@@ -2480,10 +2689,15 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_, event| {
-            // Don't leave dev servers the agent started running after quit.
+        .run(|app, event| {
+            // Don't leave agents, or the dev servers they started, running after quit.
             if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                subagents::stop_all();
+                app.state::<cli_agents::CliRunState>().stop_all();
+                cli_agents::stop_waiting_agents();
                 bg_tasks::stop_all();
+                device::store().flush();
             }
         });
 }

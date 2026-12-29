@@ -2,6 +2,7 @@
 // straight to the elements once per frame, so nothing re-renders until the
 // pointer is released, and it is remembered between launches.
 
+import { deviceStore } from "@/lib/device-store";
 import { useCallback, useRef, useState } from "react";
 import { setPanelResizing } from "@/components/panel/panel-api";
 
@@ -11,7 +12,7 @@ export function usePaneWidth({ key, initial, min, max, handle }: Options) {
   const clamp = useCallback((value: number) => Math.min(max, Math.max(min, value)), [min, max]);
   const [width, setWidth] = useState(() => {
     try {
-      const saved = Number(localStorage.getItem(key));
+      const saved = Number(deviceStore.getItem(key));
       return saved > 0 ? clamp(saved) : initial;
     } catch {
       return initial;
@@ -23,7 +24,7 @@ export function usePaneWidth({ key, initial, min, max, handle }: Options) {
   const save = (value: number) => {
     setWidth(value);
     try {
-      localStorage.setItem(key, String(value));
+      deviceStore.setItem(key, String(value));
     } catch {
       // The width still applies for this session.
     }

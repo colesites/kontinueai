@@ -4,6 +4,7 @@
 // chat (ImportedChatBar → useImportContext). Calls are imperative and wrapped,
 // so an older backend without these functions just means "no shared context".
 
+import { deviceStore } from "@/lib/device-store";
 import { useEffect, useRef } from "react";
 import { useConvex } from "convex/react";
 import { api } from "./convex-api";
@@ -15,7 +16,7 @@ const MAX_PROMPT = 110_000;
 
 function loadUploaded(): Record<string, string> {
   try {
-    return JSON.parse(localStorage.getItem(UPLOADED_KEY) ?? "{}") as Record<string, string>;
+    return JSON.parse(deviceStore.getItem(UPLOADED_KEY) ?? "{}") as Record<string, string>;
   } catch {
     return {};
   }
@@ -51,7 +52,7 @@ export function useImportContextUpload(chatIds: string[]) {
         }
       }
       try {
-        localStorage.setItem(UPLOADED_KEY, JSON.stringify(uploaded));
+        deviceStore.setItem(UPLOADED_KEY, JSON.stringify(uploaded));
       } catch {
         // ignore
       }

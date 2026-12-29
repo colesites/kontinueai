@@ -9,6 +9,7 @@
 // limits on its website, so for those Kontinue counts what it sent them itself
 // (agent-ledger.ts).
 
+import { deviceStore } from "@/lib/device-store";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getSettings, type ProviderInstance } from "@/lib/app-settings";
@@ -89,7 +90,7 @@ export type SavedUsage = { id: string; label: string; kind: AgentUsage["kind"]; 
 
 let saved: SavedUsage[] = (() => {
   try {
-    const raw = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]") as SavedUsage[];
+    const raw = JSON.parse(deviceStore.getItem(SAVED_KEY) ?? "[]") as SavedUsage[];
     return Array.isArray(raw) ? raw.filter((item) => Array.isArray(item?.limits)) : [];
   } catch {
     return [];
@@ -104,7 +105,7 @@ function saveUsage(list: AgentUsage[], at: number) {
   if (fresh.length === 0) return;
   saved = [...saved.filter((item) => !fresh.some((next) => next.id === item.id)), ...fresh];
   try {
-    localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
+    deviceStore.setItem(SAVED_KEY, JSON.stringify(saved));
   } catch {
     // Shown for this session only.
   }

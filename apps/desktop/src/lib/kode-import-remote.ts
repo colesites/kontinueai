@@ -1,6 +1,6 @@
 // Cross-device project context for imported chats.
 //
-// The continuation context lives in localStorage on the device that did the
+// The continuation context lives in the device store on the device that did the
 // import. Convex keeps `importSource` (provider, session id, project path),
 // so on another device we can still place the chat in the right project and
 // rebuild a context, from the local transcript when this device has it too.

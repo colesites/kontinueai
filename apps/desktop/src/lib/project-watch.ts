@@ -15,6 +15,10 @@ export type ProjectChange = {
   packages: boolean;
   /** Too much changed to list; re-read everything. */
   overflow: boolean;
+  /** Another branch (or commit) was checked out. */
+  head: boolean;
+  /** Something was committed. */
+  commit: boolean;
 };
 
 type Listener = (change: ProjectChange) => void;

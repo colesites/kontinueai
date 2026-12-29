@@ -5,6 +5,8 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
+use std::process::Stdio;
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -262,6 +264,7 @@ pub async fn settings_remove_worktree(path: String, force: bool, location: Optio
     if !is_under_base(&target, location.as_deref()) || !target.join(".git").is_file() {
         return Err("Only worktrees Kode created can be removed here.".into());
     }
+    crate::cli_agents::stop_waiting_agents();
     let target_str = target.to_string_lossy().to_string();
     let mut args = vec!["worktree", "remove"];
     if force {
@@ -511,21 +514,92 @@ pub fn notify_send(app: tauri::AppHandle, title: String, body: String) -> Result
         .map_err(|e| e.to_string())
 }
 
-/// macOS alert sounds the notification sound can use.
-pub const SOUNDS: &[&str] = &[
-    "Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink",
-];
+/// The folders alert sounds come from, and the file types played from them.
+#[cfg(target_os = "macos")]
+fn sound_folders() -> (Vec<PathBuf>, &'static [&'static str]) {
+    (vec!["/System/Library/Sounds".into()], &["aiff"])
+}
 
-/// Play a system sound (Settings → General → Notifications → Sound).
-#[tauri::command]
-pub async fn play_sound(name: String) -> Result<(), String> {
-    if !SOUNDS.contains(&name.as_str()) {
-        return Err("Unknown sound".into());
+#[cfg(windows)]
+fn sound_folders() -> (Vec<PathBuf>, &'static [&'static str]) {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    (vec![Path::new(&root).join("Media")], &["wav"])
+}
+
+#[cfg(target_os = "linux")]
+fn sound_folders() -> (Vec<PathBuf>, &'static [&'static str]) {
+    let folders = ["gnome/default/alerts", "Yaru/stereo", "ocean/stereo", "Oxygen/stereo", "freedesktop/stereo"];
+    (folders.iter().map(|folder| Path::new("/usr/share/sounds").join(folder)).collect(), &["oga", "ogg", "wav"])
+}
+
+/// Every alert sound this computer has, by name. The first folder with a name wins.
+fn sounds_in(folders: &[PathBuf], types: &[&str]) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for entry in folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten() {
+        let path = entry.path();
+        let known = path.extension().and_then(|e| e.to_str()).is_some_and(|e| types.contains(&e.to_lowercase().as_str()));
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()).filter(|_| known) else { continue };
+        // Speaker tests ("audio-channel-front-left"), not alerts.
+        if name.starts_with("audio-") {
+            continue;
+        }
+        if !found.iter().any(|(other, _)| other == name) {
+            found.push((name.to_string(), path.clone()));
+        }
     }
-    crate::system::async_command("afplay")
-        .arg(format!("/System/Library/Sounds/{name}.aiff"))
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    found.sort_by_key(|(name, _)| name.to_lowercase());
+    found
+}
+
+fn sounds() -> Vec<(String, PathBuf)> {
+    let (folders, types) = sound_folders();
+    sounds_in(&folders, types)
+}
+
+/// The sounds to choose from (Settings → General → Notifications → Sound).
+#[tauri::command(async)]
+pub fn list_sounds() -> Vec<String> {
+    let mut sounds = sounds();
+    // The usual one first: it's what plays when the saved name isn't here.
+    if let Some(usual) = pick_sound(&sounds, "").and_then(|path| sounds.iter().position(|(_, other)| *other == path)) {
+        sounds[..=usual].rotate_right(1);
+    }
+    sounds.into_iter().map(|(name, _)| name).collect()
+}
+
+/// Used until one is picked, or when the picked one is another computer's.
+const USUAL_SOUNDS: &[&str] = &["Glass", "Windows Notify System Generic", "notify", "message-new-instant", "message", "complete"];
+
+fn pick_sound(sounds: &[(String, PathBuf)], name: &str) -> Option<PathBuf> {
+    std::iter::once(&name).chain(USUAL_SOUNDS).find_map(|wanted| sounds.iter().find(|(name, _)| name == wanted)).or(sounds.first()).map(|(_, path)| path.clone())
+}
+
+#[tauri::command(async)]
+pub fn play_sound(name: String) -> Result<(), String> {
+    let path = pick_sound(&sounds(), &name).ok_or("This computer has no alert sounds.")?;
+    play(&path)
+}
+
+#[cfg(windows)]
+fn play(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a file name ending in 0, only read during the call.
+    let played = unsafe { PlaySoundW(wide.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT) };
+    if played == 0 { Err("The sound couldn't be played.".into()) } else { Ok(()) }
+}
+
+#[cfg(not(windows))]
+fn play(path: &Path) -> Result<(), String> {
+    // PipeWire, PulseAudio, then plain ALSA with GStreamer.
+    let players: &[&str] = if cfg!(target_os = "macos") { &["afplay"] } else { &["pw-play", "paplay", "gst-play-1.0"] };
+    let mut child = players
+        .iter()
+        .find_map(|player| crate::system::command(player).arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok())
+        .ok_or("No program to play sounds was found.")?;
+    // Waited for, so it doesn't stay behind as a finished process.
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
@@ -557,6 +631,34 @@ pub async fn settings_clean_attachments(roots: Vec<String>, days: u32) -> Result
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::*;
+
+    #[test]
+    fn lists_sounds_and_falls_back() {
+        let dir = std::env::temp_dir().join(format!("kode-sounds-{}", std::process::id()));
+        let (first, second) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        for file in [first.join("notify.WAV"), first.join("Ding.wav"), first.join("read.txt"), first.join("audio-channel-side-left.wav"), second.join("notify.wav")] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let sounds = sounds_in(&[first.clone(), second, dir.join("missing")], &["wav"]);
+        assert_eq!(sounds.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Ding", "notify"]);
+        assert_eq!(pick_sound(&sounds, "Ding"), Some(first.join("Ding.wav")));
+        assert_eq!(pick_sound(&sounds, "../../etc/passwd"), Some(first.join("notify.WAV")));
+        assert_eq!(pick_sound(&[], "Ding"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn this_mac_has_its_sounds() {
+        assert_eq!(list_sounds().first().map(String::as_str), Some("Glass"));
+    }
 }
 
 #[cfg(test)]

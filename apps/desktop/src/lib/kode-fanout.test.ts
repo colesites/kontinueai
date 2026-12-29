@@ -1,21 +1,21 @@
 import { expect, test } from "bun:test";
-import { fanOutBranch, resolveSubagentModels } from "./kode-fanout";
+import { type FanOut, type FanOutChange, foldFanOut } from "./kode-fanout";
 
-test("branch names are short, safe and unique per model", () => {
-  expect(fanOutBranch("Fix the login bug on Safari!", "Claude Opus 4.6", "k3f90")).toBe(
-    "kode/fix-the-login-bug-on-saf-claude-opus-4-6-k3f90",
-  );
-  expect(fanOutBranch("???", "", "a1")).toBe("kode/task-model-a1");
-});
+// As Rust sends them (src-tauri/src/subagents/mod.rs).
+const run = { id: "g-0", modelId: "m", modelName: "M", provider: null, status: "queued" as const, chatId: null, worktree: null, branch: "b", preview: "", reply: "", error: null, files: null, additions: 0, deletions: 0, startedAt: 1, finishedAt: null };
+const group: FanOut = { id: "g", parentChatId: "c", prompt: "p", mode: "auto_edits", createdAt: 1, runs: [{ ...run, steps: [] }] };
+const step = (id: string, state: "running" | "done") => ({ id, name: "Read", args: {}, description: `Read ${id}`, state });
 
-test("matches requested model names to available models", () => {
-  const available = [
-    { id: "kode/k-ai", name: "K-AI 1.0" },
-    { id: "cli:claude:opus", name: "Claude Opus 4.6" },
-    { id: "cli:codex:gpt-5.5", name: "GPT-5.5 (Codex)" },
+test("a run's changes keep its steps, and a step is replaced as it ends", () => {
+  const changes: FanOutChange[] = [
+    { type: "group", group },
+    { type: "run", groupId: "g", run: { ...run, status: "running" }, step: step("a", "running") },
+    { type: "run", groupId: "g", run: { ...run, status: "running", preview: "Hi" }, step: null },
+    { type: "run", groupId: "g", run: { ...run, status: "running" }, step: step("a", "done") },
+    { type: "run", groupId: "g", run: { ...run, status: "done", chatId: "x" }, step: step("b", "done") },
+    { type: "run", groupId: "other", run, step: step("c", "done") },
   ];
-  expect(resolveSubagentModels(["claude opus", "codex", "cli:claude:opus", "llama"], available)).toEqual({
-    ids: ["cli:claude:opus", "cli:codex:gpt-5.5"],
-    unknown: ["llama"],
-  });
+  const [shown] = changes.reduce(foldFanOut, [] as FanOut[]);
+  expect(shown.runs[0]).toMatchObject({ status: "done", chatId: "x" });
+  expect(shown.runs[0].steps.map((item) => `${item.id} ${item.state}`)).toEqual(["a done", "b done"]);
 });

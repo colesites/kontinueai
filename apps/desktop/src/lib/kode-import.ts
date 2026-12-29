@@ -1,3 +1,4 @@
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -773,7 +774,7 @@ type ImportContextStore = Record<string, StoredImportContext>;
 
 function loadStore(): ImportContextStore {
   try {
-    const raw = window.localStorage.getItem(IMPORT_CONTEXT_KEY);
+    const raw = deviceStore.getItem(IMPORT_CONTEXT_KEY);
     return raw ? (JSON.parse(raw) as ImportContextStore) : {};
   } catch {
     return {};
@@ -782,7 +783,7 @@ function loadStore(): ImportContextStore {
 
 function saveStore(store: ImportContextStore) {
   try {
-    window.localStorage.setItem(IMPORT_CONTEXT_KEY, JSON.stringify(store));
+    deviceStore.setItem(IMPORT_CONTEXT_KEY, JSON.stringify(store));
   } catch {
     // Local storage may be unavailable/full — the chat still works without it.
   }

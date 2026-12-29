@@ -20,7 +20,8 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { ProjectIcon } from "./Logo";
-import { BranchPicker, useBranches } from "./BranchPicker";
+import { BranchPicker } from "./BranchPicker";
+import { useBranches } from "@/lib/git-branches";
 import { updateSettings, useAppSettings } from "../../lib/app-settings";
 import { addWorktree, branchPrefix, isWorktreePath, setWorktreeBase, useWorktreeBase } from "../../lib/kode-branches";
 

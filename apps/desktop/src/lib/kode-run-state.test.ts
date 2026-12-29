@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createRunSlot } from "./kode-run-state";
+import { createDeltaBatcher, createRunSlot } from "./kode-run-state";
 
 describe("createRunSlot", () => {
   test("keeps writes made after the view that started them is gone", () => {
@@ -27,5 +27,30 @@ describe("createRunSlot", () => {
     slot.set((current) => current);
     slot.set({ a: true });
     expect(calls).toBe(1);
+  });
+});
+
+describe("createDeltaBatcher", () => {
+  test("joins deltas per field and applies them once", async () => {
+    const applied: [string, string][] = [];
+    const batch = createDeltaBatcher<"content" | "reasoning">((key, text) => applied.push([key, text]), 10);
+    batch.push("reasoning", "th");
+    batch.push("content", "Hel");
+    batch.push("content", "lo");
+    batch.push("reasoning", "ink");
+    expect(applied).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(applied).toEqual([
+      ["reasoning", "think"],
+      ["content", "Hello"],
+    ]);
+  });
+
+  test("flush applies right away", () => {
+    const applied: string[] = [];
+    const batch = createDeltaBatcher<"content">((_, text) => applied.push(text), 1_000);
+    batch.push("content", "now");
+    batch.flush();
+    expect(applied).toEqual(["now"]);
   });
 });

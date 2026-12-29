@@ -2,6 +2,7 @@
 // each Kode turn (Rust checkpoint.rs, a git tree), kept by the id of the
 // message that started the turn. Rewinding to that message can put the files
 // back as they were before it, whichever agent changed them.
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 
@@ -15,7 +16,7 @@ const MAX_ENTRIES = 600;
 
 let byMessage: Record<string, Checkpoint> = (() => {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<string, Checkpoint>;
+    return JSON.parse(deviceStore.getItem(STORAGE_KEY) ?? "{}") as Record<string, Checkpoint>;
   } catch {
     return {};
   }
@@ -29,7 +30,7 @@ function persist() {
   const entries = Object.entries(byMessage).sort((a, b) => a[1].at - b[1].at);
   if (entries.length > MAX_ENTRIES) byMessage = Object.fromEntries(entries.slice(-MAX_ENTRIES));
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(byMessage));
+    deviceStore.setItem(STORAGE_KEY, JSON.stringify(byMessage));
   } catch {
     // Kept for this session only.
   }

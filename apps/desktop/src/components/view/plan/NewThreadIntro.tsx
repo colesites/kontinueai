@@ -11,7 +11,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { useAppSettings } from "@/lib/app-settings";
 import { openImport } from "@/lib/import-dialog";
 import { type KodeProject, useKodeWorkspace } from "@/lib/kode-workspace";
-import { isMac } from "@/lib/platform";
 
 export function NewThreadHeading({ project }: { project: KodeProject | null }) {
   const { projects, newChat, importFolder } = useKodeWorkspace();
@@ -65,11 +64,11 @@ export function NewThreadLinks({ project, temporary, onTemporary }: { project: K
   return (
     <div className="mt-8 flex flex-col items-center gap-4">
       <div className="flex flex-wrap items-center justify-center gap-1">
-        <button type="button" onClick={() => openImport("computer")} title="Carry on from a Claude Code, Codex, Cursor or other session, or from a shared chat" className={link}>
+        <button type="button" onClick={() => openImport("computer")} title="Continue a Claude Code, Codex, Cursor or other session, or a shared chat" className={link}>
           <ArrowDownToLine size={13} strokeWidth={1.7} />
           Import a session or chat
         </button>
-        {isMac && snapshotsEnabled ? (
+        {snapshotsEnabled ? (
           <button type="button" onClick={() => setSnapshot(true)} title="Put the screen and what is on it into a new thread" className={link}>
             <Camera size={13} strokeWidth={1.7} />
             Snapshot the screen

@@ -2,6 +2,7 @@
 // quietly a little after launch and every few hours; "Check for Updates…" in
 // the menu checks right away and always reports back. Shown by UpdateDialog.
 
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -46,7 +47,7 @@ export function closeUpdateDialog() {
   // Closing while it's working keeps it going in the background.
   if (state.status === "available") {
     try {
-      localStorage.setItem(SKIPPED_KEY, state.version);
+      deviceStore.setItem(SKIPPED_KEY, state.version);
     } catch {
       // Not remembered; it'll ask again next launch.
     }
@@ -80,7 +81,7 @@ export async function checkForUpdates({ interactive }: { interactive: boolean })
     pending = update;
     let skipped: string | null = null;
     try {
-      skipped = localStorage.getItem(SKIPPED_KEY);
+      skipped = deviceStore.getItem(SKIPPED_KEY);
     } catch {
       // ignore
     }

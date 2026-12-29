@@ -14,6 +14,9 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::ipc::Channel;
+
+use crate::device::settings::Provider;
+use crate::providers::launch_config;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
@@ -22,6 +25,7 @@ use tokio::process::{Child, Command};
 mod acp;
 #[path = "acp_registry.rs"]
 mod registry;
+pub use acp::stop_waiting as stop_waiting_agents;
 
 // ---------------------------------------------------------------------------
 // Locating the CLIs
@@ -199,33 +203,23 @@ impl CliProvider {
 #[serde(rename_all = "camelCase", default)]
 pub struct CliConfig {
     /// Provider instance id; namespaces its keychain secrets.
-    instance: String,
+    pub instance: String,
     /// Command name or full path to the binary.
-    binary_path: String,
+    pub binary_path: String,
     /// Config folder (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
-    home_dir: String,
+    pub home_dir: String,
     /// Extra arguments added to every turn.
-    launch_args: Vec<String>,
+    pub launch_args: Vec<String>,
     /// ACP: the command that starts the agent, already split into words.
-    command: Vec<String>,
+    pub command: Vec<String>,
     /// ACP: known agent ("gemini", "opencode") or "custom".
-    preset: String,
+    pub preset: String,
     /// ACP: sign-in method id passed to `authenticate`.
-    auth_method: String,
+    pub auth_method: String,
     /// Plain environment variables for this instance.
-    env: HashMap<String, String>,
+    pub env: HashMap<String, String>,
     /// Names of secret variables kept in the keychain for this instance.
-    secret_env: Vec<String>,
-}
-
-/// One provider instance to check (Settings → Providers).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstanceSpec {
-    id: String,
-    provider: CliProvider,
-    #[serde(default)]
-    config: CliConfig,
+    pub secret_env: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +244,7 @@ fn read_secret(instance: &str, name: &str) -> Option<String> {
 
 #[tauri::command(async)]
 pub fn kode_cli_secret_set(instance: String, name: String, value: String) -> Result<(), String> {
+    stop_waiting_agents();
     env_entry(&instance, &name)?
         .set_password(&value)
         .map_err(|error| format!("Could not save the secret: {error}"))
@@ -257,6 +252,7 @@ pub fn kode_cli_secret_set(instance: String, name: String, value: String) -> Res
 
 #[tauri::command(async)]
 pub fn kode_cli_secret_remove(instance: String, name: String) -> Result<(), String> {
+    stop_waiting_agents();
     match env_entry(&instance, &name)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(format!("Could not remove the secret: {error}")),
@@ -307,17 +303,17 @@ fn resolve_binary(provider: CliProvider, config: &CliConfig) -> Option<PathBuf> 
     find_binary(&expanded)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CliStatus {
     /// Provider instance id this status is for.
-    instance: String,
+    pub instance: String,
     provider: CliProvider,
-    installed: bool,
+    pub installed: bool,
     version: Option<String>,
     path: Option<String>,
     /// From the CLI's own status command; `None` when it could not tell.
-    logged_in: Option<bool>,
+    pub logged_in: Option<bool>,
     /// "homebrew" | "npm" | "native" | "unknown"
     install_method: Option<String>,
     /// Homebrew's slower "stable" Claude Code, which `brew upgrade` can't move
@@ -327,6 +323,24 @@ pub struct CliStatus {
     update_command: Option<String>,
     /// Why the CLI could not be used, when it could not.
     error: Option<String>,
+}
+
+#[cfg(test)]
+impl CliStatus {
+    pub fn found(id: &str) -> Self {
+        Self {
+            instance: id.into(),
+            provider: CliProvider::Acp,
+            installed: true,
+            version: None,
+            path: None,
+            logged_in: None,
+            install_method: None,
+            stable_channel: false,
+            update_command: None,
+            error: None,
+        }
+    }
 }
 
 pub(crate) fn base_command(binary: &Path) -> Command {
@@ -505,7 +519,8 @@ fn describe(program: &Path, args: &[String]) -> String {
         .join(" ")
 }
 
-async fn detect(instance: String, provider: CliProvider, config: &CliConfig) -> CliStatus {
+/// Install, version and sign-in state of one agent.
+pub async fn detect(instance: String, provider: CliProvider, config: &CliConfig) -> CliStatus {
     let mut status = CliStatus {
         instance,
         provider,
@@ -568,13 +583,11 @@ async fn detect(instance: String, provider: CliProvider, config: &CliConfig) -> 
             status.error = Some(format!("Could not start `{}`: {error}", path.display()));
             None
         }
-        Err(_) => {
-            status.error = Some("Timed out asking the CLI for its version.".to_string());
-            None
-        }
+        Err(_) => None,
     };
-    if provider == CliProvider::Acp {
-        // Custom agents may not support --version; the binary existing is enough.
+    if provider == CliProvider::Acp || status.error.is_none() {
+        // Custom agents may not support --version, and a busy computer may not
+        // answer in time; the binary existing is enough.
         status.error = None;
     } else if status.version.is_none() {
         return status;
@@ -661,37 +674,35 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CliModel {
     id: String,
     name: String,
     /// Reasoning levels the agent offers for it, when it says.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     efforts: Vec<String>,
+    /// It was asked: no levels then means it has none.
+    #[serde(default)]
+    asked: bool,
 }
 
 /// Models the signed-in account can use, for CLIs that can list them (Cursor,
 /// Codex, ACP). Claude Code can't, so the app uses its own catalog.
-#[tauri::command]
-pub async fn kode_cli_models(
-    provider: CliProvider,
-    config: Option<CliConfig>,
-) -> Result<Vec<CliModel>, String> {
-    let config = config.unwrap_or_default();
+pub async fn list_models(provider: CliProvider, config: &CliConfig) -> Result<Vec<CliModel>, String> {
     if provider == CliProvider::Acp {
-        return acp::probe_models(&config).await;
+        return acp::probe_models(config).await;
     }
     if provider == CliProvider::Claude {
         return Ok(Vec::new());
     }
-    let binary = resolve_binary(provider, &config)
+    let binary = resolve_binary(provider, config)
         .ok_or_else(|| format!("`{}` is not installed.", provider.binary()))?;
     if provider == CliProvider::Codex {
-        return codex_models(&binary, &config).await;
+        return codex_models(&binary, config).await;
     }
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(30),
-        cli_command(provider, &binary, &config)
+        cli_command(provider, &binary, config)
             .arg("models")
             .stdin(Stdio::null())
             .output(),
@@ -763,7 +774,7 @@ fn parse_codex_models(result: &Value) -> Vec<CliModel> {
                 .flatten()
                 .filter_map(|level| level.get("reasoningEffort")?.as_str().map(str::to_string))
                 .collect();
-            Some(CliModel { id, name, efforts })
+            Some(CliModel { id, name, efforts, asked: true })
         })
         .collect()
 }
@@ -783,20 +794,9 @@ fn parse_cursor_models(text: &str) -> Vec<CliModel> {
                 .trim_end_matches("(current)")
                 .trim_end_matches("(default)")
                 .trim();
-            Some(CliModel { id: id.to_string(), name: name.to_string(), efforts: Vec::new() })
+            Some(CliModel { id: id.to_string(), name: name.to_string(), efforts: Vec::new(), asked: false })
         })
         .collect()
-}
-
-/// Install, version and sign-in state for each provider instance.
-#[tauri::command]
-pub async fn kode_cli_detect(instances: Vec<InstanceSpec>) -> Vec<CliStatus> {
-    futures_util::future::join_all(instances.into_iter().map(|spec| async move {
-        let mut config = spec.config;
-        config.instance = spec.id.clone();
-        detect(spec.id, spec.provider, &config).await
-    }))
-    .await
 }
 
 // ---------------------------------------------------------------------------
@@ -885,11 +885,10 @@ async fn run_streaming(
 pub async fn kode_cli_update(
     state: tauri::State<'_, CliRunState>,
     run_id: u32,
-    provider: CliProvider,
-    config: Option<CliConfig>,
+    instance: Provider,
     on_line: Channel<String>,
 ) -> Result<CliTaskResult, String> {
-    let config = config.unwrap_or_default();
+    let (provider, config) = (instance.kind, launch_config(&instance));
     let binary = resolve_binary(provider, &config)
         .ok_or_else(|| format!("`{}` is not installed.", provider.binary()))?;
     if let Some(agent_id) = registry::managed_id(&binary) {
@@ -914,15 +913,15 @@ pub async fn kode_cli_update(
 pub async fn kode_cli_auth(
     state: tauri::State<'_, CliRunState>,
     run_id: u32,
-    provider: CliProvider,
+    instance: Provider,
     action: String,
-    config: Option<CliConfig>,
     on_line: Channel<String>,
 ) -> Result<CliTaskResult, String> {
-    let config = config.unwrap_or_default();
+    let (provider, config) = (instance.kind, launch_config(&instance));
     let binary = resolve_binary(provider, &config)
         .ok_or_else(|| format!("`{}` is not installed.", provider.binary()))?;
     if provider == CliProvider::Acp {
+        stop_waiting_agents();
         return match action.as_str() {
             "login" => acp::authenticate(&state, run_id, &binary, &config, on_line).await,
             _ => Err("Sign out from the agent itself.".to_string()),
@@ -955,11 +954,15 @@ pub enum CliEvent {
     Session { session_id: String, model: Option<String> },
     Text { delta: String },
     Reasoning { delta: String },
-    #[serde(rename_all = "camelCase")]
+    /// These two are for `providers::run_turn`, which makes steps of them.
+    #[serde(skip)]
     ToolStart { id: String, name: String, input: Value },
-    #[serde(rename_all = "camelCase")]
+    #[serde(skip)]
     ToolEnd { id: String, output: String, is_error: bool },
+    Step { step: crate::agent::Step },
     Todos { items: Vec<CliTodo> },
+    /// The conversation got too long and was summed up.
+    Compacted,
     Notice { message: String },
     /// Context the agent reported: tokens in its window now, and the window size.
     Usage { used: Option<u64>, window: Option<u64> },
@@ -972,7 +975,7 @@ pub enum CliEvent {
     Efforts { levels: Vec<String> },
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct CliTodo {
     title: String,
     /// "pending" | "in_progress" | "completed"
@@ -982,37 +985,49 @@ pub struct CliTodo {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CliRunRequest {
-    provider: CliProvider,
-    root: String,
-    prompt: String,
+    pub provider: CliProvider,
+    pub root: String,
+    pub prompt: String,
+    /// Pictures that go with it, as `data:` addresses. Cursor's command line
+    /// takes none; it opens the files the prompt names.
+    #[serde(default)]
+    pub images: Vec<String>,
     /// Resume this CLI session (follow-up turns in the same chat).
-    session_id: Option<String>,
+    pub session_id: Option<String>,
     /// Model alias or name (e.g. "opus"); `None` uses the CLI's default.
-    model: Option<String>,
+    pub model: Option<String>,
     /// Kode agent mode, mapped to each CLI's own permission/sandbox setting.
-    mode: String,
+    pub mode: String,
     /// Settings → Providers overrides for this CLI.
     #[serde(default)]
-    config: CliConfig,
+    pub config: CliConfig,
     /// Enabled plugin folders (Claude Code loads them with --plugin-dir).
     #[serde(default)]
-    plugin_dirs: Vec<String>,
+    pub plugin_dirs: Vec<String>,
     /// MCP servers to give the agent (yours, plus plugin ones for CLIs that
     /// can't load plugins).
     #[serde(default)]
-    mcp_servers: Vec<McpSpec>,
+    pub mcp_servers: Vec<McpSpec>,
     /// With `session_id`: start a new session branched from that one instead
     /// of continuing it (Claude Code `--fork-session`, `codex exec fork`).
     #[serde(default)]
-    fork: bool,
+    pub fork: bool,
     /// Reasoning effort ("low" … "max") for CLIs that take one (Claude Code,
     /// Codex). `None` keeps the CLI's own default.
     #[serde(default)]
-    effort: Option<String>,
+    pub effort: Option<String>,
+    /// How many tokens it may keep in mind before it sums up what came first.
+    /// `None` is all the model has.
+    #[serde(default)]
+    pub context: Option<u64>,
     /// Command prefixes the user chose "Always allow" for in this project
     /// (Claude Code gets them as `Bash(<prefix>:*)`).
     #[serde(default)]
-    allow_commands: Vec<String>,
+    pub allow_commands: Vec<String>,
+    /// Added to Claude Code's own instructions. Always the same words, so what
+    /// it has already read stays cached.
+    #[serde(default)]
+    pub system: String,
 }
 
 /// `Bash(<prefix>:*)` rules for Claude Code's --allowedTools. Prefixes with
@@ -1122,7 +1137,7 @@ fn claude_mcp_config(servers: &[ResolvedMcp]) -> Value {
 
 /// Codex `-c mcp_servers.<name>.…` overrides, plus env vars holding tokens.
 /// Kontinue's own MCP server (sub-agents, threads) by name.
-const KONTINUE_MCP: &str = "kontinue";
+pub const KONTINUE_MCP: &str = "kontinue";
 /// How long one wait_for_subagents call may block for Claude Code and Codex.
 /// Others keep the server's 45 seconds, since their tool timeouts are unknown.
 const SUBAGENT_WAIT_SECS: u64 = 900;
@@ -1194,13 +1209,13 @@ pub fn acp_mcp_servers(request: &CliRunRequest) -> Value {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CliRunResult {
-    session_id: Option<String>,
-    text: String,
-    stopped: bool,
-    error: Option<String>,
+    pub session_id: Option<String>,
+    pub text: String,
+    pub stopped: bool,
+    pub error: Option<String>,
     /// Epoch ms when a usage limit that stopped this turn resets (Claude Code
     /// reports it in `rate_limit_event`). The frontend also reads error text.
-    limit_resets_at: Option<i64>,
+    pub limit_resets_at: Option<i64>,
 }
 
 #[derive(Default)]
@@ -1208,6 +1223,11 @@ pub struct CliRunState {
     runs: Mutex<HashMap<u32, u32>>, // run id -> child pid
     next_id: AtomicU32,
     stopped: Mutex<std::collections::HashSet<u32>>,
+    /// Tells the turns that one of them was stopped.
+    told: tokio::sync::Notify,
+    /// Turns that end their agent themselves: it is asked to stop first, and
+    /// then stays ready for the next message.
+    asks: Mutex<std::collections::HashSet<u32>>,
     /// Open inputs of turns that take messages while they run (Claude Code).
     steer: Mutex<HashMap<u32, SteerInput>>,
 }
@@ -1220,9 +1240,39 @@ struct SteerInput {
     waiting: std::collections::HashSet<String>,
 }
 
+/// A picture's kind and its base64, from a `data:` address.
+fn picture(url: &str) -> Option<(&str, &str)> {
+    url.strip_prefix("data:")?.split_once(";base64,").filter(|(kind, _)| kind.starts_with("image/"))
+}
+
+/// Codex takes pictures as files. They go when the turn is over.
+struct PictureFiles(Vec<PathBuf>);
+
+impl PictureFiles {
+    fn write(images: &[String], run_id: u32) -> Self {
+        use base64::Engine as _;
+        let save = |(at, url): (usize, &String)| {
+            let (kind, data) = picture(url)?;
+            let end = kind.trim_start_matches("image/").replace("jpeg", "jpg");
+            let path = std::env::temp_dir().join(format!("kontinue-{}-{run_id}-{at}.{end}", std::process::id()));
+            std::fs::write(&path, base64::engine::general_purpose::STANDARD.decode(data).ok()?).ok()?;
+            Some(path)
+        };
+        Self(images.iter().enumerate().filter_map(save).collect())
+    }
+}
+
+impl Drop for PictureFiles {
+    fn drop(&mut self) {
+        for path in &self.0 { let _ = std::fs::remove_file(path); }
+    }
+}
+
 /// One user message as Claude Code's `--input-format stream-json` line.
-fn claude_input(text: &str, id: Option<&str>) -> String {
-    let mut line = json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } });
+fn claude_input(text: &str, images: &[String], id: Option<&str>) -> String {
+    let images = images.iter().filter_map(|url| picture(url)).map(|(kind, data)| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": data } }));
+    let content: Vec<Value> = images.chain([json!({ "type": "text", "text": text })]).collect();
+    let mut line = json!({ "type": "user", "message": { "role": "user", "content": content } });
     if let Some(id) = id {
         line["uuid"] = json!(id);
     }
@@ -1234,9 +1284,14 @@ fn claude_input(text: &str, id: Option<&str>) -> String {
 /// (another agent, or it just finished).
 #[tauri::command]
 pub fn kode_cli_steer(state: tauri::State<'_, CliRunState>, run_id: u32, id: String, text: String) -> bool {
+    steer(&state, run_id, id, &text, &[])
+}
+
+/// The same with pictures.
+pub fn steer(state: &CliRunState, run_id: u32, id: String, text: &str, images: &[String]) -> bool {
     let Ok(mut steer) = state.steer.lock() else { return false };
     let Some(input) = steer.get_mut(&run_id) else { return false };
-    if input.lines.send(claude_input(&text, Some(&id))).is_err() {
+    if input.lines.send(claude_input(text, images, Some(&id))).is_err() {
         return false;
     }
     input.waiting.insert(id);
@@ -1253,28 +1308,43 @@ fn picked_up(event: &Value) -> Option<&str> {
     }
 }
 
-/// Whether this Claude Code takes `--permission-mode auto` (its classifier
-/// that runs routine actions and refuses risky ones; Claude Code 2.1+).
-/// Checked once per binary.
-async fn claude_has_auto_mode(binary: &Path, config: &CliConfig) -> bool {
-    static KNOWN: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+/// What this Claude Code can do that older ones can't.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct ClaudeCan {
+    /// `--permission-mode auto`: its classifier that runs routine actions and
+    /// refuses risky ones (2.1+).
+    auto_mode: bool,
+    /// `--thinking-display`. Models since Claude 5.5 write what they are doing
+    /// between two steps as thinking, and leave it out unless asked, so without
+    /// this a long turn says nothing for minutes. It costs no extra tokens.
+    show_thinking: bool,
+}
+
+/// Checked once per binary, without a model call.
+async fn claude_can(binary: &Path, config: &CliConfig) -> ClaudeCan {
+    static KNOWN: OnceLock<Mutex<HashMap<PathBuf, ClaudeCan>>> = OnceLock::new();
     let known = KNOWN.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(answer) = known.lock().ok().and_then(|k| k.get(binary).copied()) {
         return answer;
     }
-    let help = cli_command(CliProvider::Claude, binary, config)
-        .arg("--help")
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
-        .unwrap_or_default();
-    let answer = help_lists_auto_mode(&help);
+    let mut help = cli_command(CliProvider::Claude, binary, config);
+    help.arg("--help").stdin(Stdio::null());
+    // The option isn't in the help. A wrong value is refused right away, with
+    // the ones it takes.
+    let mut display = cli_command(CliProvider::Claude, binary, config);
+    display.args(["-p", "--thinking-display", "?", "?"]).stdin(Stdio::null());
+    let wait = std::time::Duration::from_secs(10);
+    let (help, display) = tokio::join!(tokio::time::timeout(wait, help.output()), tokio::time::timeout(wait, display.output()));
+    let help = help.ok().and_then(Result::ok).map(|out| String::from_utf8_lossy(&out.stdout).to_string()).unwrap_or_default();
+    let refused = display.ok().and_then(Result::ok).map(|out| String::from_utf8_lossy(&out.stderr).to_string()).unwrap_or_default();
+    let answer = ClaudeCan { auto_mode: help_lists_auto_mode(&help), show_thinking: takes_summaries(&refused) };
     if let Ok(mut known) = known.lock() {
         known.insert(binary.to_path_buf(), answer);
     }
     answer
 }
+
+fn takes_summaries(refused: &str) -> bool { refused.contains("--thinking-display") && refused.contains("summarized") }
 
 fn help_lists_auto_mode(help: &str) -> bool {
     help.split("--permission-mode")
@@ -1284,13 +1354,13 @@ fn help_lists_auto_mode(help: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn claude_args(req: &CliRunRequest, mcp: &[ResolvedMcp], plugin_dirs: &[String], auto_mode: bool) -> Vec<String> {
+fn claude_args(req: &CliRunRequest, mcp: &[ResolvedMcp], plugin_dirs: &[String], can: ClaudeCan) -> Vec<String> {
     let permission = match req.mode.as_str() {
         "plan" => "plan",
         // Kode's Auto runs routine commands and holds back risky ones, which is
         // what Claude Code's own auto mode does. Older versions only have
         // acceptEdits, where every command that needs approval is refused.
-        "auto" if auto_mode => "auto",
+        "auto" if can.auto_mode => "auto",
         "auto_edits" | "design" | "auto" => "acceptEdits",
         "full_access" => "bypassPermissions",
         // Supervised: Claude Code's own default rules (no edits or commands
@@ -1310,6 +1380,9 @@ fn claude_args(req: &CliRunRequest, mcp: &[ResolvedMcp], plugin_dirs: &[String],
         "--permission-mode".to_string(),
         permission.to_string(),
     ];
+    if can.show_thinking && !req.config.launch_args.iter().any(|arg| arg.starts_with("--thinking-display")) {
+        args.extend(["--thinking-display".to_string(), "summarized".to_string()]);
+    }
     if let Some(model) = req.model.as_deref().filter(|m| !m.is_empty()) {
         args.push("--model".to_string());
         args.push(model.to_string());
@@ -1324,6 +1397,10 @@ fn claude_args(req: &CliRunRequest, mcp: &[ResolvedMcp], plugin_dirs: &[String],
         if req.fork {
             args.push("--fork-session".to_string());
         }
+    }
+    if !req.system.is_empty() {
+        args.push("--append-system-prompt".to_string());
+        args.push(req.system.clone());
     }
     // Enabled Kontinue plugins (commands, skills, agents, hooks, their MCP).
     for dir in plugin_dirs {
@@ -1354,7 +1431,7 @@ fn kontinue_allowed_tools(mode: &str) -> String {
     if matches!(mode, "auto_edits" | "design" | "auto" | "full_access") {
         return "mcp__kontinue".to_string();
     }
-    ["list_projects", "list_threads", "search_threads", "list_models", "wait_for_subagents", "checkpoint_kontinue_session", "remember"]
+    ["update_todos", "list_projects", "list_threads", "search_threads", "list_models", "wait_for_subagents", "checkpoint_kontinue_session", "remember"]
         .iter()
         .map(|tool| format!("mcp__kontinue__{tool}"))
         .collect::<Vec<_>>()
@@ -1373,7 +1450,7 @@ fn codex_cache_roots() -> Vec<String> {
         .collect()
 }
 
-fn codex_args(req: &CliRunRequest, mcp_overrides: &[String]) -> Vec<String> {
+fn codex_args(req: &CliRunRequest, mcp_overrides: &[String], images: &[PathBuf]) -> Vec<String> {
     let mut args = vec![
         "exec".to_string(),
         "--json".to_string(),
@@ -1388,6 +1465,10 @@ fn codex_args(req: &CliRunRequest, mcp_overrides: &[String]) -> Vec<String> {
     if let Some(effort) = req.effort.as_deref().and_then(codex_effort) {
         args.push("-c".to_string());
         args.push(format!("model_reasoning_effort=\"{effort}\""));
+    }
+    if let Some(size) = req.context {
+        args.push("-c".to_string());
+        args.push(format!("model_auto_compact_token_limit={}", size / 10 * 9));
     }
     match req.mode.as_str() {
         "full_access" => args.push("--dangerously-bypass-approvals-and-sandbox".to_string()),
@@ -1420,6 +1501,7 @@ fn codex_args(req: &CliRunRequest, mcp_overrides: &[String]) -> Vec<String> {
         args.push(if req.fork { "fork" } else { "resume" }.to_string());
         args.push(id.to_string());
     }
+    args.extend(images.iter().map(|path| format!("--image={}", path.display())));
     // Read the prompt from stdin so it is never parsed as a flag.
     args.push("-".to_string());
     args
@@ -1463,23 +1545,7 @@ fn cursor_args(req: &CliRunRequest) -> Vec<String> {
 }
 
 fn kill_tree(pid: u32) {
-    if pid == 0 {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        // The child leads its own process group, so this also stops any
-        // commands it started.
-        let _ = crate::system::command("kill")
-            .args(["-TERM", &format!("-{pid}")])
-            .status();
-    }
-    #[cfg(windows)]
-    {
-        let _ = crate::system::command("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .status();
-    }
+    crate::system::end_tree(pid);
 }
 
 /// The ACP Registry index, plus this computer's platform key.
@@ -1506,30 +1572,77 @@ pub async fn kode_acp_install(
 /// Stop a running turn (the Stop button).
 #[tauri::command]
 pub fn kode_cli_stop(state: tauri::State<'_, CliRunState>, run_id: u32) -> Result<(), String> {
-    // Mark first so a turn that is still starting stops as soon as it spawns.
-    if let Ok(mut stopped) = state.stopped.lock() {
-        stopped.insert(run_id);
-    }
-    let pid = state.runs.lock().map_err(|_| "Run state unavailable")?.remove(&run_id);
-    if let Some(pid) = pid {
-        kill_tree(pid);
-    }
-    Ok(())
+    state.stop(run_id)
 }
 
 /// Reserve a run id up front so the frontend can stop a turn while it starts.
 #[tauri::command]
 pub fn kode_cli_new_run(state: tauri::State<'_, CliRunState>) -> u32 {
-    state.next_id.fetch_add(1, Ordering::Relaxed) + 1
+    state.new_run()
 }
 
+impl CliRunState {
+    pub fn new_run(&self) -> u32 {
+        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn stop(&self, run_id: u32) -> Result<(), String> {
+        // Mark first so a turn that is still starting stops as soon as it spawns.
+        if let Ok(mut stopped) = self.stopped.lock() {
+            stopped.insert(run_id);
+        }
+        self.told.notify_waiters();
+        if self.asks.lock().is_ok_and(|asks| asks.contains(&run_id)) {
+            return Ok(());
+        }
+        let pid = self.runs.lock().map_err(|_| "Run state unavailable")?.remove(&run_id);
+        if let Some(pid) = pid {
+            kill_tree(pid);
+        }
+        Ok(())
+    }
+
+    fn is_stopped(&self, run_id: u32) -> bool {
+        self.stopped.lock().is_ok_and(|stopped| stopped.contains(&run_id))
+    }
+
+    /// Waits until this turn is stopped.
+    async fn until_stopped(&self, run_id: u32) {
+        loop {
+            let told = self.told.notified();
+            tokio::pin!(told);
+            told.as_mut().enable();
+            if self.is_stopped(run_id) {
+                return;
+            }
+            told.await;
+        }
+    }
+
+    /// Ends every agent that is still working, and waits for it: the app closes.
+    /// They are programs of their own and would go on without it.
+    pub fn stop_all(&self) {
+        let pids: Vec<u32> = self.runs.lock().map(|mut runs| runs.drain().map(|(_, pid)| pid).collect()).unwrap_or_default();
+        if !pids.is_empty() {
+            crate::system::end_trees(&pids);
+        }
+    }
+}
+
+/// How long what an agent said before it ended may take to arrive.
+const LAST_WORDS: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long an agent that finished may take to start on a message sent to it.
+const TAKES_UP: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Gets what happens in a turn, as it happens.
+pub type OnEvent = std::sync::Arc<dyn Fn(CliEvent) + Send + Sync>;
+
 /// Run one turn with the user's installed CLI. Resolves when the CLI exits.
-#[tauri::command]
-pub async fn kode_cli_run(
-    state: tauri::State<'_, CliRunState>,
+pub async fn run(
+    state: &CliRunState,
     run_id: u32,
     request: CliRunRequest,
-    on_event: Channel<CliEvent>,
+    on_event: OnEvent,
 ) -> Result<CliRunResult, String> {
     let root = Path::new(&request.root);
     if !root.is_dir() {
@@ -1539,7 +1652,7 @@ pub async fn kode_cli_run(
         format!("`{}` is not installed or not on your PATH.", request.provider.binary())
     })?;
     if request.provider == CliProvider::Acp {
-        return acp::run(&state, run_id, &binary, &request, on_event).await;
+        return acp::run(state, run_id, &binary, &request, on_event).await;
     }
 
     let mut mcp = resolve_mcp(&request.mcp_servers).await;
@@ -1551,12 +1664,14 @@ pub async fn kode_cli_run(
     }
     let plugin_dirs = valid_plugin_dirs(&request.plugin_dirs);
     let (codex_overrides, extra_env) = codex_mcp_overrides(&mcp);
-    let claude_auto = request.provider == CliProvider::Claude
-        && request.mode == "auto"
-        && claude_has_auto_mode(&binary, &request.config).await;
+    let can = match request.provider {
+        CliProvider::Claude => claude_can(&binary, &request.config).await,
+        _ => ClaudeCan::default(),
+    };
+    let images = PictureFiles::write(if request.provider == CliProvider::Codex { &request.images } else { &[] }, run_id);
     let args = match request.provider {
-        CliProvider::Claude => claude_args(&request, &mcp, &plugin_dirs, claude_auto),
-        CliProvider::Codex => codex_args(&request, &codex_overrides),
+        CliProvider::Claude => claude_args(&request, &mcp, &plugin_dirs, can),
+        CliProvider::Codex => codex_args(&request, &codex_overrides, &images.0),
         CliProvider::Cursor => cursor_args(&request),
         CliProvider::Acp => unreachable!(),
     };
@@ -1568,6 +1683,10 @@ pub async fn kode_cli_run(
     // (unless you set your own in this provider's environment).
     if request.provider == CliProvider::Claude && !request.config.env.contains_key("MCP_TOOL_TIMEOUT") {
         cmd.env("MCP_TOOL_TIMEOUT", (MCP_TOOL_TIMEOUT_SECS * 1000).to_string());
+    }
+    // Where Claude Code sums up what came first, when you chose less than it has.
+    if let (CliProvider::Claude, Some(size)) = (request.provider, request.context) {
+        cmd.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", size.to_string());
     }
     cmd.args(&args)
         .current_dir(root)
@@ -1590,7 +1709,7 @@ pub async fn kode_cli_run(
     let stdin = child.stdin.take().filter(|_| request.provider != CliProvider::Cursor);
     if let Some(mut stdin) = stdin {
         let steerable = request.provider == CliProvider::Claude;
-        let prompt = if steerable { claude_input(&request.prompt, None) } else { request.prompt.clone() };
+        let prompt = if steerable { claude_input(&request.prompt, &request.images, None) } else { request.prompt.clone() };
         let (lines, mut more) = tokio::sync::mpsc::unbounded_channel::<String>();
         if steerable {
             if let Ok(mut steer) = state.steer.lock() {
@@ -1626,7 +1745,30 @@ pub async fn kode_cli_run(
     let mut parser = Parser::new(request.provider, request.session_id.clone());
     if let Some(stdout) = child.stdout.take() {
         let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        // The turn is over when the agent is, or when you stop it. Not when its
+        // output closes: something it started can hold that open for hours.
+        let over = async {
+            tokio::select! {
+                _ = child.wait() => tokio::time::sleep(LAST_WORDS).await,
+                _ = state.until_stopped(run_id) => tokio::time::sleep(LAST_WORDS / 3).await,
+            }
+        };
+        tokio::pin!(over);
+        // When to stop waiting for an agent to take up a message.
+        let mut ignored: Option<tokio::time::Instant> = None;
+        loop {
+            let line = tokio::select! {
+                _ = &mut over => break,
+                _ = tokio::time::sleep_until(ignored.unwrap_or_else(tokio::time::Instant::now)), if ignored.is_some() => {
+                    ignored = None;
+                    if let Ok(mut steer) = state.steer.lock() {
+                        steer.remove(&run_id);
+                    }
+                    continue;
+                }
+                line = lines.next_line() => line,
+            };
+            let Ok(Some(line)) = line else { break };
             let line = line.trim();
             if line.is_empty() {
                 continue;
@@ -1644,19 +1786,23 @@ pub async fn kode_cli_run(
                 if ours {
                     // What follows answers the new message.
                     parser.tool_since_text = false;
-                    let _ = on_event.send(CliEvent::Steered { id: id.to_string() });
+                    on_event(CliEvent::Steered { id: id.to_string() });
                 }
             }
             for out in parser.handle(&event) {
-                let _ = on_event.send(out);
+                on_event(out);
             }
             // The turn is over. Close the input so the agent exits, unless a
-            // message arrived at the last moment: it answers that one next.
+            // message arrived at the last moment: it answers that one next. One
+            // that doesn't take it up would otherwise wait for ever.
+            ignored = None;
             if event.get("type").and_then(Value::as_str) == Some("result") {
                 if let Ok(mut steer) = state.steer.lock() {
                     let done = parser.error.is_some() || steer.get(&run_id).is_none_or(|input| input.waiting.is_empty());
                     if done {
                         steer.remove(&run_id);
+                    } else {
+                        ignored = Some(tokio::time::Instant::now() + TAKES_UP);
                     }
                 }
             }
@@ -1666,9 +1812,16 @@ pub async fn kode_cli_run(
         steer.remove(&run_id);
     }
 
-    let status = child.wait().await.ok();
+    // Its output is closed, so it is on its way out. One that isn't is ended.
+    let status = match tokio::time::timeout(LAST_WORDS * 2, child.wait()).await {
+        Ok(status) => status.ok(),
+        Err(_) => {
+            kill_tree(pid);
+            tokio::time::timeout(LAST_WORDS * 2, child.wait()).await.ok().and_then(Result::ok)
+        }
+    };
     let stderr = match stderr_task {
-        Some(task) => task.await.unwrap_or_default(),
+        Some(task) => tokio::time::timeout(LAST_WORDS, task).await.ok().and_then(Result::ok).unwrap_or_default(),
         None => String::new(),
     };
     if let Ok(mut runs) = state.runs.lock() {
@@ -1839,6 +1992,9 @@ impl Parser {
                     let id = str_at(event, "session_id");
                     let model = str_at(event, "model");
                     self.set_session(id.as_deref(), model.as_deref(), &mut out);
+                }
+                if event.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
+                    out.push(CliEvent::Compacted);
                 }
             }
             Some("stream_event") => {
@@ -2235,7 +2391,7 @@ fn claude_todos(input: &Value) -> Option<Vec<CliTodo>> {
 mod tests {
     #[test]
     fn mid_turn_messages() {
-        let line: Value = serde_json::from_str(claude_input("hi\nthere", Some("u1")).trim()).unwrap();
+        let line: Value = serde_json::from_str(claude_input("hi\nthere", &[], Some("u1")).trim()).unwrap();
         assert_eq!(line["uuid"], "u1");
         assert_eq!(line["message"]["content"][0]["text"], "hi\nthere");
         let lifecycle = |state: &str| json!({ "type": "command_lifecycle", "command_uuid": "u1", "state": state });
@@ -2254,9 +2410,9 @@ mod tests {
             .unwrap()
         };
         let network = "sandbox_workspace_write.network_access=true".to_string();
-        assert!(codex_args(&req("auto"), &[]).contains(&network));
-        assert!(!codex_args(&req("auto_edits"), &[]).contains(&network));
-        assert!(codex_args(&req("full_access"), &[]).contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
+        assert!(codex_args(&req("auto"), &[], &[]).contains(&network));
+        assert!(!codex_args(&req("auto_edits"), &[], &[]).contains(&network));
+        assert!(codex_args(&req("full_access"), &[], &[]).contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
     }
 
     #[test]
@@ -2280,8 +2436,14 @@ mod tests {
             "provider": "claude", "root": "/tmp", "prompt": "hi", "sessionId": null, "model": null, "mode": "auto"
         }))
         .unwrap();
-        assert!(claude_args(&req, &[], &[], true).windows(2).any(|w| w == ["--permission-mode", "auto"]));
-        assert!(claude_args(&req, &[], &[], false).windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
+        assert!(claude_args(&req, &[], &[], ClaudeCan { auto_mode: true, ..ClaudeCan::default() }).windows(2).any(|w| w == ["--permission-mode", "auto"]));
+        assert!(claude_args(&req, &[], &[], ClaudeCan::default()).windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
+        // What it is doing shows only where it can be asked for.
+        assert!(takes_summaries("error: option '--thinking-display <display>' argument '?' is invalid. Allowed choices are summarized, omitted."));
+        assert!(!takes_summaries("error: unknown option '--thinking-display'"));
+        let shows = ClaudeCan { show_thinking: true, ..ClaudeCan::default() };
+        assert!(claude_args(&req, &[], &[], shows).windows(2).any(|w| w == ["--thinking-display", "summarized"]));
+        assert!(!claude_args(&req, &[], &[], ClaudeCan::default()).contains(&"--thinking-display".to_string()));
     }
 
     #[test]
@@ -2293,15 +2455,30 @@ mod tests {
             }))
             .unwrap()
         };
-        let claude = claude_args(&request("claude", true), &[], &[], false);
+        let claude = claude_args(&request("claude", true), &[], &[], ClaudeCan::default());
         let at = claude.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(claude[at + 1], "abc");
         assert!(claude.contains(&"--fork-session".to_string()));
-        assert!(!claude_args(&request("claude", false), &[], &[], false).contains(&"--fork-session".to_string()));
-        let codex = codex_args(&request("codex", true), &[]);
+        assert!(!claude_args(&request("claude", false), &[], &[], ClaudeCan::default()).contains(&"--fork-session".to_string()));
+        let codex = codex_args(&request("codex", true), &[], &[]);
         let at = codex.iter().position(|a| a == "fork").unwrap();
         assert_eq!(codex[at + 1], "abc");
-        assert!(codex_args(&request("codex", false), &[]).contains(&"resume".to_string()));
+        assert!(codex_args(&request("codex", false), &[], &[]).contains(&"resume".to_string()));
+        // Pictures come after the session's id, and the prompt stays last.
+        let shown = codex_args(&request("codex", false), &[], &["/tmp/a b.png".into()]);
+        assert_eq!(shown[shown.len() - 4..], ["resume", "abc", "--image=/tmp/a b.png", "-"]);
+    }
+
+    #[test]
+    fn pictures_reach_the_agent_as_pictures() {
+        let images = ["data:image/png;base64,aGk=".to_string(), "data:text/plain;base64,aGk=".to_string()];
+        let line: Value = serde_json::from_str(&claude_input("Look", &images, None)).unwrap();
+        assert_eq!(line["message"]["content"], json!([{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "aGk=" } }, { "type": "text", "text": "Look" }]));
+        let files = PictureFiles::write(&images, 77);
+        let path = files.0[0].clone();
+        assert_eq!((files.0.len(), std::fs::read(&path).unwrap()), (1, b"hi".to_vec()));
+        drop(files);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -2311,7 +2488,7 @@ mod tests {
             "mode": "supervised", "allowCommands": ["bun test", "npm run build", "evil) Bash(*"]
         }))
         .unwrap();
-        let args = claude_args(&req, &[], &[], false);
+        let args = claude_args(&req, &[], &[], ClaudeCan::default());
         let at = args.iter().position(|a| a == "--allowedTools").unwrap();
         assert_eq!(args[at + 1], "Bash(bun test:*),Bash(npm run build:*)");
     }
@@ -2325,16 +2502,16 @@ mod tests {
             }))
             .unwrap()
         };
-        let claude = claude_args(&request("claude", Some("xhigh")), &[], &[], false);
+        let claude = claude_args(&request("claude", Some("xhigh")), &[], &[], ClaudeCan::default());
         let at = claude.iter().position(|a| a == "--effort").unwrap();
         assert_eq!(claude[at + 1], "xhigh");
-        assert!(!claude_args(&request("claude", None), &[], &[], false).contains(&"--effort".to_string()));
+        assert!(!claude_args(&request("claude", None), &[], &[], ClaudeCan::default()).contains(&"--effort".to_string()));
         // Codex has no "max": it gets its highest level.
-        let codex = codex_args(&request("codex", Some("max")), &[]);
+        let codex = codex_args(&request("codex", Some("max")), &[], &[]);
         assert!(codex.contains(&"model_reasoning_effort=\"xhigh\"".to_string()));
-        assert!(!codex_args(&request("codex", None), &[]).contains(&"-c".to_string()));
+        assert!(!codex_args(&request("codex", None), &[], &[]).contains(&"-c".to_string()));
         // Unknown values are dropped, not passed through.
-        assert!(!claude_args(&request("claude", Some("--evil")), &[], &[], false).contains(&"--effort".to_string()));
+        assert!(!claude_args(&request("claude", Some("--evil")), &[], &[], ClaudeCan::default()).contains(&"--effort".to_string()));
     }
 
     #[test]
@@ -2415,6 +2592,7 @@ mod tests {
         // The prompt stays last, after `--`.
         assert_eq!(supervised[supervised.len() - 2], "--");
     }
+    use std::sync::Arc;
     use super::*;
 
     #[test]
@@ -2442,11 +2620,11 @@ mod tests {
     #[test]
     #[ignore]
     fn detects_installed_clis() {
-        let specs = ["claude", "codex", "cursor"]
-            .iter()
-            .map(|p| serde_json::from_value::<InstanceSpec>(json!({ "id": p, "provider": p })).unwrap())
-            .collect();
-        let statuses = tauri::async_runtime::block_on(kode_cli_detect(specs));
+        let kinds = [("claude", CliProvider::Claude), ("codex", CliProvider::Codex), ("cursor", CliProvider::Cursor)];
+        let config = CliConfig::default();
+        let statuses = tauri::async_runtime::block_on(futures_util::future::join_all(
+            kinds.map(|(id, kind)| detect(id.into(), kind, &config)),
+        ));
         for status in &statuses {
             println!("{}", serde_json::to_string(status).unwrap());
         }
@@ -2554,4 +2732,73 @@ mod tests {
         assert!(args.contains(&"mcp_servers.vercel.url=\"https://mcp.vercel.com\"".to_string()));
         assert_eq!(env, vec![("KONTINUE_MCP_TOKEN_1".to_string(), "tok".to_string())]);
     }
+
+    /// Plays Claude Code: says something, then does what its scene says.
+    #[cfg(unix)]
+    async fn play(name: &str, scene: &str, stop: bool) -> (CliRunResult, std::time::Duration, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("kontinue-stop-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let agent = dir.join("claude");
+        let text = r#"{"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"Working"}]}}"#;
+        std::fs::write(&agent, format!("#!/bin/bash\ncase \"$*\" in *--version*) echo '2.1.0 (Claude Code)'; exit;; *stream-json*) ;; *) exit;; esac\ncd '{}'\necho $$ > pid\n{scene}\n", dir.display()).replace("SAY", &format!("echo '{text}'"))).unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let request: CliRunRequest = serde_json::from_value(json!({
+            "provider": "claude", "root": dir, "prompt": "Hello", "mode": "auto", "config": { "binaryPath": agent },
+        }))
+        .unwrap();
+        let state = Arc::new(CliRunState::default());
+        let number = state.new_run();
+        let hear: OnEvent = {
+            let state = state.clone();
+            Arc::new(move |event| {
+                if stop && matches!(event, CliEvent::Text { .. }) {
+                    state.stop(number).unwrap();
+                }
+            })
+        };
+        let started = std::time::Instant::now();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(25), run(&state, number, request, hear)).await.expect("the turn never ended").unwrap();
+        (ended, started.elapsed(), dir)
+    }
+
+    #[cfg(unix)]
+    fn pid(dir: &Path, name: &str) -> u32 {
+        std::fs::read_to_string(dir.join(name)).unwrap().trim().parse().unwrap()
+    }
+
+    /// It ignores the polite request, and so does what it started in a group of
+    /// its own, which also holds on to the output.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_ends_an_agent_that_does_not_listen() {
+        let scene = "trap '' TERM\nset -m\n(trap '' TERM; while :; do sleep 0.2; done) &\necho $! > child\nSAY\nwhile :; do sleep 0.2; done";
+        let (ended, took, dir) = play("deaf", scene, true).await;
+        assert!(ended.stopped && ended.text == "Working" && ended.error.is_none());
+        assert!(took.as_secs() < 8, "took {took:?}");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(!crate::system::runs(pid(&dir, "pid")) && !crate::system::runs(pid(&dir, "child")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A dev server it left running doesn't keep the reply going.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_turn_is_over_when_its_agent_is() {
+        let scene = "sleep 30 &\necho $! > child\nSAY\necho '{\"type\":\"result\",\"result\":\"Working\"}'";
+        let (ended, took, dir) = play("server", scene, false).await;
+        assert!(!ended.stopped && ended.text == "Working");
+        assert!(took.as_secs() < 10, "took {took:?}");
+        crate::system::end_trees(&[pid(&dir, "child")]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn claude_gets_the_rules_as_its_own_instructions() {
+        let request: CliRunRequest = serde_json::from_value(json!({ "provider": "claude", "root": "/p", "prompt": "Hi", "mode": "auto", "system": "Say it." })).unwrap();
+        let args = claude_args(&request, &[], &[], ClaudeCan::default());
+        let at = args.iter().position(|arg| arg == "--append-system-prompt").unwrap();
+        assert_eq!(args[at + 1], "Say it.");
+    }
+
 }

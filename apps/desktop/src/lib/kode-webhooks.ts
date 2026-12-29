@@ -3,6 +3,7 @@
 // one (only one of your devices acts on it), opens a thread in the webhook's
 // project and queues the prompt through the scheduler.
 
+import { deviceStore } from "@/lib/device-store";
 import { useEffect, useRef } from "react";
 import { useConvex } from "convex/react";
 import { KODE_MODEL_ID } from "@repo/ai/lib/kode";
@@ -18,10 +19,10 @@ const MAX_PAYLOAD_IN_PROMPT = 6_000;
 
 export function deviceId(): string {
   try {
-    let id = localStorage.getItem(DEVICE_KEY);
+    let id = deviceStore.getItem(DEVICE_KEY);
     if (!id) {
       id = `device-${crypto.randomUUID()}`;
-      localStorage.setItem(DEVICE_KEY, id);
+      deviceStore.setItem(DEVICE_KEY, id);
     }
     return id;
   } catch {

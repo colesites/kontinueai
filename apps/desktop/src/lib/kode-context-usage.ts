@@ -11,8 +11,9 @@
 // Case 3 is what made the meter flash "0%" on every chat switch: PlanView
 // unmounts when you leave the Kode tab and Convex returns `undefined` until the
 // new chat's query resolves, so component state had nothing to show. The state
-// therefore lives here, outside React (module scope + localStorage), keyed by
+// therefore lives here, outside React (module scope + device store), keyed by
 // chat id, and survives both a tab switch and a remount.
+import { deviceStore } from "@/lib/device-store";
 import type { LanguageModelUsage } from "ai";
 import { useSyncExternalStore } from "react";
 
@@ -45,7 +46,7 @@ type PersistedUsage = { reported: number; source?: ContextUsageSource };
  */
 function loadPersisted(): Record<string, PersistedUsage> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStore.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     const out: Record<string, PersistedUsage> = {};
     for (const [chatId, value] of Object.entries(parsed)) {
@@ -85,7 +86,7 @@ function persist() {
         };
       }
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    deviceStore.setItem(STORAGE_KEY, JSON.stringify(stored));
   } catch {
     // Storage blocked: the meter still works for this session.
   }

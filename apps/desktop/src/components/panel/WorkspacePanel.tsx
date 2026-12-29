@@ -1,3 +1,4 @@
+import { deviceStore } from "@/lib/device-store";
 import { useEffect, useState, type ReactNode } from "react";
 import { FolderTree, GitBranch, GitPullRequest, Globe, PanelRight, ScanSearch } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -43,7 +44,7 @@ const TAB_KEY = "kontinue.panel.tab";
 
 function savedTab(): PanelTab {
   try {
-    const raw = localStorage.getItem(TAB_KEY);
+    const raw = deviceStore.getItem(TAB_KEY);
     return TABS.find((entry) => entry.id === raw)?.id ?? "environment";
   } catch {
     return "environment";
@@ -92,7 +93,7 @@ export function WorkspacePanel({
 
   useEffect(() => {
     try {
-      localStorage.setItem(TAB_KEY, tab);
+      deviceStore.setItem(TAB_KEY, tab);
     } catch {
       // Storage unavailable: the tab just isn't remembered.
     }

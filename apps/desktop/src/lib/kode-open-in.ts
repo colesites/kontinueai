@@ -1,6 +1,7 @@
 // Editors and terminals on this computer that can open a project folder
 // (src-tauri/src/open_in.rs), and the one you used last.
 
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
@@ -32,7 +33,7 @@ let found: Promise<OpenInApp[]> | null = null;
 
 export function useOpenIn(): { apps: OpenInApp[]; preferred: OpenInApp | null; open: (app: OpenInApp, path: string) => Promise<void> } {
   const [apps, setApps] = useState<OpenInApp[]>([]);
-  const [last, setLast] = useState(() => localStorage.getItem(LAST));
+  const [last, setLast] = useState(() => deviceStore.getItem(LAST));
   useEffect(() => {
     let live = true;
     found ??= invoke<string[]>("open_in_apps").then(
@@ -48,7 +49,7 @@ export function useOpenIn(): { apps: OpenInApp[]; preferred: OpenInApp | null; o
     apps,
     preferred: apps.find((app) => app.id === last) ?? apps[0] ?? null,
     open: (app, path) => {
-      localStorage.setItem(LAST, app.id);
+      deviceStore.setItem(LAST, app.id);
       setLast(app.id);
       return invoke("open_in_app", { app: app.id, path });
     },

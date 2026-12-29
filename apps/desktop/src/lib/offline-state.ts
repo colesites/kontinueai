@@ -1,3 +1,4 @@
+import { deviceStore } from "@/lib/device-store";
 import { PLAN_TIERS, type PlanTier } from "@repo/core/plan-tier";
 
 // These values are presentation preferences, not credentials or authorization.
@@ -8,12 +9,12 @@ function key(userId: string, field: string) {
 
 export function readOfflineValue(userId: string | null | undefined, field: string): string | null {
   if (!userId) return null;
-  try { return localStorage.getItem(key(userId, field)); } catch { return null; }
+  try { return deviceStore.getItem(key(userId, field)); } catch { return null; }
 }
 
 export function writeOfflineValue(userId: string | null | undefined, field: string, value: string): void {
   if (!userId) return;
-  try { localStorage.setItem(key(userId, field), value); } catch { /* Storage may be unavailable. */ }
+  try { deviceStore.setItem(key(userId, field), value); } catch { /* Storage may be unavailable. */ }
 }
 
 export function readOfflinePlan(userId: string | null | undefined): PlanTier | null {

@@ -12,15 +12,17 @@
 //
 // Tools: checkpoint_kontinue_session, list_projects, list_threads,
 // search_threads, start_thread, message_thread, handoff_context, list_models,
-// run_subagents, wait_for_subagents, remember.
+// run_subagents, wait_for_subagents, remember, update_todos.
 //
 // Sub-agents: Kode attaches this server to the main agent's turn with
 // KODE_PARENT_CHAT_ID (and KODE_PROJECT_ROOT) set, so the group shows under
 // that chat. Sub-agents' own turns don't get it, so they can't start more.
 
-use crate::kode_hooks::{append_event, kode_dir};
+use crate::kode_hooks::{append_event, desk_dir};
+use crate::threads;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -39,9 +41,56 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     })
 }
 
+/// Where the to-do list of a chat's running turn is, for the app to show.
+pub(crate) fn todos_file(chat: &str) -> Option<PathBuf> {
+    let name: String = chat.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    (!name.is_empty()).then(|| desk_dir().map(|dir| dir.join("todos").join(format!("{name}.json"))))?
+}
+
+pub(crate) const UPDATE_TODOS: &str = "update_todos";
+
+fn update_todos(args: &Value, chat: &str) -> Result<String, String> {
+    let items = args.get("todos").and_then(Value::as_array).ok_or("todos is required: the whole list, in order.")?;
+    let items: Vec<Value> = items
+        .iter()
+        .filter_map(|item| {
+            let title = item.get("content").or_else(|| item.get("title")).and_then(Value::as_str)?.trim();
+            let status = item.get("status").and_then(Value::as_str).filter(|status| ["in_progress", "completed"].contains(status)).unwrap_or("pending");
+            (!title.is_empty()).then(|| json!({ "title": title.chars().take(200).collect::<String>(), "status": status }))
+        })
+        .take(50)
+        .collect();
+    let file = todos_file(chat).ok_or("No home folder.")?;
+    std::fs::create_dir_all(file.parent().ok_or("No folder.")?).map_err(|error| error.to_string())?;
+    // Written beside it first, so the app never reads half a list.
+    let new = file.with_extension("new");
+    std::fs::write(&new, json!(items).to_string()).and_then(|()| std::fs::rename(&new, &file)).map_err(|error| error.to_string())?;
+    Ok("Shown to the user.".into())
+}
+
 pub(crate) fn tool_list() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
-    json!([
+    let mut todos = tool(
+        UPDATE_TODOS,
+        "Show the user your to-do list for this task and keep it current. Send the whole list each time, in order, with exactly one item in_progress. The user follows your work on it.",
+        json!({ "todos": { "type": "array", "items": { "type": "object", "required": ["content", "status"], "properties": {
+            "content": s("The step, in a few plain words."),
+            "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] },
+        } } } }),
+        &["todos"],
+    );
+    // Claude Code looks other tools up only when it needs one; this one it needs first.
+    todos["_meta"] = json!({ "anthropic/alwaysLoad": true });
+    todos["annotations"] = json!({ "readOnlyHint": true });
+    let threads = threads::tools(max_wait_secs().saturating_sub(5)).into_iter().map(|one| {
+        let mut made = tool(one.name, one.about, one.fields, one.required);
+        if one.name == threads::READ {
+            made["annotations"] = json!({ "readOnlyHint": true });
+        }
+        made
+    });
+    let mut all = json!([
+        todos,
         tool(
             "checkpoint_kontinue_session",
             "Save a checkpoint of this coding session to Kontinue so the imported chat syncs now. Call it after finishing a step, before compacting, or before you stop.",
@@ -67,20 +116,8 @@ pub(crate) fn tool_list() -> Value {
             &["query"],
         ),
         tool(
-            "start_thread",
-            "Start a new Kontinue thread in a project (any repo, not just this one) with a first prompt. Kontinue runs it.",
-            json!({ "project_path": s("Folder of the project."), "prompt": s("The first message."), "title": s("Optional title.") }),
-            &["project_path", "prompt"],
-        ),
-        tool(
-            "message_thread",
-            "Send a message to an existing Kontinue thread.",
-            json!({ "thread_id": s("Thread id from list_threads."), "message": s("The message.") }),
-            &["thread_id", "message"],
-        ),
-        tool(
             "list_models",
-            "List the models Kontinue can run as sub-agents (Kode models and the user's own agents such as Claude Code, Codex, Cursor and OpenCode).",
+            "List the models Kontinue can run as sub-agents or in threads of their own (Kode models and the user's own agents such as Claude Code, Codex, Cursor and OpenCode).",
             json!({}),
             &[],
         ),
@@ -121,18 +158,22 @@ pub(crate) fn tool_list() -> Value {
             }),
             &["project_path", "summary"],
         ),
-    ])
+    ]);
+    all.as_array_mut().expect("a list").extend(threads);
+    #[cfg(feature = "native")]
+    all.as_array_mut().expect("a list").extend(crate::pages::tools(std::env::var("KODE_PROJECT_ROOT").ok().as_deref()).into_iter().map(|one| tool(one.name, one.about, one.fields, one.required)));
+    all
 }
 
 fn read_state() -> Value {
-    kode_dir()
+    desk_dir()
         .and_then(|dir| std::fs::read_to_string(dir.join("state.json")).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_else(|| json!({ "projects": [], "threads": [] }))
 }
 
 fn queue(request: Value) -> Result<String, String> {
-    let dir = kode_dir().ok_or("No home folder.")?;
+    let dir = desk_dir().ok_or("No home folder.")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let id = format!("req-{}-{}", now_ms(), rand::random::<u32>());
     let mut request = request;
@@ -180,6 +221,10 @@ pub(crate) fn call_tool(name: &str, args: &Value, state: &Value) -> Result<Strin
             }))?;
             Ok("Checkpoint saved. Kontinue will sync this session's imported chat.".into())
         }
+        UPDATE_TODOS => {
+            let chat = std::env::var("KODE_PARENT_CHAT_ID").ok().filter(|chat| !chat.is_empty()).ok_or("Only an agent in a Kontinue chat has a list to show.")?;
+            update_todos(args, &chat)
+        }
         "list_projects" => Ok(serde_json::to_string_pretty(state.get("projects").unwrap_or(&json!([]))).unwrap_or_default()),
         "list_threads" => {
             let mut list: Vec<Value> = threads
@@ -210,20 +255,24 @@ pub(crate) fn call_tool(name: &str, args: &Value, state: &Value) -> Result<Strin
             let list: Vec<Value> = scored.into_iter().take(limit(args, 20)).map(|(_, t)| t).collect();
             Ok(serde_json::to_string_pretty(&list).unwrap_or_default())
         }
-        "start_thread" => {
-            let project = arg(args, "project_path").ok_or("project_path is required")?;
-            let prompt = arg(args, "prompt").ok_or("prompt is required")?;
-            let id = queue(json!({ "type": "start_thread", "projectPath": project, "prompt": prompt, "title": arg(args, "title") }))?;
-            Ok(format!("Queued ({id}). Kontinue will open a new thread in {project} and send the prompt."))
-        }
-        "message_thread" => {
-            let thread = arg(args, "thread_id").ok_or("thread_id is required")?;
-            let message = arg(args, "message").ok_or("message is required")?;
-            if !threads.iter().any(|t| t.get("id").and_then(Value::as_str) == Some(thread)) {
-                return Err(format!("No thread {thread}. Use list_threads to find one."));
+        name if threads::answers(name) => {
+            let own = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+            // It answers before the agent that asked gives up on the call.
+            let mut args = args.clone();
+            let wait = args["wait_seconds"].as_f64().unwrap_or(0.0).clamp(0.0, max_wait_secs().saturating_sub(5) as f64);
+            args["wait_seconds"] = json!(wait);
+            let id = queue(json!({ "type": "thread_tool", "name": name, "args": args, "chatId": own("KODE_PARENT_CHAT_ID"), "projectPath": own("KODE_PROJECT_ROOT") }))?;
+            #[cfg(feature = "native")]
+            let wait = if crate::pages::TOOLS.contains(&name) { crate::pages::PATIENCE as f64 } else { wait };
+            match wait_for_answer(&id, (wait as u64 + 30).min(max_wait_secs())) {
+                Ok(done) => {
+                    let said = done["report"].as_str().unwrap_or_default().to_string();
+                    // Nobody asks for it again.
+                    let _ = desk_dir().map(|dir| std::fs::remove_file(dir.join("results").join(format!("{id}.json"))));
+                    if done["failed"] == true { Err(said) } else { Ok(said) }
+                }
+                Err(_) => Err("Kontinue hasn't answered. Is the app open? It does this as soon as it is.".into()),
             }
-            let id = queue(json!({ "type": "message_thread", "threadId": thread, "message": message }))?;
-            Ok(format!("Queued ({id}). Kontinue will send it to the thread."))
         }
         "remember" => {
             let text = arg(args, "text").map(str::trim).filter(|t| !t.is_empty()).ok_or("text is required")?;
@@ -311,12 +360,10 @@ fn wait_label(secs: u64) -> String {
     if secs >= 120 { format!("{} minutes", secs / 60) } else { format!("{secs} seconds") }
 }
 
-/// Wait (up to `secs`) for the app to report on a sub-agent request, then
-/// describe it: the final report once done, else progress and the id.
-fn wait_for_result(id: &str, secs: u64) -> String {
-    let Some(path) = kode_dir().map(|dir| dir.join("results").join(format!("{id}.json"))) else {
-        return "No home folder.".into();
-    };
+/// Wait (up to `secs`) for the app to finish a request. Err holds how far it
+/// is, or nothing when the app never picked it up.
+fn wait_for_answer(id: &str, secs: u64) -> Result<Value, Option<Value>> {
+    let path = desk_dir().map(|dir| dir.join("results").join(format!("{id}.json"))).ok_or(None)?;
     let started = std::time::Instant::now();
     let deadline = started + std::time::Duration::from_secs(secs);
     let mut last: Option<Value> = None;
@@ -324,19 +371,27 @@ fn wait_for_result(id: &str, secs: u64) -> String {
         // Nothing picked it up within a minute: the app is likely closed, so
         // say so now instead of blocking for the whole wait.
         if last.is_none() && !path.exists() && started.elapsed() > std::time::Duration::from_secs(60) {
-            break;
+            return Err(None);
         }
         if let Some(result) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             if result.get("done").and_then(Value::as_bool) == Some(true) {
-                return result.get("report").and_then(Value::as_str).unwrap_or("Sub-agents finished.").to_string();
+                return Ok(result);
             }
             last = Some(result);
         }
         if std::time::Instant::now() >= deadline {
-            break;
+            return Err(last);
         }
-        std::thread::sleep(std::time::Duration::from_millis(1000));
+        std::thread::sleep(std::time::Duration::from_millis(300));
     }
+}
+
+/// The final report of sub-agents once done, else progress and the id.
+fn wait_for_result(id: &str, secs: u64) -> String {
+    let last = match wait_for_answer(id, secs) {
+        Ok(done) => return done["report"].as_str().unwrap_or("Sub-agents finished.").to_string(),
+        Err(last) => last,
+    };
     match last {
         None => format!(
             "Queued ({id}), but Kontinue hasn't picked it up yet. Is the app open? Call wait_for_subagents with this id to check again."
@@ -405,9 +460,8 @@ pub fn run_stdio() {
 // App side: publish state, take inbox requests, show how to connect.
 // ---------------------------------------------------------------------------
 
-#[tauri::command(async)]
 pub fn kode_orch_write_state(state: Value) -> Result<(), String> {
-    let dir = kode_dir().ok_or("No home folder.")?;
+    let dir = desk_dir().ok_or("No home folder.")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join("state.json.tmp");
     std::fs::write(&tmp, serde_json::to_vec(&state).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -415,9 +469,8 @@ pub fn kode_orch_write_state(state: Value) -> Result<(), String> {
 }
 
 /// Read and clear queued requests.
-#[tauri::command(async)]
 pub fn kode_orch_take_inbox() -> Vec<Value> {
-    let Some(dir) = kode_dir() else { return Vec::new() };
+    let Some(dir) = desk_dir() else { return Vec::new() };
     let path = dir.join("inbox.jsonl");
     let taking = dir.join("inbox.taking");
     if std::fs::rename(&path, &taking).is_err() {
@@ -430,12 +483,11 @@ pub fn kode_orch_take_inbox() -> Vec<Value> {
 
 /// Progress or the final report of a run_subagents request, for the waiting
 /// MCP server (see wait_for_result).
-#[tauri::command(async)]
 pub fn kode_orch_write_result(id: String, result: Value) -> Result<(), String> {
     if !id.starts_with("req-") || id.contains(['/', '\\', '.']) {
         return Err(format!("`{id}` is not a request id."));
     }
-    let dir = kode_dir().ok_or("No home folder.")?.join("results");
+    let dir = desk_dir().ok_or("No home folder.")?.join("results");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!("{id}.tmp"));
     std::fs::write(&tmp, serde_json::to_vec(&result).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -464,13 +516,26 @@ mod tests {
     }
 
     #[test]
+    fn a_to_do_list_reaches_the_app() {
+        let chat = format!("test-{}/..", std::process::id());
+        let file = todos_file(&chat).unwrap();
+        assert!(file.ends_with(format!("todos/test-{}.json", std::process::id())) && todos_file("../").is_none());
+        let list = json!({ "todos": [{ "content": " Look ", "status": "completed" }, { "content": "Fix", "status": "in_progress" }, { "content": "Test", "status": "later" }, { "content": "" }] });
+        update_todos(&list, &chat).unwrap();
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(kept, json!([{ "title": "Look", "status": "completed" }, { "title": "Fix", "status": "in_progress" }, { "title": "Test", "status": "pending" }]));
+        assert!(update_todos(&json!({}), &chat).is_err());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn answers_initialize_and_lists_tools() {
         let init = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         let tools = handle(&json!({ "id": 2, "method": "tools/list" })).unwrap();
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"checkpoint_kontinue_session"));
-        assert!(names.contains(&"start_thread"));
+        assert!(["start_thread", "message_thread", "read_thread"].iter().all(|name| names.contains(name)));
         assert!(names.contains(&"run_subagents"));
         assert!(handle(&json!({ "method": "notifications/initialized" })).is_none());
     }
@@ -498,7 +563,5 @@ mod tests {
         assert!(list.contains("t1") && !list.contains("t2"));
         let found = call_tool("search_threads", &json!({ "query": "stripe" }), &state()).unwrap();
         assert!(found.contains("t2") && !found.contains("t1"));
-        assert!(call_tool("message_thread", &json!({ "thread_id": "nope", "message": "hi" }), &state()).is_err());
-        assert!(call_tool("start_thread", &json!({ "prompt": "x" }), &state()).is_err());
     }
 }

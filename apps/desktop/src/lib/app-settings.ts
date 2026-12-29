@@ -1,6 +1,10 @@
-// Device-local app preferences. Read anywhere with useAppSettings(); every
+// Device-local app preferences, kept by Rust (src-tauri/src/device/settings.rs). Read anywhere with useAppSettings(); every
 // value here is applied somewhere in the app (see the comment on each field).
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
+import { openedSettings } from "@/lib/device-store";
+import defaults from "./settings-defaults.json";
 import type { KodeAgentMode } from "@/lib/kode-tools";
 import type { KodeEffort } from "@repo/ai/lib/kode";
 
@@ -63,6 +67,8 @@ export type AppSettings = {
   usageHidden: string[];
   /** Getting started: put away. */
   gettingStartedHidden: boolean;
+  /** Tips beside the thread list, in the native app. */
+  showTips: boolean;
   /** Sidebar: no Bots section while you have none. */
   botsHidden: boolean;
   /** First-run questions answered or skipped. */
@@ -100,6 +106,8 @@ export type AppSettings = {
   inAppNotifications: boolean;
   /** PlanView: queue a limited prompt for the reset time automatically. */
   autoResumeLimited: boolean;
+  /** Only the Rust app (apps/desktop-native) reads it: the icon in the menu bar or tray. */
+  trayIcon: boolean;
   /** KodeComposerBar: where new threads start ("worktree" = a new git worktree). */
   newThreadWorkspace: "local" | "worktree";
   /** kode-remote-host: let your phone and the web app run Kode on this computer. */
@@ -112,6 +120,14 @@ export type AppSettings = {
   reviewModelId: string;
   /** useAutoReview: review a project's changes when a thread that made them finishes. */
   autoReview: boolean;
+  /** useAutoReview: review each new commit. */
+  autoReviewCommits: boolean;
+  /** useAutoReview: hand critical findings of those reviews to an agent. */
+  autoFixCritical: boolean;
+  /** kode-review: a second reader tries to refute each finding. */
+  reviewDoubleCheck: boolean;
+  /** kode-review: who that is ("" = the reviewer itself). */
+  reviewSecondModelId: string;
   /** Whether an agent opens as a chat or in its own terminal interface (kode-open-agent.ts). */
   openAgentsAs: "chat" | "terminal";
   /** Settings → Terminal and editor. The editor's own live in monaco/prefs.ts. */
@@ -125,7 +141,7 @@ export type AppSettings = {
   diffDefaultCollapsed: boolean;
   /** kode-notify: play a sound with thread notifications. */
   notificationSound: boolean;
-  /** macOS alert sound name (settings_info::SOUNDS). */
+  /** Alert sound by name (settings_info::list_sounds). One this computer lacks plays its default. */
   notificationSoundName: string;
   /** Sidebar + command palette project order. */
   projectOrder: "recent" | "added" | "name";
@@ -227,139 +243,10 @@ export const EMPTY_CLI_CONFIG: CliConfigSetting = {
   authMethod: "",
 };
 
-const builtIn = (id: "claude" | "codex" | "cursor", label: string): ProviderInstance => ({
-  id,
-  kind: id,
-  label,
-  accent: null,
-  enabled: false,
-  builtIn: true,
-  config: EMPTY_CLI_CONFIG,
-  variables: [],
-  models: EMPTY_CLI_MODELS,
-});
+/** Shared with Rust, which also fills in and checks what was saved (src-tauri/src/device/settings.rs). */
+export const DEFAULT_SETTINGS = defaults as unknown as AppSettings;
+export const DEFAULT_PROVIDERS = DEFAULT_SETTINGS.kodeProviders;
 
-export const DEFAULT_PROVIDERS: ProviderInstance[] = [
-  builtIn("claude", "Claude Code"),
-  builtIn("codex", "Codex"),
-  builtIn("cursor", "Cursor"),
-];
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  sendOnEnter: true,
-  showTurnNavigator: true,
-  defaultKodeModel: null,
-  defaultKodeMode: "supervised",
-  textSize: "default",
-  reduceMotion: false,
-  kodeFastMode: false,
-  kodeReasoning: "high",
-  kodeContextWindow: null,
-  kodeTokenSaver: true,
-  personalName: "",
-  personalAbout: "",
-  personalInstructions: "",
-  responseStyle: "default",
-  personalUpdatedAt: 0,
-  kodeProjectInstructions: true,
-  kodeMemory: true,
-  kodeMemorySave: true,
-  kodeAllowRules: [],
-  kodeProviders: DEFAULT_PROVIDERS,
-  kodeAgentsSeen: [],
-  kodeCliHealthInterval: 300,
-  kodeActiveAccounts: {},
-  railHidden: [],
-  railAutoHide: false,
-  keepAwake: false,
-  cursorUsage: false,
-  usageHidden: [],
-  gettingStartedHidden: false,
-  botsHidden: false,
-  onboarded: false,
-  sidebarGroup: "project",
-  settledOpen: false,
-  interfaceFont: "system",
-  confirmDelete: true,
-  snapshotsEnabled: true,
-  snapshotDelay: 3,
-  snapshotIncludeTree: true,
-  snapshotSaveImage: true,
-  snapshotModel: null,
-  snapshotMode: "supervised",
-  prAutoFixDefault: false,
-  prPollSeconds: 60,
-  prMergeMethod: "squash",
-  taskReminders: true,
-  threadNotifications: "background",
-  inAppNotifications: true,
-  autoResumeLimited: false,
-  newThreadWorkspace: "local",
-  remoteControl: false,
-  remoteDeviceName: "",
-  branchPrefix: "kode/",
-  reviewModelId: "",
-  autoReview: false,
-  openAgentsAs: "chat",
-  terminalFontSize: 12,
-  terminalCursor: "block",
-  terminalCopyOnSelect: false,
-  terminalScrollback: 5000,
-  diffLayout: "stacked",
-  diffHideWhitespace: false,
-  diffDefaultCollapsed: false,
-  notificationSound: true,
-  notificationSoundName: "Glass",
-  projectOrder: "added",
-  addProjectDir: "",
-  worktreeFromOrigin: false,
-  confirmUnpin: false,
-  autoArchiveMerged: false,
-  autoArchiveInactiveDays: 0,
-  worktreeLocation: "",
-  cleanupDeletedThreads: false,
-  cleanupInactiveDays: 0,
-  cleanupMerged: false,
-  cleanupUnchanged: false,
-  cleanupKeep: "uncommitted",
-  cleanupAttachmentsDays: 0,
-};
-
-/** Fill in missing fields and make sure the built-in providers exist. Also
- *  carries over settings saved by the earlier per-CLI format. */
-function normalizeProviders(saved: Record<string, unknown>): ProviderInstance[] {
-  type Legacy = Partial<Record<"claude" | "codex" | "cursor", unknown>>;
-  const legacyOn = (saved.kodeCliProviders ?? {}) as Legacy;
-  const legacyConfig = (saved.kodeCliConfig ?? {}) as Legacy;
-  const legacyModels = (saved.kodeCliModels ?? {}) as Legacy;
-  const list = Array.isArray(saved.kodeProviders) ? (saved.kodeProviders as ProviderInstance[]) : [];
-  const fill = (p: ProviderInstance): ProviderInstance => ({
-    ...p,
-    accent: p.accent ?? null,
-    config: { ...EMPTY_CLI_CONFIG, ...p.config },
-    variables: p.variables ?? [],
-    models: { ...EMPTY_CLI_MODELS, ...p.models },
-  });
-  const result = list.map(fill);
-  for (const base of DEFAULT_PROVIDERS) {
-    if (result.some((p) => p.id === base.id)) continue;
-    const id = base.id as "claude" | "codex" | "cursor";
-    result.push(
-      fill({
-        ...base,
-        enabled: legacyOn[id] === true,
-        config: { ...EMPTY_CLI_CONFIG, ...(legacyConfig[id] as object) },
-        models: { ...EMPTY_CLI_MODELS, ...(legacyModels[id] as object) },
-      }),
-    );
-  }
-  // Built-ins first, in their usual order, then added providers.
-  const order = (p: ProviderInstance) =>
-    p.builtIn ? DEFAULT_PROVIDERS.findIndex((b) => b.id === p.id) : DEFAULT_PROVIDERS.length;
-  return result.sort((a, b) => order(a) - order(b));
-}
-
-const STORAGE_KEY = "kontinue.settings.v1";
 const TEXT_SCALE: Record<TextSize, number> = { small: 0.92, default: 1, large: 1.08 };
 const IN_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 let appliedScale: number | null = null;
@@ -381,31 +268,19 @@ function applyTextScale(scale: number) {
     return;
   }
   root.style.removeProperty("zoom");
-  void import("@tauri-apps/api/core")
-    .then(({ invoke }) => invoke("ui_set_text_scale", { scale }))
-    .catch(() => {});
+  void invoke("ui_set_text_scale", { scale }).catch(() => {});
 }
 
-let current: AppSettings = load();
+let current = (openedSettings() ?? DEFAULT_SETTINGS) as AppSettings;
 const listeners = new Set<() => void>();
+/** Changes on their way to Rust: what it answers only counts once they all arrived. */
+let saving: Promise<unknown> = Promise.resolve();
+let pending = 0;
 
-function load(): AppSettings {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    const saved = JSON.parse(raw) as Partial<AppSettings> & Record<string, unknown>;
-    const { kodeCliProviders: _a, kodeCliConfig: _b, kodeCliModels: _c, ...rest } = saved;
-    void _a;
-    void _b;
-    void _c;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...rest,
-      kodeProviders: normalizeProviders(saved),
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
+function show(settings: AppSettings) {
+  current = settings;
+  apply(current);
+  for (const listener of listeners) listener();
 }
 
 function apply(settings: AppSettings) {
@@ -422,15 +297,21 @@ export function getSettings(): AppSettings {
 }
 
 export function updateSettings(patch: Partial<AppSettings>) {
-  current = { ...current, ...patch };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-  } catch {
-    // Storage unavailable: the change still applies for this session.
-  }
-  apply(current);
-  for (const listener of listeners) listener();
+  show({ ...current, ...patch });
+  if (!openedSettings()) return;
+  pending += 1;
+  // One at a time, so a later change never lands before an earlier one.
+  saving = saving
+    .then(() => invoke<AppSettings>("settings_update", { patch }))
+    .catch((error) => console.error("Could not save the settings", error))
+    .then((saved) => {
+      pending -= 1;
+      if (saved && pending === 0 && JSON.stringify(saved) !== JSON.stringify(current)) show(saved);
+    });
 }
+
+/** Once Rust has every change made so far. */
+export const settingsSaved = () => saving;
 
 export function resetSettings() {
   updateSettings(DEFAULT_SETTINGS);
@@ -448,4 +329,6 @@ export function useAppSettings(): AppSettings {
 /** Call once at startup so saved text size / motion apply before first paint. */
 export function installAppSettings() {
   apply(current);
+  // Rust changes some itself (agents it finds on this computer).
+  if (openedSettings()) void listen<AppSettings>("settings-changed", ({ payload }) => pending === 0 && show(payload));
 }

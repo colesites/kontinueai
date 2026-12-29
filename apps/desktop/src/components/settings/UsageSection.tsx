@@ -3,6 +3,7 @@
 
 import { CREDIT_PACKS, creditPackMicros } from "@repo/ai/lib/kode-usage";
 import { getKodeModelById, KODE_MODEL_ID } from "@repo/ai/lib/kode";
+import { WEB_CAPABILITY_INFO } from "@repo/core/web-research";
 import { useMutation, useQuery } from "convex/react";
 import { AlertTriangle, ExternalLink, Loader2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
@@ -12,6 +13,7 @@ import { formatReset, PLAN_LABEL, UsageBar, usagePercent } from "@/components/us
 import { updateSettings } from "@/lib/app-settings";
 import { api, chatUsageApi } from "@/lib/convex-api";
 import { cn } from "@/lib/utils";
+import { webResearchApi } from "@/lib/web-research";
 import { AgentPlanUsage } from "./AgentPlanUsage";
 import { CreditCheckoutDialog } from "./CreditCheckoutDialog";
 import { Card, LinkButton, openExternal, PillButton, Row, Segmented } from "./settings-ui";
@@ -76,6 +78,7 @@ export function UsageSection() {
         {usage.relaxed.limit > 0 ? <Meter label="Kode 1.0 after a limit" detail="Its own weekly allowance" percent={usagePercent(usage.relaxed.used, usage.relaxed.limit)} /> : null}
         <ChatMeters />
       </Card>
+      <WebResearchCard />
       <AgentPlanUsage />
       <Week history={history} />
       <Credits credits={usage.credits} />
@@ -122,6 +125,32 @@ function ChatMeters() {
   ]
     .filter((row) => row.limit > 0)
     .map((row) => <Meter key={row.label} label={row.label} detail={`${row.used.toLocaleString()} of ${row.limit.toLocaleString()} this month. ${resets}`} percent={usagePercent(row.used, row.limit)} />);
+}
+
+/** Web research this month, shared with the web app. */
+function WebResearchCard() {
+  const usage = useQuery(webResearchApi.webResearch.getUsage, {});
+  if (!usage?.configured) return null;
+  const rows = usage.capabilities.filter((item) => !item.disabled);
+  const missing = rows.filter((item) => !item.included);
+  return (
+    <Card title="Web research" action={<span className="text-label text-muted-foreground">{formatReset(usage.resetAt)}</span>}>
+      {rows
+        .filter((item) => item.included)
+        .map((item) => (
+          <Meter
+            key={item.id}
+            label={WEB_CAPABILITY_INFO[item.id].label}
+            detail={`${item.used.toLocaleString()} of ${item.limit.toLocaleString()} ${WEB_CAPABILITY_INFO[item.id].unit}, ${item.remaining.toLocaleString()} left`}
+            percent={usagePercent(item.used, item.limit)}
+          />
+        ))}
+      <p className="px-5 py-3 text-label text-muted-foreground">
+        Quick and web searches share {usage.searches.limit.toLocaleString()} a month, with {usage.searches.remaining.toLocaleString()} left.
+        {missing.length ? ` Higher plans add ${missing.map((item) => WEB_CAPABILITY_INFO[item.id].label.toLowerCase()).join(", ")}.` : ""}
+      </p>
+    </Card>
+  );
 }
 
 function Week({ history }: { history: History }) {

@@ -44,11 +44,11 @@ export type KodeToolDefinition = {
   };
 };
 
-type KodeChatUsageResponse = {
-  input_tokens?: number;
-  output_tokens?: number;
-  reasoning_tokens?: number;
-  total_tokens?: number;
+export type KodeChatUsageResponse = {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  reasoning_tokens?: number | null;
+  total_tokens?: number | null;
 };
 
 type KodeChatCommandResponse = {
@@ -194,7 +194,7 @@ export async function sendKodeChat({
   };
 }
 
-function toLanguageModelUsage(
+export function toLanguageModelUsage(
   usage: KodeChatUsageResponse | undefined,
 ): LanguageModelUsage | undefined {
   if (!usage) return undefined;

@@ -9,6 +9,7 @@
 // other agents through Kontinue's MCP server (`remember`, from the inbox).
 // Temporary chats neither read nor save. <KodeMemorySync/> keeps a cache of
 // the list here, so a turn's prompt never waits on the network.
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 import type { KodeExtraTool } from "@/lib/kode-agent";
 import type { ServerMemory } from "@/lib/convex-api";
@@ -104,7 +105,7 @@ export async function clearMemories(scope?: string) {
 export async function migrateLocalMemories() {
   let legacy: { text?: unknown; scope?: unknown; source?: unknown }[] = [];
   try {
-    legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? "[]");
+    legacy = JSON.parse(deviceStore.getItem(LEGACY_KEY) ?? "[]");
   } catch {
     // Unreadable: nothing to move.
   }
@@ -114,7 +115,7 @@ export async function migrateLocalMemories() {
     const scope = typeof item.scope === "string" ? item.scope : "global";
     await addMemory(item.text, scope, item.source === "kode" ? "kode" : "you").catch(() => {});
   }
-  localStorage.removeItem(LEGACY_KEY);
+  deviceStore.removeItem(LEGACY_KEY);
 }
 
 export function getMemories(): MemoryEntry[] {

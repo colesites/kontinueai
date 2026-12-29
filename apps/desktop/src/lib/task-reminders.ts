@@ -2,6 +2,7 @@
 // pushes reminders; this adds a macOS notification while Kontinue is running.
 // Mounted once in ViewLayout so it works from any screen.
 
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery } from "convex/react";
 import { useEffect } from "react";
@@ -19,7 +20,7 @@ const MAX_REMEMBERED = 400;
 
 function loadSent(): Record<string, number> {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<string, number>;
+    return JSON.parse(deviceStore.getItem(STORAGE_KEY) ?? "{}") as Record<string, number>;
   } catch {
     return {};
   }
@@ -30,7 +31,7 @@ function markSent(key: string, at: number) {
   sent[key] = at;
   const entries = Object.entries(sent).sort((a, b) => b[1] - a[1]).slice(0, MAX_REMEMBERED);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    deviceStore.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // Storage unavailable: worst case the reminder shows again next launch.
   }

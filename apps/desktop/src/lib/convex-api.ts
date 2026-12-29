@@ -32,8 +32,6 @@ type GetOrCreateUserArgs = {
   email: string;
   name?: string;
   imageUrl?: string;
-  subscriptionStatus?: string;
-  plan?: string;
 };
 
 export type HomeConvexChat = {
@@ -86,13 +84,15 @@ export type KodeConvexMessage = {
   createdAt: number;
   metadata?: {
     model?: string;
-    sources?: { title: string; url: string }[];
+    sources?: { title: string; url: string; snippet?: string }[];
+    research?: "search" | "deep" | "research";
     todos?: { title: string; description?: string; status: string }[];
   };
 };
 
 type KodeMessageMetadataArgs = {
-  sources?: { title: string; url: string }[];
+  sources?: { title: string; url: string; snippet?: string }[];
+  research?: "search" | "deep" | "research";
   todos?: { title: string; description?: string; status: string }[];
 };
 
@@ -244,6 +244,7 @@ type KodeConvexApi = {
         content: string;
         model?: string;
         createdAt?: number;
+        metadata?: Pick<NonNullable<KodeConvexMessage["metadata"]>, "sources" | "research">;
       }[]
     >;
     deleteMessagesAfter: FunctionReference<"mutation", "public", { messageId: string; inclusive?: boolean }, null>;

@@ -4,7 +4,7 @@
 
 import { homeDir } from "@tauri-apps/api/path";
 import { runKodeAgent } from "./kode-agent";
-import { cliToolStep, getProvider, parseCliModelId, runCliTurn } from "./kode-cli";
+import { getProvider, parseCliModelId, runCliTurn } from "./kode-cli";
 
 export type RunOnce = {
   modelId: string;
@@ -42,7 +42,7 @@ export async function runOnce({ modelId, root, prompt, system, onText, onActivit
       signal,
       onEvent: (event) => {
         if (event.type === "text") add(event.delta);
-        if (event.type === "toolStart") onActivity?.(cliToolStep(event, undefined).description);
+        if (event.type === "step" && event.step.state === "running") onActivity?.(event.step.description);
       },
     });
     if (result.stopped || signal?.aborted) throw new Error("Stopped.");

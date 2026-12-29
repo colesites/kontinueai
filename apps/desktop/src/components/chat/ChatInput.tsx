@@ -87,6 +87,10 @@ import { FILE_DRAG_TYPE, onAttachFile, onFocusMessageBox } from "@/lib/kode-pane
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { SlashPicker } from "./SlashPicker";
 import { keyText } from "@/lib/kode-keybindings";
+import { onFilesDropped } from "@/lib/file-drops";
+import { linkAt, splitLinks } from "@/lib/links";
+import { continueList } from "@/lib/list-continuation";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 // An attachment staged in the input: a file part (image or text) + extracted
 // text for text files (sent to the model as context; images go as image_url).
@@ -278,6 +282,8 @@ type ChatInputProps = {
   modelProvider?: string;
   webSearchEnabled?: boolean;
   onWebSearchToggle?: (enabled: boolean) => void;
+  /** Kontinue chat: the next message starts a research report. Absent where it isn't offered. */
+  deepResearch?: { enabled: boolean; note: string; onToggle: () => void };
   reasoningEnabled?: boolean;
   onReasoningToggle?: (enabled: boolean) => void;
   /** Kode: this chat's reasoning and context window (the strip in the model picker). */
@@ -392,7 +398,16 @@ function renderHighlightedTokens(
     }
     nodes.push(
       <span key={key} className="text-foreground">
-        {part}
+        {splitLinks(part).map((piece, index) =>
+          piece.url ? (
+            // biome-ignore lint/suspicious/noArrayIndexKey: pieces of one string, in order
+            <span key={index} className="link">
+              {piece.text}
+            </span>
+          ) : (
+            piece.text
+          ),
+        )}
       </span>,
     );
   }
@@ -426,6 +441,7 @@ export function ChatInput({
   modelProvider: _modelProvider,
   webSearchEnabled: controlledWebSearchEnabled,
   onWebSearchToggle,
+  deepResearch,
   reasoningEnabled: controlledReasoningEnabled,
   onReasoningToggle,
   chatReasoning,
@@ -709,7 +725,15 @@ export function ChatInput({
         refused.push(`${filename} is ${formatBytes(file.size)}; files can be up to ${formatBytes(MAX_ATTACHMENT_BYTES)}.`);
         continue;
       }
-      if (await looksLikeText(file)) {
+      let isText: boolean;
+      try {
+        isText = await looksLikeText(file);
+      } catch {
+        // A folder dragged in from Finder arrives as a file nobody can read.
+        refused.push(`${filename} couldn't be read. To point to a folder, type @ and its name.`);
+        continue;
+      }
+      if (isText) {
         // Text-like file: keep its text to send to the model as context.
         const text = await readAsText(file).catch(() => "");
         staged.push({
@@ -735,6 +759,21 @@ export function ChatInput({
     setAttachments((current) => [...current, ...staged]);
     setAttachError(refused.length ? refused.join(" ") : null);
   };
+  // Files let go anywhere else in the window come here too.
+  const latestFiles = useRef(addFiles);
+  latestFiles.current = addFiles;
+  useEffect(
+    () =>
+      onFilesDropped({
+        ready: () => isOnScreen(ref.current),
+        hover: setDropActive,
+        drop: (files) => {
+          void latestFiles.current(files);
+          ref.current?.focus();
+        },
+      }),
+    [],
+  );
 
   const resize = useCallback(() => {
     const el = ref.current;
@@ -1079,7 +1118,18 @@ export function ChatInput({
       if (sendOnEnter || e.metaKey || e.ctrlKey) {
         e.preventDefault();
         submit();
+        return;
       }
+    }
+    // A new line inside a list brings the next number or bullet.
+    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const edit = continueList(el.value, el.selectionStart, el.selectionEnd);
+      if (!edit) return;
+      e.preventDefault();
+      el.setSelectionRange(edit.from, edit.to);
+      // As if typed, so ⌘Z takes it back.
+      document.execCommand(edit.insert ? "insertText" : "delete", false, edit.insert);
+      el.setSelectionRange(edit.caret, edit.caret);
     }
   };
 
@@ -1132,7 +1182,7 @@ export function ChatInput({
             }}
           />
 
-          {tokens.length > 0 || (!canvasControls && annotations.length > 0) || webSearchEnabled || activeAgent ? (
+          {tokens.length > 0 || (!canvasControls && annotations.length > 0) || webSearchEnabled || deepResearch?.enabled || activeAgent ? (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {tokens.map((token) => (
                 <Chip key={token.id} title={token.description} label={`Remove ${tokenLabel(token)}`} onRemove={() => setTokens((current) => current.filter((t) => t.id !== token.id))}>
@@ -1169,6 +1219,12 @@ export function ChatInput({
                 <Chip label="Turn off web search" onRemove={toggleWebSearch}>
                   <Globe size={12} className="shrink-0" />
                   <span>Web search</span>
+                </Chip>
+              ) : null}
+              {deepResearch?.enabled ? (
+                <Chip label="Turn off deep research" onRemove={deepResearch.onToggle}>
+                  <Telescope size={12} className="shrink-0" />
+                  <span>Deep research</span>
                 </Chip>
               ) : null}
             </div>
@@ -1250,6 +1306,12 @@ export function ChatInput({
               }}
               // Clicks and arrow keys move the caret without an edit.
               onSelect={(e) => syncPickers(e.currentTarget.value, e.currentTarget.selectionStart)}
+              onClick={(e) => {
+                // ⌘-click opens the address under the pointer; a plain click edits it.
+                if (!e.metaKey && !e.ctrlKey) return;
+                const url = linkAt(value, e.currentTarget.selectionStart);
+                if (url) void openUrl(url).catch(() => {});
+              }}
               onKeyDown={handleKeyDown}
               placeholder={placeholder}
               aria-label="Message"
@@ -1337,6 +1399,13 @@ export function ChatInput({
                           <span className="flex-1">Web search</span>
                           {webSearchEnabled ? <Check size={13} /> : null}
                         </DropdownMenuItem>
+                        {deepResearch ? (
+                          <DropdownMenuItem onClick={deepResearch.onToggle}>
+                            <Telescope size={14} strokeWidth={1.5} />
+                            <span className="flex-1">Deep research</span>
+                            {deepResearch.enabled ? <Check size={13} /> : <span className="tnum text-label text-faint">{deepResearch.note}</span>}
+                          </DropdownMenuItem>
+                        ) : null}
                         <DropdownMenuSub>
                           <DropdownMenuSubTrigger>
                             <Bot size={14} strokeWidth={1.5} />

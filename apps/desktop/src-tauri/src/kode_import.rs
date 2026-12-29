@@ -460,7 +460,7 @@ pub(crate) fn looks_like_secret(value: &str) -> bool {
     (has_digit && has_letter && value.len() >= 10) || value.len() >= 24
 }
 
-fn redact_text(input: &str) -> (String, u32) {
+pub fn redact_text(input: &str) -> (String, u32) {
     let mut output = input.to_string();
     let mut count = 0u32;
     for pattern in secret_patterns() {

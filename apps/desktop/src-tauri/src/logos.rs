@@ -184,39 +184,72 @@ pub async fn kode_publisher_logo(app: tauri::AppHandle, owner: String) -> Result
         return Ok(None);
     }
     let folder = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("logos");
-    let file = folder.join(owner.to_lowercase());
-    let saved = std::fs::read(&file).ok();
-    let fresh = std::fs::metadata(&file)
+    let picture = kept(&folder.join(owner.to_lowercase()), format!("https://github.com/{owner}.png?size=96")).await?;
+    Ok(picture.and_then(|bytes| data_url(&bytes)))
+}
+
+/// The same picture as it is in its file.
+#[cfg(feature = "native")]
+pub async fn publisher_picture(app: tauri::AppHandle, owner: String) -> Result<Option<Vec<u8>>, String> {
+    use tauri::Manager;
+    if !is_account(&owner) {
+        return Ok(None);
+    }
+    let folder = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("logos");
+    kept(&folder.join(owner.to_lowercase()), format!("https://github.com/{owner}.png?size=96")).await
+}
+
+/// The mark of a lab or an agent that the app doesn't bring itself: from
+/// models.dev by its name, or from the ACP Registry by its address.
+#[cfg(feature = "native")]
+pub async fn agent_logo(app: tauri::AppHandle, name: String) -> Option<Vec<u8>> {
+    use tauri::Manager;
+    let from = agent_logo_url(&name)?;
+    let folder = app.path().app_cache_dir().ok()?.join("logos");
+    let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    kept(&folder.join(format!("mark-{file}.svg")), from).await.ok().flatten().filter(|bytes| mime(bytes) == Some("image/svg+xml"))
+}
+
+#[cfg(feature = "native")]
+fn agent_logo_url(name: &str) -> Option<String> {
+    if name.starts_with("https://cdn.agentclientprotocol.com/") && name.len() < 200 {
+        return Some(name.into());
+    }
+    let plain = !name.is_empty() && name.len() < 40 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    plain.then(|| format!("https://models.dev/logos/{name}.svg"))
+}
+
+/// A picture from the web, kept in a file for two weeks.
+async fn kept(file: &Path, url: String) -> Result<Option<Vec<u8>>, String> {
+    let saved = std::fs::read(file).ok();
+    let fresh = std::fs::metadata(file)
         .and_then(|meta| meta.modified())
         .is_ok_and(|at| SystemTime::now().duration_since(at).unwrap_or_default() < PUBLISHER_FRESH);
-    if let (Some(bytes), true) = (&saved, fresh) {
-        return Ok(data_url(bytes));
+    if saved.is_some() && fresh {
+        return Ok(saved);
     }
-    match download_logo(&owner).await {
+    match download_logo(url).await {
         Ok(Some(bytes)) => {
-            let _ = std::fs::create_dir_all(&folder);
-            let _ = std::fs::write(&file, &bytes);
-            Ok(data_url(&bytes))
+            if let Some(folder) = file.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::write(file, &bytes);
+            Ok(Some(bytes))
         }
         Ok(None) => Ok(None),
         // Offline: an old picture is better than none.
-        Err(error) => saved.and_then(|bytes| data_url(&bytes)).map(Some).ok_or(error),
+        Err(error) => saved.map(Some).ok_or(error),
     }
 }
 
-async fn download_logo(owner: &str) -> Result<Option<Vec<u8>>, String> {
+async fn download_logo(url: String) -> Result<Option<Vec<u8>>, String> {
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
-    let response = client
-        .get(format!("https://github.com/{owner}.png?size=96"))
-        .header("User-Agent", "Kontinue")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let response = client.get(url).header("User-Agent", "Kontinue").send().await.map_err(|e| e.to_string())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !response.status().is_success() {
-        return Err(format!("GitHub answered {}", response.status()));
+        return Err(format!("The logo's server answered {}", response.status()));
     }
     let bytes = response.bytes().await.map_err(|e| e.to_string())?;
     Ok((bytes.len() as u64 <= MAX_BYTES && mime(&bytes).is_some()).then(|| bytes.to_vec()))
@@ -245,6 +278,16 @@ mod tests {
         bytes.extend(height.to_be_bytes());
         bytes.push(mark);
         bytes
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn an_agents_mark_comes_only_from_the_two_places_known() {
+        assert_eq!(agent_logo_url("opencode").as_deref(), Some("https://models.dev/logos/opencode.svg"));
+        assert!(agent_logo_url("https://cdn.agentclientprotocol.com/registry/v1/latest/goose.svg").is_some());
+        for wrong in ["", "../a", "a b", "https://example.com/a.svg", "http://cdn.agentclientprotocol.com/a.svg"] {
+            assert_eq!(agent_logo_url(wrong), None, "{wrong}");
+        }
     }
 
     #[test]
@@ -300,9 +343,9 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn publisher_logo() {
-        let logo = download_logo("stripe").await.unwrap().unwrap();
+        let logo = download_logo("stripe".into()).await.unwrap().unwrap();
         assert!(mime(&logo).unwrap().starts_with("image/"));
-        assert_eq!(download_logo("explorium-ai").await, Ok(None));
+        assert_eq!(download_logo("explorium-ai".into()).await, Ok(None));
     }
 
     /// KONTINUE_ICON_PROJECTS=/a:/b cargo test real_projects -- --ignored --nocapture

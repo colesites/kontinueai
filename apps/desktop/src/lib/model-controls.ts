@@ -13,6 +13,7 @@
 // Any model whose name already says its level ("… High", "… Thinking") gets no
 // separate reasoning setting either. Windows the agents report are remembered
 // per model, so the meter is right from the next chat on.
+import { deviceStore } from "@/lib/device-store";
 import {
   getKodeModelById,
   KODE_MODELS,
@@ -60,7 +61,7 @@ export type ModelControls = {
 const WINDOWS_KEY = "kontinue.kode.model-windows";
 let reported: Record<string, number> = (() => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(WINDOWS_KEY) ?? "{}") as Record<string, unknown>;
+    const parsed = JSON.parse(deviceStore.getItem(WINDOWS_KEY) ?? "{}") as Record<string, unknown>;
     return Object.fromEntries(
       Object.entries(parsed).filter((e): e is [string, number] => typeof e[1] === "number" && e[1] > 0),
     );
@@ -73,7 +74,7 @@ export function rememberModelWindow(modelId: string, window: number) {
   if (!Number.isFinite(window) || window <= 0 || reported[modelId] === window) return;
   reported = { ...reported, [modelId]: window };
   try {
-    localStorage.setItem(WINDOWS_KEY, JSON.stringify(reported));
+    deviceStore.setItem(WINDOWS_KEY, JSON.stringify(reported));
   } catch {
     // Kept for this session only.
   }
@@ -89,7 +90,7 @@ const asEfforts = (levels: unknown): KodeEffort[] =>
   Array.isArray(levels) ? ALL_EFFORTS.filter((e) => levels.includes(e)) : [];
 let agentEfforts: Record<string, KodeEffort[]> = (() => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(EFFORTS_KEY) ?? "{}") as Record<string, unknown>;
+    const parsed = JSON.parse(deviceStore.getItem(EFFORTS_KEY) ?? "{}") as Record<string, unknown>;
     return Object.fromEntries(
       Object.entries(parsed)
         .map(([k, v]) => [k, asEfforts(v)] as const)
@@ -112,7 +113,7 @@ export function rememberModelEfforts(modelId: string, levels: string[]) {
   if (keys.every((k) => agentEfforts[k]?.join() === efforts.join())) return;
   agentEfforts = { ...agentEfforts, ...Object.fromEntries(keys.map((k) => [k, efforts])) };
   try {
-    localStorage.setItem(EFFORTS_KEY, JSON.stringify(agentEfforts));
+    deviceStore.setItem(EFFORTS_KEY, JSON.stringify(agentEfforts));
   } catch {
     // Kept for this session only.
   }

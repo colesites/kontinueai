@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { addWorktree } from "@/lib/kode-branches";
 import { ChevronDown, Folder, GitBranch, Loader2, Plus, X } from "lucide-react";
-import { BranchPicker, useBranches } from "@/components/kode/BranchPicker";
+import { BranchPicker } from "@/components/kode/BranchPicker";
+import { useBranches } from "@/lib/git-branches";
 import { getEnvironment, saveEnvironment, type EnvVariable } from "@/lib/kode-environments";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { Dialog, DialogBody, DialogContent, DialogFooter, fieldClassName } from "@/components/ui/dialog";

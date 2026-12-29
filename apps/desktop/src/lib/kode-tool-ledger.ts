@@ -4,8 +4,9 @@
 // result came back: files may have changed), so it checks before re-running
 // instead of blindly repeating them.
 //
-// Kept per chat in localStorage, cleared when a later turn finishes normally.
+// Kept per chat in the device store, cleared when a later turn finishes normally.
 
+import { deviceStore } from "@/lib/device-store";
 import type { KodeToolStep } from "./kode-agent";
 
 export type ToolOutcome = "completed" | "failed" | "unknown" | "not_run";
@@ -52,7 +53,7 @@ export function ledgerFromSteps(steps: KodeToolStep[]): LedgerStep[] {
 
 function load(): Record<string, InterruptedTurn> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, InterruptedTurn>;
+    return JSON.parse(deviceStore.getItem(KEY) ?? "{}") as Record<string, InterruptedTurn>;
   } catch {
     return {};
   }
@@ -60,7 +61,7 @@ function load(): Record<string, InterruptedTurn> {
 
 function save(store: Record<string, InterruptedTurn>) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(store));
+    deviceStore.setItem(KEY, JSON.stringify(store));
   } catch {
     // Storage unavailable: the note is just skipped.
   }

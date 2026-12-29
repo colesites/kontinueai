@@ -1,6 +1,7 @@
 // Design: an agent draws screens, you change them by chat or by hand, and the
 // coding agent gets the exact result.
 
+import { deviceStore } from "@/lib/device-store";
 import { withoutWorktrees } from "@/lib/kode-worktree-home";
 import { ArrowLeft, Frame as FrameIcon, Hammer, Hand, MoreHorizontal, MousePointer2, Plus, Redo2, Square, Trash2, Type, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -30,9 +31,9 @@ const IDLE: ChatState = { running: false, activity: "", error: null };
 const confirmDelete = (name: string) => confirm({ title: `Delete ${name}?`, body: "Every screen in it goes too. This can't be undone.", action: "Delete", danger: true });
 
 function useDesignModel() {
-  const [modelId, setModelId] = useState(() => localStorage.getItem(MODEL_KEY) ?? getSettings().defaultKodeModel ?? KODE_MODEL_ID);
+  const [modelId, setModelId] = useState(() => deviceStore.getItem(MODEL_KEY) ?? getSettings().defaultKodeModel ?? KODE_MODEL_ID);
   const choose = (id: string) => {
-    localStorage.setItem(MODEL_KEY, id);
+    deviceStore.setItem(MODEL_KEY, id);
     setModelId(id);
   };
   return [modelId, choose] as const;

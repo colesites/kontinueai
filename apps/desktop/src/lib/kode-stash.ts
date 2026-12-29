@@ -1,6 +1,7 @@
 // Stashed composer drafts: ⌘S puts the current draft aside so you can drop it
 // into another chat later. Shared by every chat, kept across restarts.
 
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 
 export type StashedDraft = { id: string; text: string; createdAt: number };
@@ -14,7 +15,7 @@ const listeners = new Set<() => void>();
 
 function load(): StashedDraft[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStore.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as StashedDraft[]) : [];
     return Array.isArray(parsed) && parsed.length ? parsed : EMPTY;
   } catch {
@@ -25,8 +26,8 @@ function load(): StashedDraft[] {
 function commit(next: StashedDraft[]) {
   items = next.length ? next : EMPTY;
   try {
-    if (items.length) localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    else localStorage.removeItem(STORAGE_KEY);
+    if (items.length) deviceStore.setItem(STORAGE_KEY, JSON.stringify(items));
+    else deviceStore.removeItem(STORAGE_KEY);
   } catch {
     // Storage blocked: keep the stash for this session only.
   }

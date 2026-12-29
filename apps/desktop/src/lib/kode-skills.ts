@@ -10,18 +10,13 @@
 //   project-level (relative to the open project) — .agents/skills, .claude/skills, .kode/skills
 //   user-level (home directory)                 — ~/.agents/skills, ~/.claude/skills, ~/.kontinue/skills
 
+import { deviceStore } from "@/lib/device-store";
 import { invoke } from "@tauri-apps/api/core";
 import { parseSkillMarkdown, validateSkill, type Skill } from "@repo/ai/lib/skills/schema";
 
 const PROJECT_SKILL_DIRS = [".agents/skills", ".claude/skills", ".kode/skills"];
 
 export type SkillScope = "user" | "project";
-
-export type RepoProfile = {
-  framework?: string | null;
-  packageManager?: string | null;
-  tags?: string[];
-};
 
 export type KodeSkill = Skill & {
   /** Where the skill lives (a directory path or a user skills root). */
@@ -146,27 +141,18 @@ const DISABLED_KEY = "kode.disabledSkills.v1";
 
 export function getDisabledSkills(): string[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DISABLED_KEY) ?? "[]");
+    const parsed = JSON.parse(deviceStore.getItem(DISABLED_KEY) ?? "[]");
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
   }
 }
 
-export function isSkillDisabled(name: string): boolean {
-  return getDisabledSkills().includes(name);
-}
-
 export function setSkillDisabled(name: string, disabled: boolean): void {
   const set = new Set(getDisabledSkills());
   if (disabled) set.add(name);
   else set.delete(name);
-  localStorage.setItem(DISABLED_KEY, JSON.stringify([...set]));
-}
-
-/** Skills the agent is allowed to load (disabled ones are hidden from context). */
-export function enabledSkills(skills: KodeSkill[]): KodeSkill[] {
-  return skills.filter((skill) => !isSkillDisabled(skill.name));
+  deviceStore.setItem(DISABLED_KEY, JSON.stringify([...set]));
 }
 
 // ─── Active-skill preservation (survives model switches and restarts) ───────
@@ -176,7 +162,7 @@ const ACTIVE_KEY = (chatId: string) => `kode.activeSkills.${chatId}`;
 /** Skill names that have been loaded/invoked for a chat. */
 export function getActiveSkills(chatId: string): string[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(ACTIVE_KEY(chatId)) ?? "[]");
+    const parsed = JSON.parse(deviceStore.getItem(ACTIVE_KEY(chatId)) ?? "[]");
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
@@ -186,7 +172,7 @@ export function getActiveSkills(chatId: string): string[] {
 /** Record the union of previously-active and newly-loaded skills, capped. */
 export function setActiveSkills(chatId: string, names: string[]): void {
   const merged = [...new Set([...getActiveSkills(chatId), ...names])].slice(0, 8);
-  localStorage.setItem(ACTIVE_KEY(chatId), JSON.stringify(merged));
+  deviceStore.setItem(ACTIVE_KEY(chatId), JSON.stringify(merged));
 }
 
 // ─── Create / delete user skills ───────────────────────────────────────────
@@ -231,28 +217,4 @@ function parseEntry(raw: string, source: string, dir: string, scope: SkillScope)
     console.warn(`[skills] failed to parse ${dir}: ${String(error)}`);
     return null;
   }
-}
-
-/** Short one-line summary of the repo for the system prompt. */
-export function buildRepoContext(repo: RepoProfile): string {
-  const parts: string[] = [];
-  if (repo.framework) parts.push(`framework: ${repo.framework}`);
-  if (repo.packageManager) parts.push(`package manager: ${repo.packageManager}`);
-  if (repo.tags?.length) parts.push(`tech: ${repo.tags.join(", ")}`);
-  if (parts.length === 0) return "";
-  return `\n\nPROJECT CONTEXT — ${parts.join("; ")}. Prefer these conventions and the project's existing package manager.`;
-}
-
-/**
- * Repo summary + the skills index for the system prompt. Only names and
- * descriptions go in; the model loads full skills with `load_skill`.
- */
-export function buildKodeSkillsContext(repo: RepoProfile, skills: KodeSkill[]): string {
-  const index = skills
-    .map((skill) => `- ${skill.name} (${skill.scope}): ${skill.description}`)
-    .join("\n");
-  const skillsBlock = skills.length
-    ? `\n\nSKILLS — expert guides you can load with load_skill(name). Load the ones that fit the task before you start; skip the rest. Follow a loaded skill over generic advice.\n${index}`
-    : "";
-  return `${buildRepoContext(repo)}${skillsBlock}`;
 }

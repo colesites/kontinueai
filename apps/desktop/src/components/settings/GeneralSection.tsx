@@ -14,7 +14,7 @@ import { cliPickerModels, useCliStore } from "@/lib/kode-cli";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { usePlanTier } from "@/hooks/use-plan-tier";
 import { Card, openExternal, PillButton, Row, Segmented, Select, Tag, TextField } from "./settings-ui";
-import { NOTIFICATION_SOUNDS, playSound } from "@/lib/kode-notify";
+import { playSound, useSounds } from "@/lib/kode-notify";
 import { ALPHA_NOTE } from "@/components/ui/alpha-badge";
 import { keyText } from "@/lib/kode-keybindings";
 import { isMac, thisComputer } from "@/lib/platform";
@@ -207,6 +207,7 @@ export function NewThreadsCard() {
 /** Settings → Notifications. */
 export function NotificationsSection() {
   const settings = useAppSettings();
+  const sounds = useSounds();
   return (
     <>
       <Card title="Threads">
@@ -224,15 +225,15 @@ export function NotificationsSection() {
             onChange={(value) => updateSettings({ threadNotifications: value })}
           />
         </Row>
-        {/* These are macOS alert sounds; other systems play their own. */}
-        {isMac ? (
+        {/* The system's own alert sounds. Some Linux desktops have none. */}
+        {sounds.length ? (
           <Row label="Sound" description="Play a sound when a thread finishes, fails or needs you, even with alerts off.">
             {settings.notificationSound ? (
               <>
                 <Select
                   value={settings.notificationSoundName}
                   minWidth={120}
-                  options={NOTIFICATION_SOUNDS.map((name) => ({ value: name, label: name }))}
+                  options={sounds.map((name) => ({ value: name, label: name }))}
                   onChange={(value) => {
                     updateSettings({ notificationSoundName: value });
                     playSound(value);

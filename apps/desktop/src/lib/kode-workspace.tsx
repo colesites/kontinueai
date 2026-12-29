@@ -1,3 +1,4 @@
+import { deviceStore } from "@/lib/device-store";
 import { type PluginsTabId, setPluginsTab } from "./plugins-tab";
 import { mergeWorkspaces, readSharedWorkspace, writeSharedWorkspace } from "./kode-shared-workspace";
 import { quickTitle } from "@/lib/kode-chat-title";
@@ -39,7 +40,7 @@ export type KodeFolder = { id: string; name: string; path: string };
 
 function loadJSON<T>(key: string, fallback: T): T {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = deviceStore.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -101,7 +102,7 @@ const ALL_TABS: readonly string[] = ["kode", "notifications", "automations", "pl
 
 function lastTab(): KodeTab {
   try {
-    const saved = window.localStorage.getItem(LAST_TAB_KEY);
+    const saved = deviceStore.getItem(LAST_TAB_KEY);
     return saved && ALL_TABS.includes(saved) ? (saved as KodeTab) : "kode";
   } catch {
     return "kode";
@@ -197,6 +198,8 @@ type KodeWorkspaceContextValue = {
   folders: { id: string; name: string; path: string }[];
   /** Kode chats (independent of the active tab). */
   kodeChats: KodeChat[];
+  /** False until your account's Kode threads have arrived: `kodeChats` is empty, not known to be. */
+  kodeChatsLoaded: boolean;
   /** A message in a Kode chat, whatever screen is open. */
   addKodeMessageRecord: KodeWorkspaceContextValue["addMessageRecord"];
   addMessageRecord: (input: {
@@ -205,7 +208,9 @@ type KodeWorkspaceContextValue = {
     content: string;
     model?: string;
     tokens?: number;
-    sources?: { title: string; url: string }[];
+    sources?: { title: string; url: string; snippet?: string }[];
+    /** Home: how the answer was looked up on the web. */
+    research?: "search" | "deep" | "research";
     todos?: { title: string; description?: string; status: string }[];
   }) => Promise<string>;
   togglePinChat: (chatId: string, pinned: boolean) => Promise<void>;
@@ -236,7 +241,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
     setTab(tab);
     setIsSettingsOpen(false);
     try {
-      window.localStorage.setItem(LAST_TAB_KEY, tab);
+      deviceStore.setItem(LAST_TAB_KEY, tab);
     } catch {
       // It opens on Kode next time.
     }
@@ -343,9 +348,9 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
     void readSharedWorkspace().then((shared) => {
       if (cancelled) return;
       const local = { folders: foldersRef.current, chatFolder: chatFolderRef.current };
-      const migrated = window.localStorage.getItem(SHARED_MIGRATED_KEY) === "1";
+      const migrated = deviceStore.getItem(SHARED_MIGRATED_KEY) === "1";
       const next = shared ? (migrated ? mergeWorkspaces(shared, { folders: [], chatFolder: {} }) : mergeWorkspaces(shared, local)) : local;
-      window.localStorage.setItem(SHARED_MIGRATED_KEY, "1");
+      deviceStore.setItem(SHARED_MIGRATED_KEY, "1");
       sharedLoaded.current = true;
       setFolders(next.folders);
       setChatFolder(next.chatFolder);
@@ -360,10 +365,10 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
   }, [folders, chatFolder]);
 
   useEffect(() => {
-    window.localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders));
+    deviceStore.setItem(FOLDERS_KEY, JSON.stringify(folders));
   }, [folders]);
   useEffect(() => {
-    window.localStorage.setItem(CHAT_FOLDER_KEY, JSON.stringify(chatFolder));
+    deviceStore.setItem(CHAT_FOLDER_KEY, JSON.stringify(chatFolder));
   }, [chatFolder]);
 
   // Projects list: Home tab (and Canvas) shows Convex projects, Kode tab shows local imported folders
@@ -663,8 +668,8 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
   const addMessageRecord = useCallback<KodeWorkspaceContextValue["addMessageRecord"]>(
     async (input) => {
       if (inCode) return await addKodeMessageRecord(input);
-      const { chatId, role, content, model, sources, todos } = input;
-      return await addHomeMessage({ chatId: chatId as any, role, content, model, sources, todos });
+      const { chatId, role, content, model, sources, research, todos } = input;
+      return await addHomeMessage({ chatId: chatId as any, role, content, model, sources, research, todos });
     },
     [inCode, addHomeMessage, addKodeMessageRecord],
   );
@@ -799,6 +804,7 @@ export function KodeWorkspaceProvider({ children }: { children: ReactNode }) {
       assignChatsToFolder,
       folders,
       kodeChats,
+      kodeChatsLoaded: convexKodeChats !== undefined,
       addMessageRecord,
       addKodeMessageRecord,
       togglePinChat,

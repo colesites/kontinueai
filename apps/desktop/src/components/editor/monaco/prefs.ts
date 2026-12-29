@@ -1,5 +1,6 @@
 // Editor view preferences shared by every open editor (kept per device).
 
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 
 export type EditorPrefs = {
@@ -19,7 +20,7 @@ const DEFAULTS: EditorPrefs = { fontSize: 12.5, wordWrap: false, minimap: true, 
 
 function load(): EditorPrefs {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = deviceStore.getItem(KEY);
     return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<EditorPrefs>) } : DEFAULTS;
   } catch {
     return DEFAULTS;
@@ -37,7 +38,7 @@ export function setEditorPref<K extends keyof EditorPrefs>(key: K, value: Editor
   if (prefs[key] === value) return;
   prefs = { ...prefs, [key]: value };
   try {
-    localStorage.setItem(KEY, JSON.stringify(prefs));
+    deviceStore.setItem(KEY, JSON.stringify(prefs));
   } catch {
     // Applies for this session only.
   }

@@ -7,7 +7,7 @@ import { BotFace } from "@/components/kode/BotFace";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { updateSettings, useAppSettings } from "@/lib/app-settings";
 import { useActivity, useAttention } from "@/lib/kode-attention";
-import { useAutomations, useRunAutomation } from "@/lib/kode-automations";
+import { useAutomations, runAutomation } from "@/lib/kode-automations";
 import { type Bot, botLine, useBots, useBotThreads } from "@/lib/kode-bots";
 import { formatResetTime } from "@/lib/kode-limits";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
@@ -22,7 +22,6 @@ function BotRow({ bot }: { bot: Bot }) {
   const attention = useAttention()(bot.chatId ?? "");
   const activity = useActivity(bot.chatId ?? "");
   const work = useAutomations().filter((item) => item.botId === bot.id);
-  const run = useRunAutomation();
   const [menuOpen, setMenuOpen] = useState(false);
   const retire = useRetireBot();
   const chat = kodeChats.find((item) => item.id === bot.chatId);
@@ -56,7 +55,7 @@ function BotRow({ bot }: { bot: Bot }) {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={4} className="w-52">
           {work.map((item) => (
-            <DropdownMenuItem key={item.id} onSelect={() => void run(item)}>
+            <DropdownMenuItem key={item.id} onSelect={() => void runAutomation(item)}>
               <Play />
               <span className="truncate">Run {item.name} now</span>
             </DropdownMenuItem>

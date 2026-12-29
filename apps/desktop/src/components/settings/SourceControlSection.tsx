@@ -131,7 +131,7 @@ export function SourceControlSection({ onClose }: { onClose: () => void }) {
 }
 
 function ReviewCard() {
-  const { autoReview } = useAppSettings();
+  const { autoReview, autoReviewCommits, autoFixCritical, reviewDoubleCheck, reviewSecondModelId } = useAppSettings();
   const { models, modelId } = useReviewModel();
   const plan = toPlan(usePlanTier());
   return (
@@ -139,9 +139,25 @@ function ReviewCard() {
       <Row label="Review with" description="The agent that reads your changes when you press Review.">
         <ModelPickerPopover models={models} selectedModelId={modelId} onSelectModel={(model) => updateSettings({ reviewModelId: model.id })} align="end" kodePlan={plan} />
       </Row>
+      <Row label="Double-check findings" description="A second pass tries to prove each finding wrong, and drops the ones it can. Fewer false alarms, about twice the usage.">
+        <Switch checked={reviewDoubleCheck} onCheckedChange={(checked) => updateSettings({ reviewDoubleCheck: checked })} />
+      </Row>
+      {reviewDoubleCheck ? (
+        <Row label="Double-check with" description="Another company's model catches more, because it doesn't share the reviewer's blind spots.">
+          <ModelPickerPopover models={models} selectedModelId={reviewSecondModelId && models.some((model) => model.id === reviewSecondModelId) ? reviewSecondModelId : modelId} onSelectModel={(model) => updateSettings({ reviewSecondModelId: model.id })} align="end" kodePlan={plan} />
+        </Row>
+      ) : null}
       <Row label="Review finished threads" description="Starts a review whenever a thread that changed files is done. It counts toward that agent's usage.">
         <Switch checked={autoReview} onCheckedChange={(checked) => updateSettings({ autoReview: checked })} />
       </Row>
+      <Row label="Review each commit" description="Yours and an agent's, in the project that is open.">
+        <Switch checked={autoReviewCommits} onCheckedChange={(checked) => updateSettings({ autoReviewCommits: checked })} />
+      </Row>
+      {autoReview || autoReviewCommits ? (
+        <Row label="Fix critical findings" description="Sends them to an agent right after those reviews. It asks before editing if its thread is set to ask.">
+          <Switch checked={autoFixCritical} onCheckedChange={(checked) => updateSettings({ autoFixCritical: checked })} />
+        </Row>
+      ) : null}
     </Card>
   );
 }

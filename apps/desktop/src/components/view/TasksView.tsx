@@ -1,6 +1,7 @@
 // Tasks: pull requests and issues from your projects, and your own tasks.
 // Any of them can start a thread that works on it.
 
+import { deviceStore } from "@/lib/device-store";
 import { withoutWorktrees } from "@/lib/kode-worktree-home";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, ChevronDown, CircleDot, FolderGit2, GitPullRequest, GitPullRequestDraft, Loader2, Plus, RefreshCw, Search } from "lucide-react";
@@ -263,7 +264,7 @@ function ProjectSelect({ projects, value, onChange, all }: { projects: Project[]
 }
 
 function savedTab(): Tab {
-  const saved = localStorage.getItem(TAB_KEY);
+  const saved = deviceStore.getItem(TAB_KEY);
   return saved === "issues" || saved === "mine" ? saved : "prs";
 }
 
@@ -315,7 +316,7 @@ export default function TasksView() {
 
   const show = (next: Tab) => {
     setTab(next);
-    localStorage.setItem(TAB_KEY, next);
+    deviceStore.setItem(TAB_KEY, next);
   };
   const start = (project: Project, text: string) => {
     newChat(project.id);

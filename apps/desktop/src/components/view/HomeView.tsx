@@ -1,15 +1,16 @@
 import { useUser } from "@clerk/clerk-react";
 import { AVAILABLE_MODELS, getDefaultModel, type ModelOption } from "@repo/ai/lib/models";
 import { useConvexAuth, useConvexConnectionState, useMutation, useQuery } from "convex/react";
-import { ArrowDownToLine, ChevronDown, Copy, Pencil, Pin, PinOff, Share, Trash2 } from "lucide-react";
+import { ArrowDownToLine, ChevronDown, Copy, Pencil, Pin, PinOff, Share, Trash2, X } from "lucide-react";
 import { useFollowBottom } from "@/hooks/use-follow-bottom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Shimmer } from "@/components/ai-elements/shimmer";
-import { replaceDraft } from "@/lib/kode-drafts";
+import { replaceDraft, setDraft } from "@/lib/kode-drafts";
 import { formatElapsed } from "@/lib/kode-attention";
 import { ChatInput, type StagedAttachment } from "@/components/chat/ChatInput";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import { type ChatTurn, DesktopChatTurnNavigator } from "@/components/chat/DesktopChatTurnNavigator";
+import { ResearchRunCard } from "@/components/chat/ResearchInfo";
 import { ScrollJumpControls } from "@/components/chat/ScrollJumpControls";
 import { ShareModal } from "@/components/chat/ShareModal";
 import { ViewHeader } from "@/components/layout/ViewHeader";
@@ -26,6 +27,7 @@ import { type KodeChatMessage, type KodeContentPart, sendKodeChat } from "@/lib/
 import { useKodeWorkspace } from "@/lib/kode-workspace";
 import { createDeltaBatcher, createRunSlot, useRunSlot } from "@/lib/kode-run-state";
 import { useReasoningPreference } from "@/lib/use-reasoning-preference";
+import { searchWeb, startResearch, webResearchApi } from "@/lib/web-research";
 import { readOfflineValue, writeOfflineValue } from "@/lib/offline-state";
 
 const DESKTOP_MODELS: ModelOption[] = AVAILABLE_MODELS.filter((m) => {
@@ -40,8 +42,10 @@ function renderMessageContent(content: string | KodeContentPart[] | null): strin
   return content.map((part) => (part.type === "text" && "text" in part ? part.text : "")).join("\n");
 }
 
+const SEARCHING = "Searching the web";
+
 // Home replies in flight, by chat (see kode-run-state.ts).
-const homeRunsSlot = createRunSlot<Record<string, { content: string; reasoning?: string }>>({});
+const homeRunsSlot = createRunSlot<Record<string, { content: string; reasoning?: string; activity?: string }>>({});
 
 export default function HomeView() {
   const { chats, activeChatId, selectChat, createChatRecord, addMessageRecord, togglePinChat, deleteChat, renameChat, openSettings } = useKodeWorkspace();
@@ -83,6 +87,13 @@ export default function HomeView() {
   const isHomeChat = Boolean(activeChatId && chats.some((c) => c.id === activeChatId));
 
   const messagesQuery = useQuery(api.messages.getMessages, isHomeChat && activeChatId ? { chatId: activeChatId } : "skip");
+  // Web search stays on until you turn it off. Deep research is for one message.
+  const [webSearch, setWebSearch] = useState(false);
+  const [deepResearch, setDeepResearch] = useState(false);
+  const [startingResearch, setStartingResearch] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const researchUsage = useQuery(webResearchApi.webResearch.getUsage, {});
+  const researchRun = useQuery(webResearchApi.webResearchRuns.forChat, isHomeChat && activeChatId ? { chatId: activeChatId } : "skip");
   const { isAuthenticated } = useConvexAuth();
   const { isWebSocketConnected } = useConvexConnectionState();
   const [lastMessages, setLastMessages] = useState<{ chatId: string; messages: NonNullable<typeof messagesQuery> } | null>(null);
@@ -101,6 +112,7 @@ export default function HomeView() {
       content: m.content,
       createdAt: m.createdAt as number | undefined,
       reasoning: undefined as string | undefined,
+      research: m.metadata?.sources?.length ? { kind: m.metadata.research ?? ("search" as const), sources: m.metadata.sources } : undefined,
     }));
     if (inFlightAssistant) {
       return [
@@ -111,6 +123,7 @@ export default function HomeView() {
           content: inFlightAssistant.content,
           createdAt: undefined,
           reasoning: inFlightAssistant.reasoning,
+          research: undefined,
         },
       ];
     }
@@ -195,9 +208,11 @@ export default function HomeView() {
     void navigator.clipboard.writeText(md);
   };
 
-  const handleSend = async (text: string, _modelId?: string, attachments?: StagedAttachment[], _webSearchEnabled?: boolean, sendReasoningEnabled?: boolean, historyOverride?: KodeChatMessage[]) => {
+  const handleSend = async (text: string, _modelId?: string, attachments?: StagedAttachment[], webSearchEnabled?: boolean, sendReasoningEnabled?: boolean, historyOverride?: KodeChatMessage[]) => {
     const promptText = text.trim();
     if (!promptText || streaming) return;
+    setNotice(null);
+    if (deepResearch && !historyOverride) return await handleResearch(promptText, attachments);
 
     let chatId = activeChatId;
     if (!chatId) {
@@ -212,14 +227,17 @@ export default function HomeView() {
     const messagesPayload: KodeChatMessage[] = [...(historyOverride ?? displayMessages), userMsg];
 
     const runChatId = chatId;
-    const setRun = (next: { content: string; reasoning?: string } | null) =>
+    const setRun = (next: { content: string; reasoning?: string; activity?: string } | null) =>
       setHomeRuns((current) => {
         const copy = { ...current };
         if (next) copy[runChatId] = next;
         else delete copy[runChatId];
         return copy;
       });
-    setRun({ content: "", reasoning: "" });
+    setRun({ content: "", reasoning: "", activity: webSearchEnabled ? SEARCHING : undefined });
+    // Without Web search on, most messages need no search, so only say so
+    // once it is taking a moment.
+    const slowSearch = webSearchEnabled ? undefined : window.setTimeout(() => setRun({ content: "", reasoning: "", activity: SEARCHING }), 900);
 
     let assistantContent = "";
     let assistantReasoning = "";
@@ -228,19 +246,28 @@ export default function HomeView() {
       setRun({ content: assistantContent, reasoning: assistantReasoning }),
     );
     try {
-      // Persist user prompt to Convex DB
-      await addMessageRecord({
-        chatId,
-        role: "user",
-        content: note ? `${promptText}\n\n${note}` : promptText,
-        model: selectedModel.id,
-      });
+      const [web] = await Promise.all([
+        searchWeb(promptText, webSearchEnabled ? "forced" : "auto", runChatId).catch((error: unknown) => {
+          // A search nobody asked for can fail quietly; the answer still comes.
+          if (webSearchEnabled) setNotice(`Answered without the web. ${error instanceof Error ? error.message : String(error)}`);
+          return null;
+        }),
+        addMessageRecord({
+          chatId,
+          role: "user",
+          content: note ? `${promptText}\n\n${note}` : promptText,
+          model: selectedModel.id,
+        }),
+      ]);
+      window.clearTimeout(slowSearch);
+      setRun({ content: "", reasoning: "" });
 
       const reply = await sendKodeChat({
         // Through the Kontinue server: plan access + monthly request quota.
         kontinueServer: true,
         surface: "home",
         messages: messagesPayload,
+        systemContext: web?.context,
         modelId: selectedModel.id,
         reasoningEnabled: sendReasoningEnabled ?? reasoningEnabled,
         onEvent: (evt) => {
@@ -263,6 +290,7 @@ export default function HomeView() {
         role: "assistant",
         content: finalText.trim() ? finalText : reply.content,
         model: selectedModel.id,
+        ...(web?.sources.length ? { sources: web.sources, research: web.kind } : {}),
       });
     } catch (err) {
       console.error("[HomeView] Error sending message:", err);
@@ -280,8 +308,33 @@ export default function HomeView() {
         // Offline: nothing more can be saved.
       }
     } finally {
+      window.clearTimeout(slowSearch);
       redraw.flush();
       setRun(null);
+    }
+  };
+
+  /** The server adds the question to the chat, and later the report. */
+  const handleResearch = async (question: string, attachments?: StagedAttachment[]) => {
+    if (attachments?.length) {
+      setDraft(composerKey, question, attachments);
+      replaceDraft(composerKey, question);
+      setNotice("Deep research can't read attachments. Remove them, or turn it off.");
+      return;
+    }
+    let created: string | null = null;
+    try {
+      const chatId = activeChatId ?? (created = await createChatRecord({ title: question.slice(0, 50) }));
+      setStartingResearch(true);
+      await startResearch(question, chatId);
+      setDeepResearch(false);
+      if (created) selectChat(created);
+    } catch (error) {
+      if (created) await deleteChat(created, "home", { confirm: false }).catch(() => {});
+      replaceDraft(composerKey, question);
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStartingResearch(false);
     }
   };
 
@@ -332,12 +385,42 @@ export default function HomeView() {
     selectChat(chatId);
   };
 
+  const reports = researchUsage?.capabilities.find((item) => item.id === "agent");
+  const toggleResearch = () => {
+    setNotice(null);
+    if (!deepResearch && !reports?.remaining) {
+      setNotice(reports?.included ? "You've used this month's deep research reports." : "Deep research isn't in your plan. Upgrade to use it.");
+      return;
+    }
+    setDeepResearch(!deepResearch);
+    setWebSearch(false);
+  };
+
   const isChatActive = Boolean(activeChatId) || displayMessages.length > 0;
 
   const composer = (
+    <>
+    {notice ? (
+      <div role="alert" className="mb-2 flex items-center gap-2 px-2 text-label text-muted-foreground">
+        <span className="min-w-0 flex-1">{notice}</span>
+        <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="grid size-5 place-items-center rounded-md row-hover">
+          <X size={12} />
+        </button>
+      </div>
+    ) : null}
     <ChatInput
         draftKey={composerKey}
-        loading={streaming}
+        loading={streaming || startingResearch}
+        webSearchEnabled={webSearch}
+        onWebSearchToggle={(on) => {
+          setWebSearch(on);
+          if (on) setDeepResearch(false);
+        }}
+        deepResearch={
+          researchUsage?.configured && reports && !reports.disabled
+            ? { enabled: deepResearch, note: reports.included ? `${reports.remaining} left` : "Upgrade", onToggle: toggleResearch }
+            : undefined
+        }
         compact={isChatActive}
           placeholder="Ask anything"
         hideAgentMode
@@ -350,8 +433,9 @@ export default function HomeView() {
         onOpenConnectors={() => openSettings("integrations")}
         reasoningEnabled={reasoningEnabled}
         onReasoningToggle={setReasoningEnabled}
-        onSend={(text, _m, atts, _w, r) => void handleSend(text, selectedModel.id, atts, _w, r)}
+        onSend={(text, _m, atts, w, r) => void handleSend(text, selectedModel.id, atts, w, r)}
       />
+    </>
   );
 
   return (
@@ -439,6 +523,7 @@ export default function HomeView() {
                       reasoning={msg.reasoning}
                       createdAt={msg.createdAt}
                       images={imageParts}
+                      research={msg.research}
                       isStreaming={streaming && i === displayMessages.length - 1 && !isUser}
                       onRetry={() => void handleRetry(i)}
                       onEdit={isUser ? (newContent) => void handleEdit(i, newContent, msg.id) : undefined}
@@ -456,7 +541,8 @@ export default function HomeView() {
                 );
               })}
 
-              {streaming ? <Shimmer className="text-body">{`Working for ${formatElapsed(streamingElapsed * 1000)}`}</Shimmer> : null}
+              {streaming ? <Shimmer className="text-body">{inFlightAssistant?.activity ?? `Working for ${formatElapsed(streamingElapsed * 1000)}`}</Shimmer> : null}
+              {researchRun && !streaming ? <ResearchRunCard key={researchRun._id} run={researchRun} onRetry={() => startResearch(researchRun.query, activeChatId as string)} /> : null}
             </div>
           </div>
 

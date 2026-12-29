@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { updateSettings, useAppSettings } from "@/lib/app-settings";
 import { composeThread } from "@/lib/kode-compose";
 import { openPanel } from "@/lib/kode-panel";
-import { type PrEvent, prEventPrompt, setPrAutoFix, usePrWatches } from "@/lib/kode-pr-watch";
+import { prFixPrompt, setPrAutoFix, usePrWatches } from "@/lib/kode-pr-watch";
 import { failingCheckNames, listPrComments, listPullRequests, mergePullRequest, type PrComment, prReadiness, prThreadFor, type PullRequest, reviewPullRequest, sortByReadiness, usePrThreads } from "@/lib/kode-prs";
 import { startReview, useReview } from "@/lib/kode-review";
 import { useKodeWorkspace } from "@/lib/kode-workspace";
@@ -163,15 +163,7 @@ function PrRow({ pr, root, open, onToggle, onChanged }: { pr: PullRequest; root:
   const merge = (method: Method) => run("merge", () => mergePullRequest(root, pr.number, method));
   const fix = () =>
     run("fix", async () => {
-      const events: PrEvent[] = [];
-      if (failing.length) events.push({ kind: "ci_failed", checks: failing });
-      if (pr.mergeable === "CONFLICTING") events.push({ kind: "conflict" });
-      if (pr.reviewDecision === "CHANGES_REQUESTED") {
-        const comments = (await listPrComments(root, pr.number)).filter((comment) => comment.body.trim());
-        if (comments.length) events.push({ kind: "comments", comments });
-      }
-      const text = prEventPrompt(pr, events);
-      if (!text) throw new Error("There is nothing on this pull request to fix right now.");
+      const text = await prFixPrompt(root, pr);
       setActiveTab("kode");
       if (thread) selectChat(thread.chatId);
       else newChat(projects.find((project) => project.path === root)?.id ?? null);

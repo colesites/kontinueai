@@ -1,9 +1,9 @@
 // What Kontinue and the agents, terminals and servers it started are using
-// right now (the status bar's activity popover). Read with `ps`, only while
-// that popover is open.
+// right now (the status bar's activity popover). Read with `ps` (Windows: the
+// system's process list), only while that popover is open.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +26,7 @@ struct Proc {
     name: String,
 }
 
+#[cfg(any(unix, test))]
 /// `ps -axo pid=,ppid=,pcpu=,rss=,comm=`
 fn parse(out: &str) -> Vec<Proc> {
     out.lines()
@@ -64,11 +65,16 @@ fn group(processes: &[Proc], me: u32) -> Vec<ProcessUse> {
         .map(|child| {
             let mut total = ProcessUse { pid: child.pid, name: child.name.clone(), cpu: 0.0, memory: 0, count: 0 };
             let mut queue = vec![*child];
+            // Windows reuses process ids, so a "parent" can turn out to be a child.
+            let mut seen = HashSet::from([me]);
             while let Some(process) = queue.pop() {
+                if !seen.insert(process.pid) {
+                    continue;
+                }
                 total.cpu += process.cpu;
                 total.memory += process.memory;
                 total.count += 1;
-                queue.extend(children.get(&process.pid).into_iter().flatten().filter(|p| p.pid != process.pid));
+                queue.extend(children.get(&process.pid).into_iter().flatten().copied());
             }
             total
         })
@@ -90,9 +96,30 @@ pub fn app_activity() -> Vec<ProcessUse> {
             .unwrap_or_default();
         group(&parse(&out), std::process::id())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        Vec::new()
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, MINIMUM_CPU_UPDATE_INTERVAL};
+        let mut system = System::new();
+        let what = ProcessRefreshKind::nothing().with_cpu().with_memory();
+        // Processor use is the difference between two looks.
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+        std::thread::sleep(MINIMUM_CPU_UPDATE_INTERVAL);
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+        let processes: Vec<Proc> = system
+            .processes()
+            .iter()
+            .map(|(pid, process)| {
+                let name = process.name().to_string_lossy();
+                Proc {
+                    pid: pid.as_u32(),
+                    parent: process.parent().map_or(0, |parent| parent.as_u32()),
+                    cpu: f64::from(process.cpu_usage()),
+                    memory: process.memory(),
+                    name: name.strip_suffix(".exe").unwrap_or(&name).to_string(),
+                }
+            })
+            .collect();
+        group(&processes, std::process::id())
     }
 }
 
@@ -116,7 +143,13 @@ mod tests {
         assert!(group(&parse(out), 999).is_empty());
     }
 
-    #[cfg(unix)]
+    #[test]
+    fn reused_ids_do_not_loop() {
+        let out = " 10 1 0 1 app\n 20 10 1.0 1 a\n 21 20 1.0 1 b\n 20 21 1.0 1 a\n";
+        let rows = group(&parse(out), 10);
+        assert_eq!((rows[1].name.as_str(), rows[1].count), ("a", 2));
+    }
+
     #[test]
     fn finds_itself() {
         assert_eq!(app_activity().first().map(|row| row.pid), Some(std::process::id()));

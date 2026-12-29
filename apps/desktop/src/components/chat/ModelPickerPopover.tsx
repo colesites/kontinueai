@@ -2,6 +2,7 @@
 // own, or an agent on this computer), the list picks one, and the strip below
 // sets how it works. Chat has its own models: there the rail lists labs.
 
+import { deviceStore } from "@/lib/device-store";
 import { getDefaultKodeModel, getKodeModelAccess, KODE_MODELS, type KodeModelOption, type KodePlan, minimumKodePlan } from "@repo/ai/lib/kode";
 import { kodeUsageMultiplier } from "@repo/ai/lib/kode-usage";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -48,7 +49,7 @@ interface ModelPickerProps {
 
 function readFavorites(): string[] {
   try {
-    const stored = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]") as unknown;
+    const stored = JSON.parse(deviceStore.getItem(FAVORITES_KEY) ?? "[]") as unknown;
     return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
   } catch {
     return [];
@@ -190,7 +191,7 @@ function PickerBody({
   const star = (id: string) => {
     const next = favorites.includes(id) ? favorites.filter((other) => other !== id) : [...favorites, id];
     setFavorites(next);
-    localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+    deviceStore.setItem(FAVORITES_KEY, JSON.stringify(next));
   };
 
   return (

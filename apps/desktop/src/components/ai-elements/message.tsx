@@ -12,6 +12,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { TextLink } from "@/components/ui/text-link";
 import { cn } from "@/lib/utils";
 import { loadMermaidPlugin, streamdownPlugins } from "@/lib/streamdown-plugins";
 import type { UIMessage } from "ai";
@@ -328,6 +329,11 @@ function MarkdownImage(props: { src?: unknown; alt?: unknown }) {
   return <ExpandableImage src={src} alt={typeof alt === "string" ? alt : undefined} wrapperClassName="my-2 block" className="max-h-96 rounded-2xl border border-edge object-contain" />;
 }
 
+/** Streamdown also passes the parsed node, which isn't an attribute. */
+function MarkdownLink({ node: _node, ...props }: ComponentProps<"a"> & { node?: unknown }) {
+  return <TextLink {...props} />;
+}
+
 export const MessageResponse = memo(
   (props: MessageResponseProps) => {
     const { children } = props;
@@ -396,7 +402,7 @@ export const MarkdownResponse = memo(
         plugins={plugins}
         lineNumbers={false}
         {...props}
-        components={{ img: MarkdownImage as never, ...props.components }}
+        components={{ img: MarkdownImage as never, a: MarkdownLink as never, ...props.components }}
       >
         {children}
       </Streamdown>

@@ -573,7 +573,7 @@ function ConfirmStep({
 }
 
 const NATIVE_OPTIONS: { value: NativeContinue; label: string; hint: (agent: string) => string }[] = [
-  { value: "resume", label: "Same session", hint: (agent) => `Carries on in your ${agent} session. New turns show up there too.` },
+  { value: "resume", label: "Same session", hint: (agent) => `Continues in your ${agent} session. New turns show up there too.` },
   { value: "fork", label: "Fork", hint: (agent) => `A new ${agent} session branched from this one. The original stays as it is.` },
   { value: "off", label: "Hand off", hint: () => "Starts fresh from what was said, on any model." },
 ];

@@ -3,7 +3,8 @@
 // Settings → General holds the defaults a new chat starts from. Once you change
 // something in a chat, that chat keeps it: leaving for Settings or another chat
 // and coming back shows the chat as you left it. The store lives outside React
-// (module scope + localStorage) because the chat view unmounts when you leave.
+// (module scope + device store) because the chat view unmounts when you leave.
+import { deviceStore } from "@/lib/device-store";
 import { useSyncExternalStore } from "react";
 import type { KodeEffort } from "@repo/ai/lib/kode";
 import type { KodeAgentMode } from "@/lib/kode-tools";
@@ -33,7 +34,7 @@ const EMPTY: ChatPrefs = Object.freeze({}) as ChatPrefs;
 
 function load(): Map<string, ChatPrefs> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStore.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as [string, ChatPrefs][]) : [];
     return new Map(Array.isArray(parsed) ? parsed.filter((e) => Array.isArray(e) && typeof e[0] === "string") : []);
   } catch {
@@ -52,7 +53,7 @@ function persist() {
     prefs.delete(oldest);
   }
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...prefs]));
+    deviceStore.setItem(STORAGE_KEY, JSON.stringify([...prefs]));
   } catch {
     // Storage full or blocked: kept for this session only.
   }

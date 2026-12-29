@@ -4,12 +4,13 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ChevronRight, ChevronsDownUp, FilePlus, Folder, FolderOpen, FolderPlus, Loader2, Search, X } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, Ellipsis, FilePlus, Folder, FolderOpen, FolderPlus, Loader2, Search, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { FileIcon } from "@/components/editor/file-icon";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { confirm } from "@/lib/confirm";
-import { FILE_DRAG_TYPE } from "@/lib/kode-panel";
+import { FILE_DRAG_TYPE, openDiff, runInTerminal } from "@/lib/kode-panel";
+import { freeName, intoFolder } from "@/lib/file-names";
 import { close, filesUnder, getPanes, renameFiles, updatePanes } from "@/lib/kode-panes";
 import { useProjectFiles } from "@/lib/project-files";
 import { onProjectChanged } from "@/lib/project-watch";
@@ -17,7 +18,7 @@ import { forgetDraft } from "@/lib/unsaved-drafts";
 import { isUnsaved } from "@/lib/unsaved-files";
 import { cn } from "@/lib/utils";
 import { errorText, type FileEntry, GIT_MARK, type GitFileChange, type GitStatus, listDir } from "./panel-api";
-import { showInFolder } from "@/lib/platform";
+import { isMac, showInFolder, theTrash } from "@/lib/platform";
 
 const HIDDEN = new Set([".git", ".DS_Store"]);
 const MATCHES = 200;
@@ -25,6 +26,11 @@ const iconButton = "grid size-7 shrink-0 place-items-center rounded-lg text-fain
 
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** Cut or copied in a tree, to paste in one of the same project. */
+let picked: { root: string; path: string; cut: boolean } | null = null;
+
+const quoted = (path: string) => (isMac ? `'${path.replaceAll("'", "'\\''")}'` : `"${path}"`);
 
 export type OpenFile = (path: string, how?: "keep" | "beside") => void;
 
@@ -175,6 +181,59 @@ export function FileTree({ projectPath, active, status, current, onOpen, onAttac
   const changes = new Map<string, GitFileChange["status"]>(status?.files.map((file) => [file.path, file.status]));
   const changedDirs = new Set(status?.files.flatMap(({ path }) => path.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
 
+  // The menu holds on to focus until it has closed, so what needs a field
+  // (rename, new file) starts after that.
+  const afterMenu = useRef<(() => void) | null>(null);
+  const later = (run: () => void) => () => {
+    afterMenu.current = run;
+  };
+  const onMenuClosed = (event: Event) => {
+    const run = afterMenu.current;
+    afterMenu.current = null;
+    if (!run && !editingRef.current) return;
+    event.preventDefault();
+    run?.();
+  };
+
+  const attempt = async (work: () => Promise<unknown>) => {
+    try {
+      await work();
+      setError(null);
+    } catch (caught) {
+      setError(errorText(caught));
+    }
+  };
+  const namesIn = async (dir: string) => (await listDir(projectPath, dir)).map((entry) => entry.name);
+  const duplicate = (path: string) =>
+    attempt(async () => {
+      const dir = parentOf(path);
+      const to = intoFolder(dir, freeName(nameOf(path), await namesIn(dir)));
+      await invoke("kode_copy_path", { root: projectPath, from: path, to });
+      await load(dir, true);
+    });
+  const pick = (path: string, cut: boolean) => {
+    picked = { root: projectPath, path, cut };
+  };
+  const paste = (dir: string) =>
+    attempt(async () => {
+      if (!picked || picked.root !== projectPath) return;
+      const { path: from, cut } = picked;
+      if (cut && parentOf(from) === dir) return;
+      if (dir === from || dir.startsWith(`${from}/`)) throw new Error("A folder can't go inside itself.");
+      const to = intoFolder(dir, freeName(nameOf(from), await namesIn(dir)));
+      if (cut) {
+        if (filesUnder(getPanes(), projectPath, from).some(isUnsaved)) throw new Error("Save your changes before moving.");
+        await invoke("kode_rename_path", { root: projectPath, from, to });
+        updatePanes((now) => renameFiles(now, projectPath, from, to));
+        picked = null;
+        await load(parentOf(from), true);
+      } else await invoke("kode_copy_path", { root: projectPath, from, to });
+      if (dir) expand([dir]);
+      await load(dir, true);
+    });
+  const canPaste = () => picked?.root === projectPath;
+  const terminalIn = (dir: string) => runInTerminal({ name: dir ? nameOf(dir) : "Terminal", command: `cd ${quoted(dir ? `${projectPath}/${dir}` : projectPath)}` });
+
   const nameField = (depth: number, isDir: boolean, initial: string) => (
     <NameField
       depth={depth}
@@ -195,6 +254,7 @@ export function FileTree({ projectPath, active, status, current, onOpen, onAttac
     return (
       <ContextMenu key={path}>
         <ContextMenuTrigger asChild>
+          <div className="group/row relative">
           <button
             type="button"
             data-path={path}
@@ -221,32 +281,52 @@ export function FileTree({ projectPath, active, status, current, onOpen, onAttac
             {found ? <span className="min-w-0 flex-1 truncate text-faint">{parentOf(path)}</span> : null}
             {loading === path ? <Loader2 size={11} className="ml-auto shrink-0 animate-spin text-faint" /> : mark ? <span className={cn("ml-auto shrink-0 text-caption", GIT_MARK[mark].tone)}>{GIT_MARK[mark].letter}</span> : isDir && !open && changedDirs.has(path) ? <span className="mr-0.5 ml-auto size-1.5 shrink-0 rounded-full bg-caution/70" /> : null}
           </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            title="More"
+            aria-label={`More for ${nameOf(path)}`}
+            onClick={(event) => {
+              // The same menu a right click opens.
+              const box = event.currentTarget.getBoundingClientRect();
+              event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left, clientY: box.bottom }));
+            }}
+            className="absolute inset-y-0.5 right-1 grid w-6 place-items-center rounded-md bg-raised text-muted-foreground opacity-0 group-hover/row:opacity-100 hover:text-foreground"
+          >
+            <Ellipsis size={13} strokeWidth={1.7} />
+          </button>
+          </div>
         </ContextMenuTrigger>
-        <ContextMenuContent
-          onCloseAutoFocus={(event) => {
-            if (editingRef.current) event.preventDefault();
-          }}
-        >
-          {isDir ? (
-            <>
-              <ContextMenuItem onSelect={() => create(path, false)}>New file</ContextMenuItem>
-              <ContextMenuItem onSelect={() => create(path, true)}>New folder</ContextMenuItem>
-            </>
-          ) : (
+        <ContextMenuContent onCloseAutoFocus={onMenuClosed}>
+          {isDir ? null : (
             <>
               <ContextMenuItem onSelect={() => onOpen(path, "keep")}>Open</ContextMenuItem>
               <ContextMenuItem onSelect={() => onOpen(path, "beside")}>Open to the side</ContextMenuItem>
+              <ContextMenuItem onSelect={() => void attempt(() => invoke("kode_open_path", { root: projectPath, path }))}>Open in its default app</ContextMenuItem>
+              {mark ? <ContextMenuItem onSelect={() => openDiff(path)}>See changes</ContextMenuItem> : null}
+              <ContextMenuSeparator />
             </>
           )}
+          <ContextMenuItem onSelect={later(() => create(isDir ? path : parentOf(path), false))}>New file…</ContextMenuItem>
+          <ContextMenuItem onSelect={later(() => create(isDir ? path : parentOf(path), true))}>New folder…</ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => onAttach(path, isDir)}>Add to chat</ContextMenuItem>
+          <ContextMenuItem onSelect={() => terminalIn(isDir ? path : parentOf(path))}>Open in terminal</ContextMenuItem>
+          <ContextMenuItem onSelect={() => void revealItemInDir(`${projectPath}/${path}`).catch((caught) => setError(errorText(caught)))}>{showInFolder}</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => pick(path, true)}>Cut</ContextMenuItem>
+          <ContextMenuItem onSelect={() => pick(path, false)}>Copy</ContextMenuItem>
+          <ContextMenuItem disabled={!canPaste()} onSelect={() => void paste(isDir ? path : parentOf(path))}>
+            Paste
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void duplicate(path)}>Duplicate</ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(`${projectPath}/${path}`)}>Copy path</ContextMenuItem>
           <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(path)}>Copy relative path</ContextMenuItem>
-          <ContextMenuItem onSelect={() => void revealItemInDir(`${projectPath}/${path}`).catch((caught) => setError(errorText(caught)))}>{showInFolder}</ContextMenuItem>
           <ContextMenuSeparator />
-          <ContextMenuItem onSelect={() => setEditing({ kind: "rename", path, isDir })}>Rename</ContextMenuItem>
+          <ContextMenuItem onSelect={later(() => setEditing({ kind: "rename", path, isDir }))}>Rename…</ContextMenuItem>
           <ContextMenuItem onSelect={() => void trash(path, isDir)} className="text-danger">
-            Move to Trash
+            Move to {theTrash.replace("the ", "")}
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -328,7 +408,8 @@ export function FileTree({ projectPath, active, status, current, onOpen, onAttac
           {error}
         </p>
       ) : null}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: keys for the buttons inside */}
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
       <div ref={tree} onKeyDown={onKeyDown} className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-6">
         {searching ? (
           matches === null ? null : matches.length ? (
@@ -342,6 +423,22 @@ export function FileTree({ projectPath, active, status, current, onOpen, onAttac
           <Loader2 size={14} className="mx-auto mt-6 animate-spin text-faint" />
         )}
       </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent onCloseAutoFocus={onMenuClosed}>
+          <ContextMenuItem onSelect={later(() => create("", false))}>New file…</ContextMenuItem>
+          <ContextMenuItem onSelect={later(() => create("", true))}>New folder…</ContextMenuItem>
+          <ContextMenuItem disabled={!canPaste()} onSelect={() => void paste("")}>
+            Paste
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => terminalIn("")}>Open in terminal</ContextMenuItem>
+          <ContextMenuItem onSelect={() => void revealItemInDir(projectPath).catch((caught) => setError(errorText(caught)))}>{showInFolder}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(projectPath)}>Copy project path</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => Object.keys(loaded.current).forEach((dir) => void load(dir, true))}>Refresh</ContextMenuItem>
+          <ContextMenuItem onSelect={() => setExpanded(new Set())}>Collapse all</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     </div>
   );
 }

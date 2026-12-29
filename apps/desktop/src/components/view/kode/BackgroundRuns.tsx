@@ -7,7 +7,7 @@ import PlanView from "@/components/view/PlanView";
 import { useKodeAgentRuntime } from "@/lib/kode-agent-runtime";
 import { type Background, nextBackground } from "@/lib/kode-background";
 import { threadTab, usePanes } from "@/lib/kode-panes";
-import { getScheduledPrompts, useScheduledPrompts } from "@/lib/kode-schedule";
+import { getScheduledPrompts, useDuePrompts, useScheduledPrompts } from "@/lib/kode-schedule";
 import { KodePaneScope, useKodeWorkspace } from "@/lib/kode-workspace";
 
 const CHECK_MS = 5_000;
@@ -15,6 +15,7 @@ const stay = () => {};
 
 export function BackgroundRuns() {
   const scheduled = useScheduledPrompts();
+  useDuePrompts();
   const { kodeChats } = useKodeWorkspace();
   const { statusByChat } = useKodeAgentRuntime();
   const { panes } = usePanes();

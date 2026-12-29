@@ -2,13 +2,14 @@
 // sub-agents, under ~/.kontinue/worktrees), disk used by ~/.kontinue, and
 // cleanup for state this app keeps on this Mac.
 
+import { deviceStore } from "@/lib/device-store";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@/lib/confirm";
 import { ChevronRight, FolderOpen, GitBranch, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { clearFinishedPrWatches, usePrWatches } from "@/lib/kode-pr-watch";
 import { getSettings, updateSettings, useAppSettings } from "@/lib/app-settings";
-import { cleanupEnabled, listWorktrees, runCleanup, useCleanupDeps, useLastCleanup, type Worktree } from "@/lib/kode-cleanup";
+import { cleanupEnabled, listWorktrees, runCleanup, useLastCleanup, type Worktree } from "@/lib/kode-cleanup";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { Card, Empty, formatBytes, staleBuildMessage, LinkButton, PillButton, Row, Select, Tag, TextField } from "./settings-ui";
@@ -402,22 +403,9 @@ function RevealButton({ path, disabled }: { path: string; disabled?: boolean }) 
   );
 }
 
-function localStorageBytes(): number {
-  let total = 0;
-  try {
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i) ?? "";
-      total += (key.length + (localStorage.getItem(key)?.length ?? 0)) * 2;
-    }
-  } catch {
-    // Storage unavailable.
-  }
-  return total;
-}
-
 function AppStateCard() {
   const watches = usePrWatches();
-  const [bytes, setBytes] = useState(localStorageBytes);
+  const [bytes, setBytes] = useState(deviceStore.size);
   const finished = Object.values(watches).filter((w) => w.state === "MERGED" || w.state === "CLOSED").length;
 
   return (
@@ -437,7 +425,7 @@ function AppStateCard() {
           disabled={!finished}
           onClick={() => {
             clearFinishedPrWatches();
-            setBytes(localStorageBytes());
+            setBytes(deviceStore.size());
           }}
         >
           Clear
@@ -457,7 +445,6 @@ const DAY_OPTIONS = [
 
 function CleanupRules({ onRan }: { onRan: () => void }) {
   const settings = useAppSettings();
-  const deps = useCleanupDeps();
   const last = useLastCleanup();
   const [running, setRunning] = useState(false);
   const [showLast, setShowLast] = useState(false);
@@ -470,7 +457,7 @@ function CleanupRules({ onRan }: { onRan: () => void }) {
     setRunning(true);
     setError(null);
     try {
-      await runCleanup(deps);
+      await runCleanup();
       setShowLast(true);
       onRan();
     } catch (cause) {

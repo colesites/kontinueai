@@ -3,6 +3,7 @@
 // it, on a schedule (kode-automations.ts) and when a webhook you gave it fires
 // (kode-webhooks.ts). Kept on this computer, like automations.
 
+import { deviceStore } from "@/lib/device-store";
 import { useRef, useSyncExternalStore } from "react";
 import type { Attention } from "./kode-attention";
 import { setChatPrefs } from "./kode-chat-prefs";
@@ -32,7 +33,7 @@ export type BotInput = Omit<Bot, "id" | "chatId" | "createdAt">;
 const KEY = "kontinue.bots";
 let bots: Bot[] = (() => {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "[]") as Bot[];
+    const saved = JSON.parse(deviceStore.getItem(KEY) ?? "[]") as Bot[];
     return Array.isArray(saved) ? saved : [];
   } catch {
     return [];
@@ -42,7 +43,7 @@ const listeners = new Set<() => void>();
 function commit(next: Bot[]) {
   bots = next;
   try {
-    localStorage.setItem(KEY, JSON.stringify(bots));
+    deviceStore.setItem(KEY, JSON.stringify(bots));
   } catch {
     // Kept for this session.
   }

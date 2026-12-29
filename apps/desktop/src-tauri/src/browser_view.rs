@@ -360,33 +360,42 @@ fn return_keyboard(app: &AppHandle, from: Option<&Webview>) {
     }
 }
 
+fn from_app(webview: &Webview) -> Result<(), String> {
+    if webview.label() == "main" { Ok(()) } else { Err("Only the app can do this.".to_string()) }
+}
+
 /// The app's webview asks for the keyboard back when one of its fields gains
-/// focus while a browser tab still has it; with `action` ("paste", "copy" or
-/// "cut") that shortcut is then carried out in the app instead of the page.
+/// focus while a browser tab still has it.
+#[tauri::command]
+pub fn app_take_keyboard(webview: Webview) -> Result<(), String> {
+    from_app(&webview)?;
+    #[cfg(target_os = "macos")]
+    webview
+        .with_webview(|own| unsafe {
+            crate::macos_webview::take_keyboard(own.inner() as *mut _, None);
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// A ⌘ or Ctrl key nothing in the app's page used: the menu's turn (macOS).
 #[tauri::command]
 #[allow(unused_variables)]
-pub fn app_take_keyboard(webview: Webview, action: Option<String>) -> Result<(), String> {
-    if webview.label() != "main" {
-        return Err("Only the app can take the keyboard.".to_string());
-    }
+pub fn app_key_unused(webview: Webview, key: String) -> Result<(), String> {
+    from_app(&webview)?;
     #[cfg(target_os = "macos")]
-    {
-        let action = match action.as_deref() {
-            None => None,
-            Some("paste") => Some(objc2::sel!(paste:)),
-            Some("copy") => Some(objc2::sel!(copy:)),
-            Some("cut") => Some(objc2::sel!(cut:)),
-            Some(other) => return Err(format!("`{other}` is not an edit action.")),
-        };
-        webview
-            .with_webview(move |own| unsafe {
-                crate::macos_webview::take_keyboard(own.inner() as *mut _, None);
-                if let Some(action) = action {
-                    crate::macos_webview::send_edit_action(action);
-                }
-            })
-            .map_err(|error| error.to_string())?;
-    }
+    webview.with_webview(move |_| crate::macos_webview::key_unused(&key)).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// A frame inside the app's page has the keyboard, so the page can't tell
+/// which keys were used: the menu goes first (macOS).
+#[tauri::command]
+#[allow(unused_variables)]
+pub fn app_menu_first(webview: Webview, on: bool) -> Result<(), String> {
+    from_app(&webview)?;
+    #[cfg(target_os = "macos")]
+    webview.with_webview(move |_| crate::macos_webview::set_menu_first(on)).map_err(|error| error.to_string())?;
     Ok(())
 }
 

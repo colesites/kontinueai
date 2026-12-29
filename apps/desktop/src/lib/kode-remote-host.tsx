@@ -14,6 +14,7 @@
 //
 // Everything goes over the app's existing Convex connection (outbound only).
 
+import { deviceStore } from "@/lib/device-store";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConvex, useConvexAuth, useQuery } from "convex/react";
 import { invoke } from "@tauri-apps/api/core";
@@ -108,7 +109,7 @@ export function KodeRemoteHost() {
   const modelsKey = JSON.stringify(models.map((model) => [model.id, model.name]));
   useEffect(() => {
     if (!isAuthenticated) return;
-    const wasRegistered = localStorage.getItem(REGISTERED_KEY) === "1";
+    const wasRegistered = deviceStore.getItem(REGISTERED_KEY) === "1";
     // Never turned on: nothing to tell the backend.
     if (!settings.remoteControl && !wasRegistered) return;
     let cancelled = false;
@@ -129,7 +130,7 @@ export function KodeRemoteHost() {
         .then(() => {
           if (cancelled) return;
           if (settings.remoteControl) {
-            localStorage.setItem(REGISTERED_KEY, "1");
+            deviceStore.setItem(REGISTERED_KEY, "1");
             setRegistered(true);
           } else {
             setRegistered(false);

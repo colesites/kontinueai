@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { onProjectChanged } from "@/lib/project-watch";
 import { errorText, gitStatus, type GitStatus } from "./panel-api";
 
 const POLL_MS = 4000;
@@ -42,6 +43,11 @@ async function read(root: string) {
     if (current === entry.sequence) publish(entry, { error: errorText(error), loading: false });
   }
 }
+
+// A checkout shows at once instead of at the next poll.
+onProjectChanged((change) => {
+  if (change.head && entries.get(change.root)?.watchers) void read(change.root);
+});
 
 /** Git status for `root`, refreshed while `active` and the window is visible. */
 export function useGitStatus(root: string | null, active: boolean) {

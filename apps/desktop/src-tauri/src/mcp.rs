@@ -286,16 +286,49 @@ pub async fn mcp_list_tools(state: State<'_, McpManager>, server_id: String) -> 
     transport.request("tools/list", json!({})).await
 }
 
-#[tauri::command]
-pub async fn mcp_call_tool(
-    state: State<'_, McpManager>,
-    server_id: String,
-    name: String,
-    arguments: Value,
-) -> Result<Value, String> {
-    let mut guard = state.connections.lock().await;
-    let transport = guard.get_mut(&server_id).ok_or("MCP server is not running")?;
-    transport.request("tools/call", json!({ "name": name, "arguments": arguments })).await
+/// The tools of every server that is on, for Kontinue's own agent. A server
+/// that is up already is asked again, not started again.
+#[cfg(feature = "native")]
+pub async fn own_tools(app: &tauri::AppHandle) -> Vec<Value> {
+    use tauri::Manager;
+    let text = |server: &Value, key: &str| server[key].as_str().filter(|text| !text.is_empty()).map(str::to_string);
+    let mut found = Vec::new();
+    for server in crate::providers::own_servers() {
+        let Some(id) = text(&server, "id") else { continue };
+        let manager = app.state::<McpManager>();
+        if !manager.connections.lock().await.contains_key(&id) {
+            let started = mcp_start(
+                app.state(), id.clone(), text(&server, "command"),
+                serde_json::from_value(server["args"].clone()).ok(), serde_json::from_value(server["env"].clone()).ok(), text(&server, "url"),
+            );
+            // One that doesn't answer shouldn't hold up every message.
+            match tokio::time::timeout(std::time::Duration::from_secs(20), started).await {
+                Ok(Ok(_)) => {}
+                _ => continue,
+            }
+        }
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(20), mcp_list_tools(app.state(), id.clone())).await;
+        let Ok(Ok(answer)) = asked else {
+            // It is gone: started again the next time.
+            let _ = mcp_stop(app.state(), id).await;
+            continue;
+        };
+        for tool in answer["tools"].as_array().into_iter().flatten() {
+            let Some(name) = tool["name"].as_str() else { continue };
+            let parameters = tool.get("inputSchema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+            let about = tool["description"].as_str().map(str::to_string).unwrap_or_else(|| format!("MCP tool: {name}"));
+            found.push(json!({ "type": "function", "function": { "name": format!("mcp__{id}__{name}"), "description": about, "parameters": parameters } }));
+        }
+    }
+    found
+}
+
+impl McpManager {
+    pub async fn call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value, String> {
+        let mut guard = self.connections.lock().await;
+        let transport = guard.get_mut(server).ok_or("MCP server is not running")?;
+        transport.request("tools/call", json!({ "name": tool, "arguments": arguments })).await
+    }
 }
 
 #[tauri::command]
@@ -314,7 +347,10 @@ mod tests {
 
     #[tokio::test]
     async fn handshake_list_and_call_against_mock_server() {
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/mock-mcp-server.mjs");
+        // Built from here, or from the native app next door.
+        let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let found = ["tests", "../../desktop/src-tauri/tests"].map(|folder| here.join(folder).join("mock-mcp-server.mjs"));
+        let script = found.iter().find(|file| file.is_file()).expect("the mock server");
         let mut connection = McpConnection::start(
             "node",
             &[script.to_string_lossy().to_string()],

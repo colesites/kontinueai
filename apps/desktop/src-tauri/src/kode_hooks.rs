@@ -21,9 +21,26 @@ const HOOK_MARKER: &str = "kontinue-kode-hook";
 const CLAUDE_EVENTS: &[&str] = &["SessionStart", "Stop", "PreCompact", "SessionEnd"];
 
 pub(crate) fn kode_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(|home| PathBuf::from(home).join(".kontinue").join("kode"))
+    kontinue_dir().map(|dir| dir.join("kode"))
+}
+
+fn kontinue_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|home| PathBuf::from(home).join(".kontinue"))
+}
+
+/// Where agents and this app leave things for each other: requests, answers,
+/// to-do lists. Each kind of build has its own, so two that are open at once
+/// don't take what is meant for the other.
+pub(crate) fn desk_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("KONTINUE_KODE_DIR").filter(|dir| !dir.is_empty()) {
+        return Some(dir.into());
+    }
+    let name = match (cfg!(feature = "native"), cfg!(debug_assertions)) {
+        (false, _) => "kode",
+        (true, false) => "kode-native",
+        (true, true) => "kode-native-dev",
+    };
+    kontinue_dir().map(|dir| dir.join(name))
 }
 
 pub(crate) fn events_path() -> Option<PathBuf> {

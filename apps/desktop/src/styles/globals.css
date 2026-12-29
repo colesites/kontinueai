@@ -86,6 +86,7 @@
 
   --color-brand: var(--brand);
   --color-live: var(--live);
+  --color-link: var(--link);
 
   --color-danger: var(--status-danger);
 
@@ -132,6 +133,7 @@
   --edge-strong: rgba(0, 0, 0, 0.15);
   --faint: #737373;
   --live: #0b6bd3;
+  --link: #0b5fbd;
 
   --background: var(--pane);
   --foreground: #171717;
@@ -196,6 +198,7 @@
   --edge-strong: rgba(255, 255, 255, 0.14);
   --faint: #7d7d7d;
   --live: #62aeff;
+  --link: #7ab8ff;
 
   --background: var(--pane);
   --foreground: #f2f2f2;
@@ -619,6 +622,24 @@ a.surface-card:hover {
   color: var(--foreground);
   background-color: var(--surface-3);
   border: 0;
+}
+
+/* Addresses, in messages and in the message box. Colour and underline only: in
+   the box this is painted under the field and must not change the widths. */
+.link,
+.prose a.link {
+  color: var(--link);
+  font-weight: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
+  text-underline-offset: 0.18em;
+  overflow-wrap: anywhere;
+}
+a.link {
+  cursor: pointer;
+}
+a.link:hover {
+  text-decoration-color: currentColor;
 }
 
 /* A running agent: a ring that turns around its logo. */

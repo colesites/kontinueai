@@ -5,7 +5,7 @@
 //     commands/*.md                slash commands (frontmatter + prompt)
 //     skills/<name>/SKILL.md       skills
 //     .mcp.json                    MCP servers (or "mcpServers" in plugin.json)
-//     agents/, hooks/              listed, not run yet
+//     agents/, hooks/              agents run from chat, hooks from plugin_hooks.rs
 //
 // A source is a local folder, a GitHub "owner/repo", or a git URL. A source can
 // be one plugin or a marketplace (.claude-plugin/marketplace.json) listing
@@ -329,15 +329,31 @@ pub struct PluginCommand {
 #[serde(rename_all = "camelCase")]
 pub struct InstalledPlugin {
     #[serde(flatten)]
-    entry: RegistryEntry,
-    dir: String,
+    pub entry: RegistryEntry,
+    pub dir: String,
     commands: Vec<PluginCommand>,
     skills: Vec<String>,
     /// `mcpServers` object with ${CLAUDE_PLUGIN_ROOT} filled in.
-    mcp_servers: Value,
+    pub mcp_servers: Value,
     agents: Vec<PluginAgent>,
     /// hooks/hooks.json (or "hooks" in plugin.json), with ${CLAUDE_PLUGIN_ROOT} filled in.
     hooks: Value,
+}
+
+#[cfg(test)]
+impl InstalledPlugin {
+    pub fn sample(name: &str, enabled: bool, mcp_servers: Value) -> Self {
+        let entry = serde_json::json!({ "name": name, "source": "test", "enabled": enabled, "installedAt": 0 });
+        Self {
+            entry: serde_json::from_value(entry).unwrap(),
+            dir: format!("/plugins/{name}"),
+            commands: Vec::new(),
+            skills: Vec::new(),
+            mcp_servers,
+            agents: Vec::new(),
+            hooks: Value::Null,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -471,6 +487,32 @@ fn describe(entry: RegistryEntry, dir: &Path) -> InstalledPlugin {
     }
 }
 
+/// What a fetched plugin holds, before it is installed.
+#[cfg(feature = "native")]
+pub fn plugin_peek(staging_dir: &str, rel_path: &str) -> Result<InstalledPlugin, String> {
+    let staging = PathBuf::from(staging_dir);
+    if !staging.starts_with(plugins_dir()?.join(".staging")) || rel_path.split('/').any(|part| part == "..") {
+        return Err("Invalid plugin path.".into());
+    }
+    let dir = if rel_path.is_empty() { staging } else { staging.join(rel_path) };
+    if !dir.is_dir() {
+        return Err("There is no plugin at the place this one points to.".into());
+    }
+    let found = manifest(&dir).unwrap_or(Value::Null);
+    let text = |key: &str| found.get(key).and_then(Value::as_str).map(str::to_string);
+    let entry = RegistryEntry {
+        name: text("name").unwrap_or_default(),
+        description: text("description").unwrap_or_default(),
+        version: text("version"),
+        author: author_of(&found),
+        source: String::new(),
+        enabled: false,
+        installed_at: 0,
+        hooks_allowed: false,
+    };
+    Ok(describe(entry, &dir))
+}
+
 fn read_commands(dir: &Path, fallback_description: &str) -> Vec<PluginCommand> {
     md_files(dir)
         .into_iter()
@@ -548,77 +590,17 @@ pub fn plugin_set_hooks_allowed(name: String, allowed: bool) -> Result<(), Strin
     write_registry(&registry)
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HookOutput {
-    exit_code: i32,
-    stdout: String,
-    stderr: String,
-}
-
-fn hook_commands(hooks: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(events) = hooks.as_object() {
-        for groups in events.values() {
-            for group in groups.as_array().into_iter().flatten() {
-                for hook in group.get("hooks").and_then(Value::as_array).into_iter().flatten() {
-                    if let Some(command) = hook.get("command").and_then(Value::as_str) {
-                        out.push(command.to_string());
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Run one hook command from an enabled plugin whose hooks are allowed.
-/// `input` goes to stdin as JSON (the Claude Code hook input).
-#[tauri::command]
-pub async fn plugin_run_hook(
-    plugin: String,
-    command: String,
-    cwd: String,
-    input: Value,
-    timeout_secs: Option<u64>,
-) -> Result<HookOutput, String> {
-    use tokio::io::AsyncWriteExt;
-
-    let entry = read_registry()
-        .into_iter()
-        .find(|e| e.name == plugin && e.enabled && e.hooks_allowed)
-        .ok_or("That plugin's hooks aren't allowed.")?;
-    let dir = plugins_dir()?.join(&entry.name);
-    let described = describe(entry, &dir);
-    if !hook_commands(&described.hooks).iter().any(|c| c == &command) {
-        return Err("That command isn't one of the plugin's hooks.".into());
-    }
-
-    let mut child = crate::system::hook_line(&command)
-        .current_dir(if std::path::Path::new(&cwd).is_dir() { cwd.clone() } else { described.dir.clone() })
-        .env("PATH", crate::cli_agents::login_path())
-        .env("CLAUDE_PLUGIN_ROOT", &described.dir)
-        .env("CLAUDE_PROJECT_DIR", &cwd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("Couldn't run the hook: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.to_string().as_bytes()).await;
-    }
-    let limit = std::time::Duration::from_secs(timeout_secs.unwrap_or(60).clamp(1, 600));
-    let output = tokio::time::timeout(limit, child.wait_with_output())
-        .await
-        .map_err(|_| "The hook took too long.".to_string())?
-        .map_err(|e| e.to_string())?;
-    let clip = |bytes: &[u8]| String::from_utf8_lossy(bytes).chars().take(20_000).collect::<String>();
-    Ok(HookOutput {
-        exit_code: output.status.code().unwrap_or(-1),
-        stdout: clip(&output.stdout),
-        stderr: clip(&output.stderr),
-    })
+/// Name, folder and hooks of each plugin whose hooks may run now.
+pub fn allowed_hooks() -> Vec<(String, String, Value)> {
+    let Ok(base) = plugins_dir() else { return Vec::new() };
+    let allowed = read_registry().into_iter().filter(|entry| entry.enabled && entry.hooks_allowed);
+    allowed
+        .filter_map(|entry| {
+            let dir = base.join(&entry.name);
+            dir.is_dir().then(|| describe(entry, &dir))
+        })
+        .map(|plugin| (plugin.entry.name, plugin.dir, plugin.hooks))
+        .collect()
 }
 
 /// Install a plugin's npm dependencies so its hook scripts can run. Production

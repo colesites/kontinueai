@@ -36,6 +36,20 @@ pub struct TaskInfo {
     pid: Option<u32>,
 }
 
+impl TaskInfo {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// One line for the agent: which task, how it is doing, where it serves.
+    pub fn describe(&self) -> String {
+        let name = self.name.as_deref().unwrap_or(&self.command);
+        let exit = self.exit_code.map(|code| format!(" (exit {code})")).unwrap_or_default();
+        let at = self.port.map(|port| format!(" · http://localhost:{port}")).unwrap_or_default();
+        format!("{} · {name} · {}{exit}{at}", self.id, self.status)
+    }
+}
+
 struct Task {
     info: TaskInfo,
     log: String,
@@ -199,6 +213,10 @@ pub fn kode_bg_list(chat_id: Option<String>) -> Vec<TaskInfo> {
     list
 }
 
+pub fn status(id: &str) -> Option<String> {
+    registry().lock().unwrap().get(id).map(|task| task.info.status.clone())
+}
+
 /// The latest output of a task (up to `max_chars`, newest kept).
 #[tauri::command(async)]
 pub fn kode_bg_output(id: String, max_chars: Option<usize>) -> Result<String, String> {
@@ -217,15 +235,7 @@ pub fn kode_bg_output(id: String, max_chars: Option<usize>) -> Result<String, St
 }
 
 fn kill_group(pid: u32) {
-    #[cfg(unix)]
-    {
-        // Negative pid = the whole process group.
-        let _ = crate::system::command("kill").arg("-TERM").arg(format!("-{pid}")).status();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = crate::system::command("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
-    }
+    crate::system::end_tree(pid);
 }
 
 #[tauri::command(async)]
@@ -262,15 +272,15 @@ pub fn stop_all() {
         .filter(|task| task.info.status == "running")
         .filter_map(|task| task.info.pid)
         .collect();
-    for pid in pids {
-        kill_group(pid);
+    if !pids.is_empty() {
+        crate::system::end_trees(&pids);
     }
 }
 
 // ---------------------------------------------------------------------------
 // Servers started outside Kode's own tool (Claude Code, Codex, OpenCode… run
 // `bun dev` themselves): any process listening on a TCP port whose working
-// folder is inside the project. macOS and Linux (lsof); none on Windows.
+// folder is inside the project. lsof on macOS and Linux, netstat on Windows.
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -283,6 +293,7 @@ pub struct DetectedServer {
     root: String,
 }
 
+#[cfg(any(unix, test))]
 /// `lsof -Fpn` output → (pid, port) for each listening socket.
 fn parse_listeners(out: &str) -> Vec<(u32, u16)> {
     let mut pid = 0u32;
@@ -301,6 +312,32 @@ fn parse_listeners(out: &str) -> Vec<(u32, u16)> {
     found
 }
 
+/// `netstat -ano` output → (pid, port) for each listening socket. The state is
+/// a translated word, so what tells is that nobody is at the other end.
+#[cfg(any(windows, test))]
+fn parse_netstat(out: &str) -> Vec<(u32, u16)> {
+    let mut found = Vec::new();
+    for line in out.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let ["TCP", local, "0.0.0.0:0" | "[::]:0", .., pid] = words.as_slice() else { continue };
+        let port = local.rsplit(':').next().and_then(|port| port.parse::<u16>().ok());
+        if let (Some(port), Ok(pid)) = (port, pid.parse::<u32>()) {
+            // 0 and 4 are Windows itself.
+            if pid > 4 && !found.contains(&(pid, port)) {
+                found.push((pid, port));
+            }
+        }
+    }
+    found
+}
+
+/// Windows paths, in the form `inside` compares: C:\App\ and c:/app are one folder.
+#[cfg(any(windows, test))]
+fn windows_folder(path: &str) -> String {
+    path.replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+#[cfg(any(unix, test))]
 /// `lsof -Fpn -d cwd` output → pid → working folder.
 fn parse_cwds(out: &str) -> HashMap<u32, String> {
     let mut pid = 0u32;
@@ -322,62 +359,122 @@ fn inside(path: &str, root: &str) -> bool {
     !root.is_empty() && (path == root || path.starts_with(&format!("{root}/")))
 }
 
+fn run(program: &str, args: &[&str]) -> String {
+    crate::system::command(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default()
+}
+
 #[cfg(unix)]
-fn detect(roots: &[String]) -> Vec<DetectedServer> {
-    let run = |program: &str, args: &[&str]| {
-        crate::system::command(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-            .unwrap_or_default()
-    };
-    let lsof = if std::path::Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "/usr/bin/lsof" };
-    // Deepest first, so a server in a nested project belongs to that one.
-    let mut folders: Vec<(String, &String)> = roots
-        .iter()
-        .map(|root| (crate::system::real_path(root).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| root.clone()), root))
-        .collect();
-    folders.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
-    let me = std::process::id();
-    let listeners: Vec<(u32, u16)> = parse_listeners(&run(lsof, &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]))
-        .into_iter()
-        .filter(|(pid, _)| *pid != me)
-        .collect();
-    if listeners.is_empty() {
-        return Vec::new();
+fn lsof() -> &'static str {
+    if std::path::Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "/usr/bin/lsof" }
+}
+
+#[cfg(unix)]
+fn listeners() -> Vec<(u32, u16)> {
+    parse_listeners(&run(lsof(), &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]))
+}
+
+#[cfg(windows)]
+fn listeners() -> Vec<(u32, u16)> {
+    let mut found = parse_netstat(&run("netstat", &["-ano", "-p", "TCP"]));
+    for server in parse_netstat(&run("netstat", &["-ano", "-p", "TCPv6"])) {
+        if !found.contains(&server) {
+            found.push(server);
+        }
     }
-    let mut pids: Vec<String> = listeners.iter().map(|(pid, _)| pid.to_string()).collect();
-    pids.dedup();
-    let list = pids.join(",");
-    let cwds = parse_cwds(&run(lsof, &["-a", "-p", &list, "-d", "cwd", "-Fpn"]));
-    let commands: HashMap<u32, String> = run("/bin/ps", &["-o", "pid=,command=", "-p", &list])
+    found
+}
+
+/// Each process's working folder and command line.
+#[cfg(unix)]
+fn describe(pids: &[u32]) -> (HashMap<u32, String>, HashMap<u32, String>) {
+    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let folders = parse_cwds(&run(lsof(), &["-a", "-p", &list, "-d", "cwd", "-Fpn"]));
+    let commands = run("/bin/ps", &["-o", "pid=,command=", "-p", &list])
         .lines()
         .filter_map(|line| {
-            let line = line.trim();
-            let (pid, command) = line.split_once(char::is_whitespace)?;
+            let (pid, command) = line.trim().split_once(char::is_whitespace)?;
             Some((pid.parse().ok()?, command.trim().chars().take(200).collect()))
         })
         .collect();
+    (folders, commands)
+}
+
+#[cfg(windows)]
+fn describe(pids: &[u32]) -> (HashMap<u32, String>, HashMap<u32, String>) {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let ids: Vec<Pid> = pids.iter().map(|pid| Pid::from_u32(*pid)).collect();
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&ids),
+        true,
+        ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_cmd(UpdateKind::Always),
+    );
+    let (mut folders, mut commands) = (HashMap::new(), HashMap::new());
+    for (pid, process) in system.processes() {
+        // Another user's processes don't tell; those aren't yours to stop either.
+        if let Some(folder) = process.cwd() {
+            folders.insert(pid.as_u32(), windows_folder(&folder.to_string_lossy()));
+        }
+        let command: Vec<_> = process.cmd().iter().map(|part| part.to_string_lossy()).collect();
+        commands.insert(pid.as_u32(), command.join(" ").chars().take(200).collect());
+    }
+    (folders, commands)
+}
+
+/// Agents talk to their own helpers over a port, in the project's folder.
+/// Those aren't servers of the project, and stopping one breaks the agent.
+fn agents_own(command: &str) -> bool {
+    const PROGRAMS: [&str; 9] = ["claude", "codex", "gemini", "opencode", "cursor-agent", "agy", "copilot", "ollama", "kontinue"];
+    const HELPERS: [&str; 7] = ["agy_acp_server", "localharness", "language_server", "claude-code", "gemini-cli", "mcp-server", "chrome-devtools-mcp"];
+    // A script runs under node, python and the like, so its name comes second.
+    command.split_whitespace().take(3).enumerate().any(|(at, word)| {
+        let name = word.rsplit(['/', '\\']).next().unwrap_or(word).to_lowercase();
+        let name = name.trim_end_matches(".exe");
+        (at < 2 && PROGRAMS.contains(&name)) || HELPERS.iter().any(|one| name.starts_with(one) || word.contains(&format!("/{one}")))
+    })
+}
+
+fn detect(roots: &[String]) -> Vec<DetectedServer> {
+    let folder = |root: &String| {
+        let path = crate::system::real_path(root).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| root.clone());
+        #[cfg(windows)]
+        let path = windows_folder(&path);
+        path
+    };
+    // Deepest first, so a server in a nested project belongs to that one.
+    let mut folders: Vec<(String, &String)> = roots.iter().map(|root| (folder(root), root)).collect();
+    folders.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+    let me = std::process::id();
+    let listeners: Vec<(u32, u16)> = listeners().into_iter().filter(|(pid, _)| *pid != me).collect();
+    if listeners.is_empty() {
+        return Vec::new();
+    }
+    let mut pids: Vec<u32> = listeners.iter().map(|(pid, _)| *pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    let (cwds, commands) = describe(&pids);
     let mut servers: Vec<DetectedServer> = Vec::new();
     for (pid, port) in listeners {
+        if commands.get(&pid).is_some_and(|command| agents_own(command)) {
+            continue;
+        }
         let Some((_, root)) = cwds.get(&pid).and_then(|cwd| folders.iter().find(|(path, _)| inside(cwd, path))) else {
             continue;
         };
         // One row per process: its lowest port (dev servers often open a second one for reload).
-        if servers.iter().any(|s| s.pid == pid) {
+        if let Some(known) = servers.iter_mut().find(|s| s.pid == pid) {
+            known.port = known.port.min(port);
             continue;
         }
         servers.push(DetectedServer { pid, port, command: commands.get(&pid).cloned().unwrap_or_default(), root: root.to_string() });
     }
     servers.sort_by_key(|s| s.port);
     servers
-}
-
-#[cfg(not(unix))]
-fn detect(_roots: &[String]) -> Vec<DetectedServer> {
-    Vec::new()
 }
 
 #[tauri::command(async)]
@@ -402,6 +499,8 @@ pub fn kode_stop_detected_server(root: String, pid: u32) -> Result<(), String> {
     {
         let _ = crate::system::command("/bin/kill").arg("-TERM").arg(pid.to_string()).status();
     }
+    #[cfg(not(unix))]
+    kill_group(pid);
     Ok(())
 }
 
@@ -419,6 +518,16 @@ mod tests {
         assert!(inside("/Users/me/app", "/Users/me/app/"));
         assert!(!inside("/Users/me/app-old", "/Users/me/app"));
         assert!(!inside("/anything", ""));
+    }
+
+    #[test]
+    fn helpers_of_agents_are_no_servers() {
+        for own in ["/Users/me/.agy/bin/agy_acp_server.par --port 0", "/opt/localharness_external_darwin_x64", "node /Users/me/.bun/bin/codex app-server", "/usr/local/bin/opencode serve", "node /x/node_modules/@playwright/mcp-server/cli.js"] {
+            assert!(agents_own(own), "{own}");
+        }
+        for yours in ["node /Users/me/app/node_modules/.bin/vite", "bun run dev", "python3 -m http.server 8000", "node server.js --name claude", "/Users/me/codex-clone/target/debug/api"] {
+            assert!(!agents_own(yours), "{yours}");
+        }
     }
 
     #[cfg(unix)]
@@ -448,6 +557,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(found.iter().any(|s| s.port == port && s.command.contains("http.server")), "{found:?}");
         assert!(detect(&["/nonexistent-kontinue".into()]).is_empty());
+    }
+
+    #[test]
+    fn reads_netstat_in_any_language() {
+        let out = "\r\nAktive Verbindungen\r\n\r\n  Proto  Lokale Adresse  Remoteadresse  Status  PID\r\n\
+                   \x20 TCP    0.0.0.0:135        0.0.0.0:0          ABHÖREN        1040\r\n\
+                   \x20 TCP    127.0.0.1:5173     0.0.0.0:0          LISTENING      9120\r\n\
+                   \x20 TCP    127.0.0.1:5173     127.0.0.1:60112    ESTABLISHED    9120\r\n\
+                   \x20 TCP    [::1]:3000         [::]:0             EN ESCUCHA     77\r\n\
+                   \x20 TCP    0.0.0.0:445        0.0.0.0:0          LISTENING      4\r\n";
+        assert_eq!(parse_netstat(out), vec![(1040, 135), (9120, 5173), (77, 3000)]);
+        assert!(inside(&windows_folder(r"C:\Users\Me\App\web\\"), &windows_folder(r"c:\users\me\app")));
+        assert!(!inside(&windows_folder(r"C:\Users\Me\App-old"), &windows_folder(r"C:\Users\Me\App")));
     }
 
     #[test]
