@@ -821,7 +821,7 @@ component PaneView inherits Rectangle {
     property <bool> talk: !root.fresh && pane.kind != TabKind.file && pane.kind != TabKind.diff && pane.kind != TabKind.terminal && pane.kind != TabKind.browser && pane.kind != TabKind.design && pane.kind != TabKind.phone;
     property <length> column: min(768px, root.width - 48px);
     clip: true;
-    TouchArea { clicked => { Work.focus-pane(pane.id); } }
+    TouchArea { clicked => { Work.focus-pane(pane.id); App.rested += 1; } }
     VerticalLayout {
         Tabs { pane: pane; }
         if pane.kind == TabKind.browser && pane.page >= 0: PageArea { vertical-stretch: 1; page: Web.pages[pane.page]; }

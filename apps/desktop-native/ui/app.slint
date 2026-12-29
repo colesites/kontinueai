@@ -235,6 +235,12 @@ export component MainWindow inherits Window {
     changed night => { Web.dark(root.night); }
     changed web-under => { Web.turned(root.web, root.web-under); }
 
+    // Under everything: a click nothing else wants takes the cursor out of what you write in.
+    TouchArea { clicked => { App.rested += 1; } }
+    nowhere := FocusScope { width: 0px; height: 0px; }
+    property <int> rested: App.rested;
+    changed rested => { nowhere.focus(); }
+
     if !root.ready: SignIn { }
     if root.ready: VerticalLayout {
         HorizontalLayout {

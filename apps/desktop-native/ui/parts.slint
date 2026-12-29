@@ -627,9 +627,11 @@ export component Pulse inherits Rectangle {
 export component Glass inherits Rectangle {
     in property <length> around: 18px;
     in property <color> line: Theme.edge-strong;
+    /// It is what you write in, so a click on it doesn't end that.
+    in property <bool> writes;
     callback pressed();
     // What is behind it can't be clicked through it.
-    TouchArea { mouse-cursor: default; clicked => { root.pressed(); } }
+    TouchArea { mouse-cursor: default; clicked => { if (!root.writes) { App.rested += 1; } root.pressed(); } }
     Rectangle { border-radius: root.around; backdrop-blur: 14px; background: Theme.glass; }
     Rectangle { border-radius: root.around; border-width: 1px; border-color: root.line; animate border-color { duration: Theme.quick; } }
     @children
@@ -673,7 +675,7 @@ export component WindowDrag inherits TouchArea {
     mouse-cursor: default;
     double-clicked => { App.zoom-window(); }
     pointer-event(event) => {
-        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) { App.drag-window(); }
+        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) { App.rested += 1; App.drag-window(); }
     }
 }
 

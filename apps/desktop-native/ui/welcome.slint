@@ -120,7 +120,7 @@ component Look inherits VerticalLayout {
             Text { text: "Tell me when a thread finishes or needs me"; color: Theme.text; font-size: Theme.body; font-weight: 500; }
             Text { text: "While you are in another app"; color: Theme.muted; font-size: Theme.label; }
         }
-        VerticalLayout { alignment: center; Switch { label: "Thread notifications"; checked: Welcome.tells; clicked => { Welcome.set-tells(!Welcome.tells); } } }
+        VerticalLayout { alignment: center; Switch { label: "Thread notifications"; on: Welcome.tells; clicked => { Welcome.set-tells(!Welcome.tells); } } }
     }
 }
 

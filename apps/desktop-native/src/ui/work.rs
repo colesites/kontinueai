@@ -501,7 +501,7 @@ impl Desk {
                 for tab in panes.iter_mut().flat_map(|pane| &mut pane.tabs).filter(|tab| tab.kind == TabKind::Browser) { if let Some(title) = super::web::title(&tab.id) { tab.title = title; } }
                 self.rows.retain(|id, _| panes.iter().any(|pane| pane.id == *id));
                 let rows: Vec<_> = panes.iter().map(|pane| self.rows.entry(pane.id.clone()).or_default().row(pane, dark)).collect();
-                seat(&self.list, self.panes.iter().map(|pane| pane.id.as_str()).collect(), panes.iter().map(|pane| pane.id.as_str()).zip(rows));
+                seat(&self.list, |row| row.id.clone(), rows);
                 self.panes = panes;
                 super::pick::again(window);
                 // What you choose in the model card shows there at once.
@@ -600,13 +600,16 @@ pub fn closable(pane: &str) -> Option<String> {
 }
 
 /// Panes that stay keep their place and what is typed in them: only one that is
-/// new is made, and only one that is gone is taken away.
-fn seat<'a, T: Clone + PartialEq + 'static>(list: &VecModel<T>, mut was: Vec<&'a str>, now: impl Iterator<Item = (&'a str, T)>) {
-    let now: Vec<_> = now.collect();
+/// new is made, and only one that is gone is taken away. Which ones there are is
+/// read from the list itself: with a copy of it kept apart, a change of look once
+/// left the old pane lying over the new one.
+fn seat<T: Clone + PartialEq + 'static, I: PartialEq>(list: &VecModel<T>, name: impl Fn(&T) -> I, now: Vec<T>) {
+    let mut was: Vec<I> = list.iter().map(|row| name(&row)).collect();
     for at in (0..was.len()).rev() {
-        if !now.iter().any(|one| one.0 == was[at]) { was.remove(at); list.remove(at); }
+        if !now.iter().any(|row| name(row) == was[at]) { was.remove(at); list.remove(at); }
     }
-    for (at, (id, row)) in now.into_iter().enumerate() {
+    for (at, row) in now.into_iter().enumerate() {
+        let id = name(&row);
         if was.get(at) == Some(&id) {
             if list.row_data(at).as_ref() != Some(&row) { list.set_row_data(at, row); }
             continue;
@@ -623,13 +626,22 @@ mod seats {
 
     #[test]
     fn panes_that_stay_are_not_made_again() {
-        let list = VecModel::from(vec![1, 2, 3]);
-        seat(&list, vec!["a", "b", "c"], [("a", 1), ("new", 9), ("b", 2), ("c", 4)].into_iter());
-        assert_eq!(list.iter().collect::<Vec<_>>(), [1, 9, 2, 4]);
-        seat(&list, vec!["a", "new", "b", "c"], [("c", 4), ("a", 1)].into_iter());
-        assert_eq!(list.iter().collect::<Vec<_>>(), [4, 1]);
-        seat(&list, vec!["c", "a"], std::iter::empty());
-        assert_eq!(list.row_count(), 0);
+        let list = VecModel::from(vec![("a", 1), ("b", 2), ("c", 3)]);
+        let seat = |now: &[(&'static str, i32)]| { seat(&list, |row| row.0, now.to_vec()); list.iter().collect::<Vec<_>>() };
+        assert_eq!(seat(&[("a", 1), ("new", 9), ("b", 2), ("c", 4)]), [("a", 1), ("new", 9), ("b", 2), ("c", 4)]);
+        assert_eq!(seat(&[("c", 4), ("a", 1)]), [("c", 4), ("a", 1)]);
+        assert_eq!(seat(&[]), []);
+    }
+
+    #[test]
+    fn a_pane_drawn_again_is_there_once() {
+        use kontinue_ui::{Pane, TabKind};
+        let list = VecModel::default();
+        // A thread, the same one in a new look, then Design in its place.
+        for kind in [TabKind::Draft, TabKind::Draft, TabKind::Design] {
+            seat(&list, |row: &Pane| row.id.clone(), vec![Pane { id: "main".into(), kind, ..Pane::default() }]);
+        }
+        assert_eq!(list.iter().map(|row| row.kind).collect::<Vec<_>>(), [TabKind::Design]);
     }
 }
 
@@ -650,7 +662,7 @@ pub fn recolour(window: &MainWindow) {
     super::terminals::redraw(window);
     DESK.with_borrow_mut(|desk| {
         desk.rows.clear();
-        let panes = std::mem::take(&mut desk.panes);
+        let panes = desk.panes.clone();
         desk.show(window, Show::Panes(panes));
     });
 }

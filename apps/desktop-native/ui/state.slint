@@ -50,6 +50,8 @@ export global App {
     in property <Question> question;
     /// Counts the messages you send: each shows itself.
     in-out property <int> sent;
+    /// Counts the clicks on nothing in particular: what you write in lets go.
+    in-out property <int> rested;
     /// 0 no, 1 go ahead, 2 the better way offered first.
     callback answer(how: int);
     in property <Gate> gate: checking;
