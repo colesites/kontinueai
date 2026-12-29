@@ -1,0 +1,54 @@
+// The menu bar's shortcuts, the shortcuts settings, and quick open.
+// Rust keeps them (src/ui/shortcuts.rs).
+
+export struct KeyLine { id: string, label: string, when: string, keys: [string], changed: bool, clash: bool, fixed: bool }
+export struct KeyGroup { title: string, lines: [KeyLine] }
+
+export global MenuKeys {
+    in property <keys> new-thread;
+    in property <keys> new-terminal;
+    in property <keys> new-browser;
+    in property <keys> import-session;
+    in property <keys> reopen;
+    in property <keys> close-tab;
+    in property <keys> settings;
+    in property <keys> palette;
+    in property <keys> sidebar;
+    in property <keys> panel;
+    in property <keys> terminal;
+    in property <keys> split-right;
+    in property <keys> split-down;
+    in property <keys> cycle-theme;
+    in property <keys> go-to-file;
+    in property <keys> next-thread;
+    in property <keys> previous-thread;
+    in property <keys> pin-thread;
+    in property <keys> choose-model;
+    in property <keys> dictate;
+    in property <keys> usage;
+
+    /// What keys a command has now, as you read them. The version goes up when keys change.
+    in property <int> version;
+    pure callback hint(id: string, version: int) -> string;
+
+    /// A command by its id, a command of the code editor, or a key with ⌘ held.
+    callback run(id: string);
+    callback edit(what: string);
+    callback press(key: string, shift: bool);
+    /// Everything else in the menu bar.
+    callback menu(id: string);
+    /// The screen or thread in front is another one.
+    callback moved();
+
+    // Settings → Keyboard shortcuts.
+    in property <[KeyGroup]> groups;
+    in property <bool> any-changed;
+    in property <string> warning;
+    /// The command whose keys you are pressing now.
+    in property <string> recording;
+    callback search(words: string);
+    callback record(id: string);
+    callback recorded(keys: string);
+    callback reset(id: string);
+    callback reset-all();
+}

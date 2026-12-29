@@ -1,0 +1,262 @@
+// Making and changing a bot: its face and name, its job, where it works, and
+// when it starts by itself. Also what its thread shows before its first work.
+import { Theme, Icons, Faces } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work, Pane } from "workstate.slint";
+import { Bots, BotIdea, BotTime } from "botstate.slint";
+import { Icon, Logo, IconButton, Button, Dialog, Buttons, Select, Press, BoxField, Area } from "parts.slint";
+
+component Label inherits Text { color: Theme.muted; font-size: Theme.label; }
+
+/// Quiet words you can press.
+component Words inherits Press {
+    in property <string> text;
+    in property <color> tint: Theme.muted;
+    in property <color> lit: Theme.text;
+    in property <length> tall: 28px;
+    label: text;
+    min-height: tall;
+    max-height: tall;
+    horizontal-stretch: 0;
+    Rectangle {
+        border-radius: Theme.round;
+        background: root.hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            Text { text: root.text; color: root.hover ? root.lit : root.tint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+component Idea inherits Press {
+    in property <BotIdea> idea;
+    label: idea.name;
+    height: 56px;
+    horizontal-stretch: 1;
+    Rectangle {
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: idea.chosen ? Theme.edge-strong : Theme.edge;
+        background: idea.chosen ? Theme.selected : root.hover ? Theme.hover : transparent;
+        Image { x: 13px; width: 24px; height: 24px; source: Faces.of(idea.face); }
+        VerticalLayout {
+            x: 47px;
+            width: parent.width - 59px;
+            alignment: center;
+            Text { text: idea.name; color: Theme.text; font-size: Theme.body; font-weight: 500; overflow: elide; }
+            Text { text: idea.hint; color: Theme.muted; font-size: Theme.caption; overflow: elide; }
+        }
+    }
+}
+
+component Time inherits Rectangle {
+    in property <BotTime> one;
+    in property <int> at;
+    callback list(name: string, at: Point);
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: Theme.edge;
+    VerticalLayout {
+        padding: 13px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            repeat := Select { width: 112px; text: one.repeat; clicked => { root.list("bot-repeat", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+            if one.day != "": Select { width: 118px; text: one.day; clicked => { root.list("bot-day", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+            time := BoxField { width: 92px; text: one.time; wrong: one.bad; placeholder: "9:00 AM"; edited(text) => { Bots.type-time(at, name.text, prompt.text, text); } }
+            name := BoxField { horizontal-stretch: 1; text: one.name; placeholder: "Name"; edited(text) => { Bots.type-time(at, text, prompt.text, time.text); } }
+            VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.delete; tint: Theme.faint; label: "Remove schedule"; clicked => { Bots.drop-time(at); } } }
+        }
+        prompt := Area { tall: 64px; soft: true; text: one.prompt; placeholder: "What should it do?"; edited(text) => { Bots.type-time(at, name.text, text, time.text); } }
+    }
+}
+
+/// Something that starts it, to tick.
+component Starts inherits Press {
+    in property <string> said;
+    in property <string> about;
+    in property <bool> on;
+    label: root.said;
+    checkable: true;
+    checked: root.on;
+    height: 34px;
+    Rectangle { border-radius: Theme.round; background: root.hover ? Theme.hover : transparent; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 15px;
+                height: 15px;
+                border-radius: 4px;
+                border-width: root.on ? 0px : 1px;
+                border-color: Theme.edge-strong;
+                background: root.on ? Theme.text : Theme.pane;
+                if root.on: Icon { source: Icons.check; size: 11px; tint: Theme.pane; }
+            }
+        }
+        Text { text: root.said; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 0; }
+        Text { text: root.about; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
+    }
+}
+
+export component BotDialog inherits Dialog {
+    title: Bots.title;
+    about: "A bot keeps one thread, so it remembers what it did before.";
+    wide: 620px;
+    close => { App.over = Over.none; }
+    function list(name: string, subject: string, at: Point) { App.under = Over.bot; Work.list-menu(name, subject); App.show(Over.work-before, at); }
+    Flickable {
+        height: min(root.height * 0.85 - 140px, all.preferred-height);
+        content-height: all.preferred-height;
+        mouse-drag-pan-enabled: false;
+        all := VerticalLayout {
+            padding: 20px;
+            padding-top: 12px;
+            spacing: 20px;
+            if Bots.id == "": Rectangle {
+                height: ceil(Bots.ideas.length / 2) * 64px - 8px;
+                for idea[at] in Bots.ideas: Idea { x: mod(at, 2) * (parent.width + 8px) / 2; y: floor(at / 2) * 64px; width: (parent.width - 8px) / 2; idea: idea; clicked => { Bots.take-idea(at); } }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Label { text: "Name"; }
+                    BoxField { init => { self.take-keyboard(); } tall: 36px; text-size: Theme.body; text <=> Bots.name; placeholder: "Scout"; edited => { Bots.typed(); } accepted => { if (Bots.ready) { Bots.save(); } } escaped => { root.close(); } }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 2px;
+                        for face in 8: VerticalLayout {
+                            alignment: center;
+                            one := Press {
+                                label: "Face " + (face + 1);
+                                checkable: true;
+                                checked: Bots.face == face;
+                                width: 32px;
+                                height: 32px;
+                                clicked => { Bots.face = face; }
+                                Rectangle {
+                                    border-radius: Theme.round;
+                                    background: Bots.face == face ? Theme.selected : one.hover ? Theme.hover : transparent;
+                                    Image { width: 20px; height: 20px; source: Faces.of(face); opacity: Bots.face == face || one.hover ? 1 : 0.55; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Label { text: "What is its job?"; }
+                Area { tall: 80px; soft: true; text <=> Bots.job; placeholder: "Keep me up to date on this repository"; edited => { Bots.typed(); } escaped => { root.close(); } }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Label { text: "Works in"; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    Select { min-width: 170px; text: Bots.project; clicked => { root.list("bot-project", "", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+                    Select { min-width: 130px; text: Bots.mode; clicked => { root.list("bot-mode", "", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+                    VerticalLayout {
+                        alignment: center;
+                        model := Press {
+                            label: "Model: " + Bots.model;
+                            height: 28px;
+                            clicked => { App.under = Over.bot; Work.menu-for = "bot"; App.show(Over.work-models, { x: self.absolute-position.x + 432px, y: self.absolute-position.y }); }
+                            Rectangle { border-radius: Theme.round; background: model.hover ? Theme.hover : transparent; }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 6px;
+                                VerticalLayout { alignment: center; Logo { provider: Bots.logo; size: 14px; } }
+                                Text { max-width: 176px; text: Bots.model; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+                                VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; tint: Theme.muted; } }
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Label { text: "Starts by itself"; }
+                VerticalLayout {
+                    spacing: 8px;
+                    if Bots.watches.length + Bots.hooks.length > 0: Rectangle {
+                        border-radius: Theme.large;
+                        border-width: 1px;
+                        border-color: Theme.edge;
+                        VerticalLayout {
+                            padding: 4px;
+                            for one[at] in Bots.watches: Starts { said: one.said; about: one.about; on: one.on; clicked => { Bots.flip-watch(at); } }
+                            for one[at] in Bots.hooks: Starts { said: "The webhook " + one.name + " is called"; on: one.on; clicked => { Bots.flip-hook(at); } }
+                        }
+                    }
+                    for one[at] in Bots.times: Time { one: one; at: at; list(name, point) => { root.list(name, at, point); } }
+                    HorizontalLayout {
+                        alignment: start;
+                        add := Press {
+                            label: "Add a schedule";
+                            height: 28px;
+                            clicked => { Bots.add-time(); }
+                            Rectangle { border-radius: Theme.round; background: add.hover ? Theme.hover : transparent; }
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 10px;
+                                spacing: 6px;
+                                VerticalLayout { alignment: center; Icon { source: Icons.add; size: 13px; tint: add.hover ? Theme.text : Theme.muted; } }
+                                Text { text: "Add a schedule"; color: add.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        if Bots.id != "": VerticalLayout { alignment: start; Words { tall: 32px; text: "Remove bot"; tint: Theme.danger; lit: Theme.danger; clicked => { Bots.remove(); } } }
+        Rectangle { horizontal-stretch: 1; }
+        Buttons {
+            Button { text: "Cancel"; clicked => { root.close(); } }
+            Button { primary: true; text: Bots.id == "" ? "Create" : "Save"; enabled: Bots.ready; clicked => { Bots.save(); } }
+        }
+    }
+}
+
+/// What a bot's thread shows before its first work.
+export component BotIntro inherits Rectangle {
+    in property <Pane> pane;
+    VerticalLayout {
+        alignment: center;
+        padding-left: 24px;
+        padding-right: 24px;
+        HorizontalLayout { alignment: center; Image { width: 48px; height: 48px; source: Faces.of(pane.bot.face); } }
+        Rectangle { height: 16px; }
+        Text { text: pane.bot.name; color: Theme.text; font-size: 24px; font-family: Theme.title; font-weight: 600; letter-spacing: -0.6px; horizontal-alignment: center; overflow: elide; }
+        Rectangle { height: 6px; }
+        HorizontalLayout {
+            alignment: center;
+            Text { width: min(440px, root.width - 48px); text: pane.bot.job; color: Theme.muted; font-size: Theme.body; line-height-factor: Theme.snug; horizontal-alignment: center; wrap: word-wrap; }
+        }
+        Rectangle { height: 20px; }
+        VerticalLayout {
+            spacing: 4px;
+            for one in pane.bot.work: HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text { text: one.said; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                if one.id != "": Words { text: "Run now"; tint: Theme.text; clicked => { Bots.run(one.id); } }
+            }
+            HorizontalLayout { alignment: center; Words { text: pane.bot.work.length > 0 ? "Edit" : "Choose when it starts"; clicked => { Bots.open(pane.bot.id); } } }
+        }
+    }
+}

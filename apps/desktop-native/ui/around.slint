@@ -1,0 +1,178 @@
+// What stands around a turn: the files it changed, going back to before it,
+// and the pull requests that came out of the thread.
+import { Theme, Icons, FileIcons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work, WorkTurn, ChangedFile, PullBar, PanelTab } from "workstate.slint";
+import { Icon, IconButton, Button, Press, Switch, Spinner, Dialog, Buttons, Glass } from "parts.slint";
+
+export component PlusMinus inherits HorizontalLayout {
+    in property <int> added;
+    in property <int> removed;
+    spacing: 5px;
+    if root.added > 0: Text { text: "+" + root.added; color: Theme.success; font-size: Theme.label; vertical-alignment: center; }
+    if root.removed > 0: Text { text: "−" + root.removed; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; }
+}
+
+component FileName inherits HorizontalLayout {
+    in property <ChangedFile> file;
+    spacing: 7px;
+    VerticalLayout { alignment: center; Icon { source: FileIcons.of(file.icon); size: 13px; tint: Theme.faint; } }
+    Text { text: file.name; color: Theme.text; font-size: Theme.label; vertical-alignment: center; }
+    Text { text: file.folder; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+}
+
+/// "3 files changed" under a reply.
+export component ChangesCard inherits Rectangle {
+    in property <WorkTurn> turn;
+    property <int> count: turn.changed.length;
+    property <bool> all;
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.raised;
+    clip: true;
+    VerticalLayout {
+        HorizontalLayout {
+            height: 42px;
+            padding-left: 14px;
+            padding-right: 7px;
+            spacing: 9px;
+            VerticalLayout { alignment: center; Icon { source: Icons.diff; size: 14px; } }
+            Text { text: root.count == 1 ? "1 file changed" : root.count + " files changed"; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+            PlusMinus { added: turn.added; removed: turn.removed; }
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+            VerticalLayout { alignment: center; Button { tall: 28px; text: "Review"; clicked => { Work.open-panel(PanelTab.review); } } }
+            VerticalLayout { alignment: center; Button { tall: 28px; text: "View changes"; clicked => { Work.open-changed(""); } } }
+        }
+        Rectangle { height: 1px; background: Theme.edge; }
+        VerticalLayout {
+            padding: 5px;
+            for file[at] in turn.changed: Press {
+                property <bool> shown: at < 5 || root.all;
+                label: file.path;
+                visible: shown;
+                height: shown ? 28px : 0px;
+                around: 10px;
+                clicked => { Work.open-changed(file.path); }
+                Rectangle {
+                    border-radius: 10px;
+                    background: parent.hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 10px;
+                        FileName { file: file; horizontal-stretch: 1; }
+                        PlusMinus { added: file.added; removed: file.removed; }
+                    }
+                }
+            }
+            if root.count > 5: more := Press {
+                label: root.all ? "Show fewer" : "Show " + (root.count - 5) + " more";
+                height: 28px;
+                around: 10px;
+                clicked => { root.all = !root.all; }
+                HorizontalLayout { padding-left: 9px; Text { text: more.label; color: more.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+            }
+        }
+    }
+}
+
+/// Asked before a thread goes back, when files changed since.
+export component RewindDialog inherits Dialog {
+    title: "Rewind to this message";
+    about: Work.back-problem != "" ? "The code can't go back: " + Work.back-problem : (Work.back-count == 1 ? "1 file" : Work.back-count + " files") + " changed since this message. Put the code back as it was too?";
+    wide: 480px;
+    takes-keys: true;
+    close => { App.over = Over.none; }
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 12px;
+        spacing: 10px;
+        if Work.back-files.length > 0: Rectangle {
+            border-radius: Theme.large;
+            border-width: 1px;
+            border-color: Theme.edge;
+            VerticalLayout {
+                padding: 5px;
+                for file in Work.back-files: HorizontalLayout {
+                    height: 28px;
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    spacing: 10px;
+                    FileName { file: file; horizontal-stretch: 1; }
+                    Text { text: file.gone ? "Delete" : "Restore"; color: file.gone ? Theme.danger : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                }
+                if Work.back-count > Work.back-files.length: HorizontalLayout { height: 28px; padding-left: 9px; Text { text: "and " + (Work.back-count - Work.back-files.length) + " more"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+            }
+        }
+        if Work.back-beside != "": Text { text: "\"" + Work.back-beside + "\" is working in the same folder. What it changed since then goes back too."; color: Theme.caution; font-size: Theme.label; wrap: word-wrap; }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { root.close(); } }
+        Button { text: "Chat only"; primary: Work.back-problem != ""; clicked => { root.close(); Work.go-back(false); } }
+        if Work.back-problem == "": Button { text: "Chat and code"; primary: true; clicked => { root.close(); Work.go-back(true); } }
+    }
+}
+
+/// A pull request of this thread, above its message box.
+export component PullCard inherits Rectangle {
+    in property <PullBar> pull;
+    in property <string> pane;
+    /// An agent works in this folder: its branch must stay.
+    in property <bool> busy;
+    property <bool> free: pull.busy == "";
+    property <bool> roomy: self.width > 600px;
+    property <bool> sure;
+    property <color> tone: pull.merged ? Theme.muted : pull.tone == 1 ? Theme.success : pull.tone == 2 ? Theme.caution : pull.tone == 3 ? Theme.danger : Theme.faint;
+    Timer { interval: 6s; running: root.sure; triggered => { root.sure = false; } }
+    Glass { around: 16px; }
+    VerticalLayout {
+        HorizontalLayout {
+            height: 42px;
+            padding-left: 14px;
+            padding-right: 7px;
+            spacing: 9px;
+            VerticalLayout { alignment: center; Icon { source: pull.merged ? Icons.merged : Icons.pull; size: 14px; tint: root.tone; } }
+            Press {
+                label: "Open #" + pull.number + " in the browser";
+                horizontal-stretch: 1;
+                min-width: 0px;
+                clicked => { Work.pull(root.pane, pull.url, "web"); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "#" + pull.number; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+                    Text { text: pull.title; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                }
+            }
+            Text { text: pull.stands; color: root.tone; font-size: Theme.label; vertical-alignment: center; }
+            if !pull.merged && root.roomy: HorizontalLayout {
+                spacing: 7px;
+                padding-left: 6px;
+                Text { text: "Auto-fix"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Switch { label: "Fix failing checks, conflicts and comments by itself"; on: pull.auto-fix; clicked => { Work.pull(root.pane, pull.url, pull.auto-fix ? "fix:off" : "fix:on"); } } }
+            }
+            if !pull.merged && !pull.here && pull.head != "" && root.roomy: VerticalLayout { alignment: center; Button { tall: 28px; enabled: root.free && !root.busy; text: pull.busy == "switch" ? "Checking out" : "Check out"; clicked => { Work.pull(root.pane, pull.url, "switch"); } } }
+            if !pull.merged && pull.can-merge: VerticalLayout {
+                alignment: center;
+                Button {
+                    tall: 28px;
+                    primary: pull.ready || root.sure;
+                    enabled: root.free;
+                    text: pull.busy == "merge" ? "Merging" : root.sure ? "Merge into " + pull.base + "?" : "Merge";
+                    clicked => { if (root.sure) { root.sure = false; Work.pull(root.pane, pull.url, "merge"); } else { root.sure = true; } }
+                }
+            }
+            if pull.merged && pull.done.length == 0: VerticalLayout { alignment: center; Button { tall: 28px; primary: true; enabled: root.free && !root.busy; text: pull.busy == "back" ? "Going back" : "Go back to " + pull.base; clicked => { Work.pull(root.pane, pull.url, "back"); } } }
+            if !pull.merged: VerticalLayout { alignment: center; IconButton { size: 28px; icon: Icons.more; tint: Theme.muted; label: "More"; clicked => { Work.list-menu("pull-bar", root.pane + " " + pull.url); App.show(Over.work-above, { x: self.absolute-position.x - 210px, y: self.absolute-position.y - 6px }); } } }
+            if pull.merged: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.close; tint: Theme.muted; label: "Dismiss"; clicked => { Work.pull(root.pane, pull.url, "dismiss"); } } }
+        }
+        if pull.problem != "" || pull.done.length > 0: VerticalLayout {
+            padding-left: 37px;
+            padding-right: 14px;
+            padding-bottom: 12px;
+            spacing: 3px;
+            if pull.problem != "": Text { text: pull.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+            for line in pull.done: Text { text: line.text; color: line.kept ? Theme.caution : Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+        }
+    }
+}

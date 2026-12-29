@@ -1,0 +1,115 @@
+// The Canvas screen: what others published, what you made, and the box to make more.
+// Rust fills it (src/ui/canvas.rs).
+
+export struct CanvasCard {
+    id: string,
+    prompt: string,
+    /// Its words on one line.
+    line: string,
+    video: bool,
+    thumb: image,
+    has-thumb: bool,
+    /// Its picture couldn't be had.
+    missing: bool,
+    /// "K-Image 1.0, 3:2".
+    about: string,
+    model: string,
+    ratio: string,
+    /// How long a video is.
+    length: string,
+    who: string,
+    face: image,
+    created: string,
+    published: bool,
+    busy: bool,
+    likes: int,
+    liked: bool,
+    mine: bool,
+    /// Not there yet: it is being made.
+    making: bool,
+    /// Where it goes in the gallery.
+    x: length,
+    y: length,
+    wide: length,
+    tall: length,
+}
+
+/// A picture to start from.
+export struct CanvasStart { picture: image, ready: bool }
+
+export global CanvasUi {
+    /// 0 what others published, 1 yours.
+    in-out property <int> tab;
+    /// 0 all, 1 images, 2 videos.
+    in-out property <int> kind;
+    /// 0 most liked, 1 newest.
+    in-out property <int> order;
+    in-out property <string> words;
+    in property <bool> loading;
+    /// Nothing in this list at all, whatever is chosen above it.
+    in property <bool> empty;
+    in property <string> credits;
+    in property <[CanvasCard]> shown;
+    /// How high the gallery is.
+    in property <length> tall;
+    in property <bool> more;
+
+    // The box.
+    /// 0 image, 1 video.
+    in-out property <int> mode;
+    in-out property <string> prompt;
+    in property <string> ratio;
+    in property <string> length;
+    in property <string> model;
+    in property <bool> generating;
+    /// How far a long video is, or "".
+    in property <string> progress;
+    in property <[CanvasStart]> starts;
+    in property <bool> can-start;
+    /// Counted up to put the keyboard in the box.
+    in-out property <int> writing;
+
+    /// The one that is open, big, and how wide it is for its height.
+    in property <CanvasCard> expanded;
+    in property <float> shape: 1;
+    in property <image> picture;
+    in property <bool> has-picture;
+
+    // The video that plays, in its tile or big.
+    /// This system plays them in the app.
+    in property <bool> films;
+    in property <string> playing;
+    in property <image> frame;
+    in property <bool> running;
+    in property <float> at;
+    in property <string> clock;
+    in property <bool> muted;
+
+    callback tabbed(at: int);
+    callback moded(mode: int);
+    callback room(width: length);
+    callback sifted();
+    callback ordered();
+    callback load-more();
+    callback send();
+    callback attach();
+    callback detach(at: int);
+    callback like(id: string);
+    callback publish(id: string);
+    callback share(id: string);
+    callback open(id: string);
+    callback step(by: int);
+    callback shut();
+    callback play(id: string);
+    /// You point at a tile; "" when you left it.
+    callback point(id: string);
+    callback play-pause();
+    callback seek(at: float);
+    callback mute();
+    /// Again with its "words", or from it as a new "image" or "video".
+    callback again(id: string, how: string);
+    callback hand-over(id: string);
+    callback words-copied(id: string);
+    callback save-file(id: string);
+    callback delete(id: string);
+}

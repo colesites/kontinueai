@@ -1,0 +1,198 @@
+// What every screen without a sidebar shares: its frame, the row with its name
+// and buttons, and tabs under it.
+import { Theme, Icons, Logos } from "theme.slint";
+import { Icon, IconButton, Press, Field, WindowDrag } from "parts.slint";
+import { PlaceTab } from "placestate.slint";
+
+export component PageTabs inherits Rectangle {
+    in property <[PlaceTab]> tabs;
+    in-out property <int> at;
+    callback picked(at: int);
+    height: 44px;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 16px;
+        alignment: start;
+        for tab[index] in root.tabs: one := Press {
+            label: tab.label;
+            checkable: true;
+            checked: root.at == index;
+            clicked => { root.at = index; root.picked(index); }
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: tab.label; color: root.at == index || one.hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+                if tab.count > 0: Text { text: tab.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            }
+            if root.at == index: Rectangle { x: 0; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.text; }
+        }
+    }
+    Rectangle { x: 0; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.edge; }
+}
+
+export struct PageSource { label: string, count: int, icon: image }
+
+/// What a screen shows, chosen in its top row.
+export component PageSources inherits HorizontalLayout {
+    in property <[PageSource]> sources;
+    in-out property <int> at;
+    callback picked(at: int);
+    spacing: 2px;
+    alignment: start;
+    for source[index] in root.sources: VerticalLayout {
+        alignment: center;
+        one := Press {
+            height: 30px;
+            label: source.label;
+            checkable: true;
+            checked: root.at == index;
+            clicked => { root.at = index; root.picked(index); }
+            Rectangle { border-radius: Theme.medium; background: root.at == index ? Theme.selected : one.hover ? Theme.hover : transparent; animate background { duration: Theme.quick; } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 11px;
+                spacing: 7px;
+                VerticalLayout { alignment: center; Icon { source: source.icon; size: 14px; tint: root.at == index ? Theme.text : Theme.muted; } }
+                Text { text: source.label; color: root.at == index || one.hover ? Theme.text : Theme.muted; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+                if source.count > 0: Text { text: source.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+/// A search box in a row of buttons.
+export component PageSearch inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> field.text;
+    in property <string> keys;
+    out property <bool> typing: field.focused;
+    callback edited();
+    callback left();
+    public function take-keyboard() { field.take-keyboard(); }
+    height: 32px;
+    min-width: 140px;
+    horizontal-stretch: 1;
+    border-radius: Theme.medium;
+    border-width: 1px;
+    border-color: field.focused ? Theme.edge-focus : Theme.edge;
+    background: Theme.raised;
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout { alignment: center; Icon { source: Icons.search; size: 13px; tint: Theme.muted; } }
+        field := Field { bare: true; tall: 32px; horizontal-stretch: 1; placeholder: root.placeholder; edited => { root.edited(); } escaped => { if (field.text != "") { field.text = ""; root.edited(); } else { root.left(); } } }
+        if field.text != "": VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 12px; tint: Theme.muted; icon: Icons.close; label: "Clear search"; clicked => { field.text = ""; root.edited(); } } }
+        if field.text == "" && root.keys != "": VerticalLayout { alignment: center; padding-right: 5px; Text { text: root.keys; color: Theme.faint; font-size: Theme.caption; } }
+    }
+}
+
+/// The picture of whoever makes something. Without a real one: a plain icon.
+export component Maker inherits Rectangle {
+    in property <string> owner;
+    in property <length> size: 36px;
+    in property <image> icon: Icons.plugins;
+    in property <bool> round;
+    property <image> mark: Logos.maker(root.owner, Logos.known);
+    property <bool> real: root.mark.width > 0;
+    width: size;
+    height: size;
+    border-radius: root.round ? root.size / 2 : root.size * 0.24;
+    border-width: root.real ? 0px : 1px;
+    border-color: Theme.edge-strong;
+    background: root.real ? transparent : Theme.hover;
+    clip: true;
+    if root.real: Image { width: 100%; height: 100%; source: root.mark; image-fit: contain; }
+    if !root.real: Icon { source: root.icon; size: root.size * 0.42; tint: Theme.muted; }
+}
+
+/// One line of a column of choices beside a list.
+export component SideLine inherits Press {
+    in property <string> text;
+    in property <int> count;
+    in property <image> icon;
+    in property <string> owner;
+    in property <bool> pictured;
+    in property <bool> on;
+    in property <bool> removable;
+    callback removed();
+    label: text;
+    height: 30px;
+    checkable: true;
+    checked: on;
+    Rectangle { border-radius: Theme.medium; background: root.on ? Theme.selected : root.hover ? Theme.hover : transparent; }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 9px;
+        if !root.pictured: VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; tint: root.on ? Theme.text : Theme.muted; } }
+        if root.pictured: VerticalLayout { alignment: center; Maker { owner: root.owner; size: 16px; } }
+        Text { text: root.text; color: root.on || root.hover ? Theme.text : Theme.muted; font-size: Theme.body; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+        if root.count > 0 && !(root.removable && root.hover): Text { text: root.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+    }
+    if root.removable: gone := IconButton { x: parent.width - 27px; y: 5px; size: 20px; icon-size: 11px; icon: Icons.close; tint: Theme.muted; opacity: root.hover || self.hover ? 1 : 0; label: "Remove " + root.text; clicked => { root.removed(); } }
+}
+
+/// The row at the top: its name, then what the screen puts there.
+export component PageTop inherits Rectangle {
+    in property <string> title;
+    height: 48px;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 10px;
+        Text { text: root.title; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; }
+        @children
+    }
+    Rectangle { x: 0; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.edge; }
+}
+
+export component PageFrame inherits Rectangle {
+    background: Theme.chrome;
+    min-width: 360px;
+    horizontal-stretch: 1;
+    WindowDrag { y: 0; height: 40px; }
+    Rectangle {
+        y: 40px;
+        height: parent.height - 40px;
+        background: Theme.edge;
+        border-top-left-radius: 12px;
+        Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; background: Theme.chrome; }
+        Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; background: Theme.pane; }
+        VerticalLayout {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 1px;
+            height: parent.height - 2px;
+            @children
+        }
+    }
+}
+
+/// A list of things in a box, with a line between them.
+export component Boxed inherits Rectangle {
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.card;
+    VerticalLayout { padding: 1px; @children }
+}
+
+export component BoxLine inherits Rectangle {
+    height: 1px;
+    Rectangle { x: 20px; width: parent.width - 40px; background: Theme.edge; }
+}
+
+/// `tone`: 0 plain, 1 careful, 2 good, 3 bad.
+export component Tag inherits Rectangle {
+    in property <string> text;
+    in property <int> tone;
+    property <color> ink: tone == 1 ? Theme.caution : tone == 2 ? Theme.success : tone == 3 ? Theme.danger : Theme.text;
+    height: 20px;
+    border-radius: Theme.small;
+    border-width: 1px;
+    border-color: tone == 0 ? Theme.edge-strong : ink.with-alpha(0.3);
+    background: tone == 0 ? Theme.selected : ink.with-alpha(0.1);
+    horizontal-stretch: 0;
+    HorizontalLayout { padding-left: 6px; padding-right: 6px; Text { text: root.text; color: root.ink; font-size: 10px; font-weight: 500; vertical-alignment: center; } }
+}

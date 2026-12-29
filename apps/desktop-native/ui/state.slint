@@ -1,0 +1,225 @@
+// What the window knows and what it can ask for. Rust fills the properties and
+// answers the callbacks; no component reaches the network or a file.
+
+export enum Gate { checking, out, waiting, in }
+export enum Page { work, chat, tasks, settings, notifications, automations, plugins, assistant, canvas, design }
+/// What floats over the window: menus beside the button that opened them, and cards.
+export enum Over { none, palette, models, add, account, themes, row, title, project, choose, rename, delete, delete-project, share, import, edit-project, work, work-above, work-before, work-models, ship, files, environment, bot, automation, hook, agent, limit, due, issue, mcp-server, skill-view, skill-new, creation, rewind, snapshot, design-colour, add-tab, about, plugin, started, move-project, host-token }
+export enum BlockKind { text, heading, item, code, table, rule, picture, drawing }
+export enum RowKind { projects, project, chat, recents, none, more }
+
+export struct TableLine { cells: [styled-text] }
+
+export struct Block {
+    kind: BlockKind,
+    styled: styled-text,
+    /// The code itself, for copying; where a picture is, in `root`. Commands with a `root` can be run there.
+    source: string,
+    root: string,
+    label: string,
+    level: int,
+    quoted: bool,
+    lines: [TableLine],
+}
+
+export struct SourceLink { title: string, host: string, url: string }
+
+export struct Turn {
+    id: string,
+    yours: bool,
+    text: string,
+    when: string,
+    blocks: [Block],
+    sources: [SourceLink],
+    thinking: string,
+    status: string,
+    live: bool,
+}
+
+export struct SideRow { kind: RowKind, id: string, title: string, when: string, pinned: bool, inside: bool, folded: bool }
+export struct ArchivedRow { id: string, title: string, when: string }
+export struct FileRow { name: string, picture: bool, look: string }
+export struct Lab { id: string, name: string }
+export struct ModelRow { heading: string, id: string, name: string, provider: string, about: string, included: bool, starred: bool }
+export struct Choice { id: string, label: string, chosen: bool }
+
+/// A question before something that can't be undone.
+export struct Question { title: string, about: string, action: string, danger: bool, first: string }
+
+export global App {
+    in property <Question> question;
+    /// Counts the messages you send: each shows itself.
+    in-out property <int> sent;
+    /// 0 no, 1 go ahead, 2 the better way offered first.
+    callback answer(how: int);
+    in property <Gate> gate: checking;
+    in property <string> gate-error;
+    in property <string> gate-url;
+    in property <string> name;
+    in property <string> email;
+    in property <string> plan;
+    in property <string> version;
+
+    in-out property <Page> page: Page.work;
+    /// The settings page, by its id ("general", "providers", …).
+    in-out property <string> section: "general";
+    in-out property <Over> over: none;
+    /// The dialog a menu was opened from; it comes back when the menu closes.
+    in-out property <Over> under: none;
+    /// Where the open menu belongs, in the window.
+    in-out property <length> over-x;
+    in-out property <length> over-y;
+    in-out property <bool> sidebar: true;
+    in-out property <string> notice;
+    in property <bool> full-screen;
+    /// Every message shows its buttons, not only the one under the pointer.
+    in property <bool> over-actions;
+    in property <bool> back;
+    in property <bool> forward;
+
+    in property <[SideRow]> rows;
+    in property <[ArchivedRow]> archived;
+    /// The chat or project a menu or a question is about.
+    in-out property <string> about-id;
+    in-out property <string> about-title;
+    in-out property <string> about-text;
+    in-out property <bool> about-pinned;
+    /// The chat whose name is being typed in the sidebar.
+    in-out property <string> renaming;
+    /// A menu of choices: projects to move to, a due date, a priority.
+    in property <[Choice]> choices;
+
+    in property <string> chat;
+    in property <string> title;
+    in property <bool> pinned;
+    in property <[Turn]> turns;
+    in property <[Turn]> live;
+    in property <bool> earlier;
+    in property <bool> loading;
+    in property <bool> busy;
+    in property <int> import-percent: -1;
+    in property <string> import-stage;
+    in-out property <string> import-problem;
+    in-out property <bool> importing;
+    in property <string> import-from;
+
+    in-out property <string> draft;
+    /// Counts up when Rust put text in the composer, so it takes the keyboard.
+    in-out property <int> focus-composer;
+    in-out property <bool> web;
+    /// Send as a deep research question.
+    in-out property <bool> research;
+    in property <bool> can-research;
+    /// How many reports are left, and why there can't be another.
+    in property <string> research-note;
+    in property <string> research-why;
+    in property <[FileRow]> files;
+    /// Files are being held over the window.
+    in property <bool> dropping;
+    in property <string> searches-used;
+    in property <float> searches-share;
+    in property <string> credits-used;
+    in property <float> credits-share;
+    /// Your message being changed.
+    in-out property <string> editing;
+
+    in property <[ModelRow]> models;
+    in property <[Lab]> labs;
+    /// "" shows every model, "*" the starred ones, else one lab's.
+    in-out property <string> models-view;
+    in-out property <bool> models-search;
+    in property <string> model-id;
+    in property <string> model;
+    in property <string> model-provider;
+    in property <bool> model-reasons;
+    in property <bool> reasoning;
+    in property <string> models-problem;
+
+
+    in property <int> tasks-due;
+    /// Some are past their time.
+    in property <bool> tasks-late;
+
+    /// Settings, General.
+    in-out property <bool> enter-sends: true;
+    in-out property <bool> ask-delete: true;
+    in-out property <bool> ask-unpin;
+    /// Goes up when the model picker should open.
+    in-out property <int> ask-model;
+
+    /// Settings, Personalization.
+    in-out property <string> you-name;
+    in-out property <string> you-about;
+    in-out property <string> you-instructions;
+    in-out property <int> you-style;
+
+    callback sign-in(new-account: bool);
+    callback cancel-sign-in();
+    callback sign-out();
+    /// A newer version, once one was found; `update-ready` when only a restart is left.
+    in property <string> update;
+    in property <bool> update-ready;
+    callback look-for-update();
+    callback restart();
+    callback new-chat(project: string);
+    callback open(chat: string);
+    callback go(back: bool);
+    callback fold(row: string);
+    callback show-more();
+    callback send(text: string);
+    callback stop();
+    callback attach();
+    /// Attaches what was copied, when it is files or a picture.
+    callback paste() -> bool;
+    callback personal-typed();
+    callback detach(at: int);
+    callback archive(chat: string, archived: bool);
+    callback regenerate();
+    callback edit(message: string, text: string);
+    callback rewind(message: string);
+    callback fork(message: string);
+    callback show-earlier();
+    callback rename(chat: string, title: string);
+    callback pin(chat: string, pinned: bool);
+    callback delete(chat: string);
+    callback import(link: string);
+    callback import-typed(link: string);
+    callback save-project(id: string, name: string, about: string);
+    callback delete-project(id: string);
+    callback edit-project(id: string);
+    callback list-projects(chat: string);
+    callback pick-model(id: string);
+    callback show-models(view: string, words: string);
+    callback star(id: string);
+    callback set-reasoning(on: bool);
+    callback retry-models();
+    callback set-theme(mode: int);
+    callback copy(text: string);
+    callback copy-chat();
+    callback copy-link(chat: string);
+    callback open-shared(chat: string);
+    callback open-link(url: string);
+    /// A page of the web app.
+    callback open-web(path: string);
+    callback drag-window();
+    /// The keyboard goes to the next thing, or back to the one before.
+    callback step(back: bool);
+    callback zoom-window();
+
+    callback choose(id: string);
+
+    /// The theme on screen changed, by you or by the system.
+    callback dark-changed();
+
+    /// Opens a menu beside what was clicked.
+    public function show(what: Over, at: Point) {
+        root.over-x = at.x;
+        root.over-y = at.y;
+        root.over = what;
+    }
+    public function ask-to-delete(chat: string, title: string) {
+        root.about-id = chat;
+        root.about-title = title;
+        if (root.ask-delete) { root.over = Over.delete; } else { root.over = Over.none; root.delete(chat); }
+    }
+}

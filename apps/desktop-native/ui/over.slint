@@ -1,0 +1,652 @@
+// Menus and cards that open over the window.
+import { Welcome } from "welcomestate.slint";
+import { StartedCard } from "welcome.slint";
+import { MoveDialog } from "move.slint";
+import { HostDialog } from "host.slint";
+import { NewTabCard } from "newtab.slint";
+import { ListView, AboutSlint, Palette } from "std-widgets.slint";
+import { DueCard } from "taskviews.slint";
+import { IssueDialog } from "tasks.slint";
+import { PluginDialog, SkillViewDialog, SkillNewDialog, McpServerDialog } from "plugins.slint";
+import { SearchCard } from "search.slint";
+import { BringCard } from "bring.slint";
+import { CreationView } from "canvas.slint";
+import { Web } from "web.slint";
+import { Theme, Icons, WorkIcons, FileIcons } from "theme.slint";
+import { Files } from "filestate.slint";
+import { MenuKeys } from "keystate.slint";
+import { App, Page, Over, ModelRow } from "state.slint";
+import { WorkPicker } from "picker.slint";
+import { Work, MenuLineItem, Pictures } from "workstate.slint";
+import { Side } from "sidestate.slint";
+import { ShipDialog } from "panel.slint";
+import { EnvironmentDialog } from "environment.slint";
+import { AutomationForm, HookForm } from "places.slint";
+import { BotDialog } from "bots.slint";
+import { AgentDialog, LimitDialog } from "newagent.slint";
+import { RewindDialog } from "around.slint";
+import { SnapshotDialog } from "snapshot.slint";
+import { Press, Icon, IconButton, Logo, Button, Field, Area, Menu, MenuRow, MenuLine, Dialog, Buttons, Pulse, Spinner } from "parts.slint";
+
+component AddMenu inherits Menu {
+    wide: 224px;
+    above: true;
+    close => { App.over = Over.none; }
+    MenuRow { icon: Icons.attach; text: "Add files or photos"; clicked => { App.over = Over.none; App.attach(); } }
+    MenuRow { icon: Icons.web; text: "Web search"; mark: App.web ? Icons.check : @image-url(""); clicked => { App.web = !App.web; App.research = false; App.over = Over.none; } }
+    if App.can-research: MenuRow {
+        icon: Icons.research;
+        text: "Deep research";
+        note: App.research ? "" : App.research-note;
+        mark: App.research ? Icons.check : @image-url("");
+        clicked => {
+            App.over = Over.none;
+            if (!App.research && App.research-why != "") { App.notice = App.research-why; } else { App.research = !App.research; App.web = false; }
+        }
+    }
+}
+
+component AccountMenu inherits Menu {
+    wide: 232px;
+    above: true;
+    close => { App.over = Over.none; }
+    function settings(section: string) { App.section = section; App.page = Page.settings; App.over = Over.none; }
+    function link(url: string) { App.over = Over.none; App.open-link(url); }
+    MenuRow { icon: Icons.person; text: App.name != "" ? App.name : App.email; note: App.plan; clicked => { settings("account"); } }
+    MenuLine { }
+    MenuRow { icon: Icons.settings; text: "Settings"; note: MenuKeys.hint("app.settings", MenuKeys.version); clicked => { settings("general"); } }
+    MenuRow { icon: Icons.usage; text: "Usage"; clicked => { settings("usage"); } }
+    MenuRow { icon: Theme.mode == 2 ? Icons.moon : (Theme.mode == 1 ? Icons.sun : Icons.system); text: "Theme"; mark: Icons.right; clicked => { App.over = Over.themes; } }
+    MenuLine { }
+    MenuRow { icon: Icons.keyboard; text: "Keyboard shortcuts"; clicked => { settings("shortcuts"); } }
+    MenuRow { icon: Icons.steps; text: "Getting started"; note: Welcome.done + " of " + Welcome.steps.length; clicked => { Welcome.open(); } }
+    MenuRow { icon: Icons.feedback; text: "Send feedback"; mark: Icons.away; clicked => { link("mailto:support@kontinueai.com?subject=Kontinue%20AI%20desktop"); } }
+    MenuRow { icon: Icons.news; text: "Changelog"; mark: Icons.away; clicked => { link("https://github.com/colesites/kontinueai/releases"); } }
+    MenuRow { icon: Icons.web; text: "Website"; mark: Icons.away; clicked => { link("https://kontinueai.com"); } }
+    MenuRow { logo: "github"; text: "GitHub"; mark: Icons.away; clicked => { link("https://github.com/colesites/kontinueai"); } }
+    MenuRow { logo: "x"; text: "X"; mark: Icons.away; clicked => { link("https://x.com/kontinueai"); } }
+    MenuLine { }
+    MenuRow { icon: Icons.download; text: App.update-ready ? "Restart to update" : App.update != "" ? "Update to " + App.update : "Check for updates"; clicked => { App.over = Over.none; if (App.update-ready) { App.restart(); } else { App.look-for-update(); } } }
+    MenuRow { icon: Icons.restart; text: "Restart Kontinue AI"; clicked => { App.over = Over.none; App.restart(); } }
+    MenuRow { icon: Icons.about; text: "About Kontinue AI"; clicked => { App.over = Over.about; } }
+    MenuLine { }
+    MenuRow { icon: Icons.leave; text: "Log out"; danger: true; clicked => { App.over = Over.none; App.sign-out(); } }
+}
+
+/// What this is, which one, and what it is made with.
+component AboutCard inherits Dialog {
+    title: "About Kontinue AI";
+    no-header: true;
+    takes-keys: true;
+    wide: 340px;
+    close => { App.over = Over.none; }
+    VerticalLayout {
+        padding: 28px;
+        padding-bottom: 20px;
+        spacing: 4px;
+        HorizontalLayout { alignment: center; Image { source: Icons.app; width: 72px; height: 72px; image-fit: contain; image-rendering: smooth; } }
+        Rectangle { height: 8px; }
+        Text { text: "Kontinue AI"; color: Theme.text; font-size: 18px; font-family: Theme.title; font-weight: 600; horizontal-alignment: center; }
+        Text { text: "Version " + App.version; color: Theme.muted; font-size: Theme.label; horizontal-alignment: center; }
+        Rectangle { height: 14px; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            Button { tall: 28px; text: "Changelog"; clicked => { App.over = Over.none; App.open-link("https://github.com/colesites/kontinueai/releases"); } }
+            Button { tall: 28px; text: "Check for updates"; clicked => { App.over = Over.none; App.look-for-update(); } }
+        }
+        Rectangle { height: 14px; }
+        // The licence of the toolkit that draws the window asks for this, here.
+        // It follows the system's colours, so it brings its own background.
+        HorizontalLayout { alignment: center; Rectangle { border-radius: Theme.medium; background: Palette.background; width: 216px; height: 112px; AboutSlint { } } }
+    }
+}
+
+component ThemeMenu inherits Menu {
+    wide: 176px;
+    above: true;
+    close => { App.over = Over.none; }
+    for name[mode] in ["System", "Light", "Dark"]: MenuRow {
+        icon: mode == 0 ? Icons.system : (mode == 1 ? Icons.sun : Icons.moon);
+        text: name;
+        mark: Theme.mode == mode ? Icons.check : @image-url("");
+        clicked => { App.set-theme(mode); App.over = Over.none; }
+    }
+}
+
+/// Whatever Rust listed for the thing that was clicked in Workspaces.
+component WorkMenu inherits Menu {
+    wide: Work.menu-wide;
+    property <length> most: Work.menu-search != "" || Work.menu-items.length > 24 ? 320px : root.height - 24px;
+    close => { App.over = Over.none; }
+    if Work.menu-search != "": VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout { alignment: center; Icon { source: Icons.search; size: 13px; } }
+            Field { init => { self.take-keyboard(); } bare: true; tall: 30px; placeholder: Work.menu-search; edited(words) => { Work.search-menu(words); } escaped => { App.over = Over.none; } accepted => { Work.name-menu("search", self.text); } }
+        }
+    }
+    if Work.menu-search != "": MenuLine { }
+    Flickable {
+        height: min(root.most, rows.preferred-height);
+        content-height: rows.preferred-height;
+        mouse-drag-pan-enabled: false;
+        rows := VerticalLayout {
+            for item in Work.menu-items: VerticalLayout {
+                if item.line: MenuLine { }
+                if item.heading: HorizontalLayout { height: 26px; padding-left: 8px; Text { text: item.label; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; } }
+                if item.field: HorizontalLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    name := Field { init => { self.text = item.label; self.take-keyboard(); } tall: 28px; placeholder: item.note; accepted => { if (self.text != "") { Work.name-menu(item.id, self.text); } } escaped => { App.over = Over.none; } }
+                    VerticalLayout { alignment: center; if item.busy: Spinner { size: 14px; } if !item.busy: Button { tall: 28px; primary: true; text: item.about; clicked => { if (name.text != "") { Work.name-menu(item.id, name.text); } } } }
+                }
+                if item.bar: VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    HorizontalLayout { spacing: 12px; Text { text: item.label; color: Theme.text; font-size: Theme.label; horizontal-stretch: 1; } Text { text: item.note; color: Theme.muted; font-size: Theme.label; overflow: elide; } }
+                    Rectangle { height: 4px; border-radius: 2px; background: Theme.hover; clip: true; Rectangle { x: 0; width: parent.width * clamp(item.share, 0, 1); background: item.tone == 2 ? Theme.danger : item.tone == 1 ? Theme.caution : Theme.primary; } }
+                }
+                if !item.line && !item.heading && !item.field && !item.bar: MenuRow {
+                    enabled: !item.off;
+                    plain: item.icon < 0 && item.logo == "";
+                    icon: item.icon >= 0 ? WorkIcons.of(item.icon) : @image-url("");
+                    logo: item.logo;
+                    text: item.label;
+                    about: item.about;
+                    note: item.note;
+                    danger: item.danger;
+                    caution: item.caution;
+                    tint: item.icon-tone == 1 ? Theme.muted : item.icon-tone == 2 ? Theme.caution : item.icon-tone == 3 ? Theme.warning : item.icon-tone == 4 || item.danger ? Theme.danger : item.caution ? Theme.caution : Theme.text;
+                    mark: item.chosen ? Icons.check : item.opens ? Icons.right : @image-url("");
+                    clicked => { Work.pick(item.id); }
+                    if item.end != "": IconButton { x: parent.width - 30px; y: (parent.height - 24px) / 2; size: 24px; icon-size: 11px; icon: WorkIcons.of(item.end-icon); label: item.end-label; clicked => { Work.pick(item.end); } }
+                }
+            }
+        }
+    }
+    if Work.menu-problem != "": VerticalLayout { padding: 8px; Text { text: Work.menu-problem; color: Theme.danger; font-size: Theme.caption; wrap: word-wrap; } }
+    if Work.menu-foot != "": VerticalLayout { padding: 8px; padding-bottom: 5px; Text { text: Work.menu-foot; color: Theme.faint; font-size: Theme.label; wrap: word-wrap; } }
+}
+
+component PinRow inherits MenuRow {
+    icon: App.about-pinned ? Icons.unpin : Icons.pin;
+    text: App.about-pinned ? "Unpin" : "Pin";
+    clicked => { App.over = Over.none; App.pin(App.about-id, !App.about-pinned); }
+}
+
+component RowMenu inherits Menu {
+    wide: 192px;
+    close => { App.over = Over.none; }
+    PinRow { }
+    MenuRow { icon: Icons.rename; text: "Rename"; clicked => { App.over = Over.none; App.renaming = App.about-id; } }
+    MenuRow { icon: Icons.share-chat; text: "Share"; clicked => { App.over = Over.share; } }
+    MenuRow { icon: Icons.folder; text: "Move to project"; mark: Icons.right; clicked => { App.list-projects(App.about-id); App.over = Over.choose; } }
+    MenuRow { icon: Icons.archive; text: "Archive"; clicked => { App.over = Over.none; App.archive(App.about-id, true); } }
+    MenuLine { }
+    MenuRow { icon: Icons.delete; text: "Delete"; danger: true; clicked => { App.ask-to-delete(App.about-id, App.about-title); } }
+}
+
+component TitleMenu inherits Menu {
+    close => { App.over = Over.none; }
+    MenuRow { icon: Icons.rename; text: "Rename"; clicked => { App.over = Over.rename; } }
+    PinRow { }
+    MenuRow { icon: Icons.copy; text: "Copy Markdown"; clicked => { App.over = Over.none; App.copy-chat(); } }
+    MenuLine { }
+    MenuRow { icon: Icons.delete; text: "Delete"; danger: true; clicked => { App.ask-to-delete(App.about-id, App.about-title); } }
+}
+
+component ProjectMenu inherits Menu {
+    close => { App.over = Over.none; }
+    MenuRow { icon: Icons.new; text: "New chat"; clicked => { App.over = Over.none; App.page = Page.chat; App.new-chat(App.about-id); } }
+    MenuRow { icon: Icons.rename; text: "Edit project"; clicked => { App.edit-project(App.about-id); } }
+    MenuLine { }
+    MenuRow { icon: Icons.delete; text: "Remove project"; danger: true; clicked => { App.over = Over.delete-project; } }
+}
+
+/// The projects a chat can move to.
+component ChooseMenu inherits Menu {
+    close => { App.over = Over.none; }
+    for choice in App.choices: MenuRow {
+        plain: true;
+        text: choice.label;
+        mark: choice.chosen ? Icons.check : @image-url("");
+        clicked => { App.over = Over.none; App.choose(choice.id); }
+    }
+}
+
+component LabButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> logo;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.medium;
+    background: on ? Theme.selected : (touch.has-hover ? Theme.hover : transparent);
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    if root.logo != "": Logo { provider: root.logo; size: 17px; }
+    if root.logo == "": Icon { source: root.icon; size: 15px; tint: root.on || touch.has-hover ? Theme.text : Theme.muted; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component ModelLine {
+    in property <ModelRow> model;
+    in property <bool> active;
+    callback over();
+    property <bool> chosen: App.model-id == model.id;
+    height: model.heading != "" ? 28px : 32px;
+    function pick() {
+        if (model.included) { App.pick-model(model.id); App.over = Over.none; App.focus-composer += 1; }
+        else { App.over = Over.none; App.open-web("/pricing"); }
+    }
+    if model.heading != "": Text { x: 10px; height: 100%; text: model.heading; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+    if model.heading == "": Rectangle {
+        accessible-role: list-item;
+        accessible-label: model.name + (model.included ? "" : ", needs a bigger plan");
+        accessible-item-selected: root.chosen;
+        accessible-action-default => { root.pick(); }
+        border-radius: Theme.medium;
+        background: root.active || touch.has-hover ? Theme.hover : transparent;
+        touch := TouchArea {
+            clicked => { root.pick(); }
+            changed has-hover => { if (self.has-hover) { root.over(); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+                Text { text: model.name; color: model.included ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                if root.chosen: VerticalLayout { alignment: center; Icon { source: Icons.check; size: 13px; } }
+                Rectangle { horizontal-stretch: 1; }
+                if !model.included: VerticalLayout { alignment: center; Icon { source: Icons.locked; size: 10px; tint: Theme.faint; } }
+                if !model.included: Text { text: "Upgrade"; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 20px;
+                        icon-size: 12px;
+                        icon: Icons.star;
+                        tint: model.starred ? Theme.text : Theme.faint;
+                        opacity: model.starred || touch.has-hover ? 1 : 0;
+                        label: model.starred ? "Remove the star" : "Star";
+                        clicked => { App.star(model.id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ModelPicker inherits Rectangle {
+    property <length> tall: 394px;
+    property <length> above: App.over-y - tall - 8px;
+    property <int> active: -1;
+    init => { App.show-models(App.models-view == "*" ? "*" : App.models-view, ""); words.take-keyboard(); }
+    TouchArea { clicked => { App.over = Over.none; } }
+    Rectangle {
+        x: clamp(App.over-x - self.width, 6px, root.width - self.width - 6px);
+        y: root.above >= 6px ? root.above : min(App.over-y + 36px, root.height - self.height - 6px);
+        width: 432px;
+        height: root.tall;
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        background: Theme.pane-glass;
+        backdrop-blur: 28px;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: Theme.dark ? transparent : #0000002e;
+        clip: true;
+        TouchArea { }
+        VerticalLayout {
+            padding: 1px;
+            HorizontalLayout {
+                height: 40px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+                VerticalLayout { alignment: center; Icon { source: Icons.search; size: 14px; } }
+                words := Field {
+                    bare: true;
+                    tall: 40px;
+                    placeholder: "Search models";
+                    edited(text) => { root.active = -1; App.show-models(App.models-view, text); }
+                    escaped => { App.over = Over.none; }
+                    down => { root.active = min(root.active + 1, App.models.length - 1); if (App.models[root.active].heading != "" && root.active < App.models.length - 1) { root.active += 1; } }
+                    up => { root.active = max(root.active - 1, 0); if (App.models[root.active].heading != "" && root.active > 0) { root.active -= 1; } }
+                    accepted => {
+                        if (root.active < 0 && App.models.length > 1 && App.models[0].heading != "") { root.active = 1; }
+                        if (App.models[max(root.active, 0)].included) { App.pick-model(App.models[max(root.active, 0)].id); App.over = Over.none; App.focus-composer += 1; }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.edge; }
+            HorizontalLayout {
+                height: root.tall - 43px;
+                Rectangle {
+                    width: 48px;
+                    labs := Flickable {
+                        content-height: list.preferred-height;
+                        mouse-drag-pan-enabled: false;
+                        list := VerticalLayout {
+                            padding: 8px;
+                            padding-top: 6px;
+                            spacing: 4px;
+                            LabButton { icon: Icons.star; label: "Starred"; on: !App.models-search && App.models-view == "*"; clicked => { words.text = ""; App.show-models("*", ""); } }
+                            LabButton { icon: Icons.all; label: "All models"; on: !App.models-search && App.models-view == ""; clicked => { words.text = ""; App.show-models("", ""); } }
+                            Rectangle { height: 1px; Rectangle { width: 24px; background: Theme.edge; } }
+                            for lab in App.labs: LabButton { logo: lab.id; label: lab.name; on: !App.models-search && App.models-view == lab.id; clicked => { words.text = ""; App.show-models(lab.id, ""); } }
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.edge; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 6px;
+                    if App.models.length > 0: ListView {
+                        for model[at] in App.models: ModelLine { width: parent.visible-width; model: model; active: root.active == at; over => { root.active = at; } }
+                    }
+                    if App.models.length == 0: VerticalLayout {
+                        alignment: start;
+                        padding: 10px;
+                        spacing: 10px;
+                        Text {
+                            text: App.models-problem != "" ? "The model list couldn't be loaded. " + App.models-problem : (App.models-search ? "No models match." : "Star a model to keep it here.");
+                            color: Theme.muted;
+                            font-size: Theme.body;
+                            wrap: word-wrap;
+                        }
+                        if App.models-problem != "": HorizontalLayout { alignment: start; Button { text: "Try again"; clicked => { App.retry-models(); } } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component QuickCard inherits Dialog {
+    title: "Go to file";
+    no-header: true;
+    high: true;
+    wide: 640px;
+    property <int> active;
+    close => { App.over = Over.none; }
+    init => { Files.quick-words = ""; words.take-keyboard(); }
+    function step(by: int) {
+        root.active = clamp(root.active + by, 0, max(0, Files.quick.length - 1));
+        if (root.active * 32px + list.content-y > list.height - 32px) { list.content-y = list.height - 32px - root.active * 32px; }
+        if (root.active * 32px + list.content-y < 0px) { list.content-y = -root.active * 32px; }
+    }
+    HorizontalLayout {
+        height: 48px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        VerticalLayout { alignment: center; Icon { source: Icons.search; size: 15px; } }
+        words := Field {
+            bare: true;
+            tall: 48px;
+            text-size: Theme.lead;
+            placeholder: "Go to file";
+            edited(text) => { Files.quick-words = text; Files.quick-typed(text); root.active = 0; list.content-y = 0px; }
+            escaped => { App.over = Over.none; }
+            down => { root.step(1); }
+            up => { root.step(-1); }
+            accepted => { if (root.active < Files.quick.length) { Files.quick-picked(Files.quick[root.active].path); } }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.edge; }
+    if Files.quick.length == 0: VerticalLayout { padding: 14px; padding-left: 16px; Text { text: Files.quick-known ? "No files match." : "Reading the project"; color: Theme.muted; font-size: Theme.body; } }
+    VerticalLayout {
+        padding: Files.quick.length > 0 ? 6px : 0px;
+        list := ListView {
+            height: Files.quick.length > 0 ? min(root.height * 0.62 - 61px, Files.quick.length * 32px) : 0px;
+            for file[at] in Files.quick: Rectangle {
+                height: 32px;
+                border-radius: Theme.medium;
+                background: root.active == at ? Theme.selected : transparent;
+                accessible-role: list-item;
+                accessible-label: file.path;
+                accessible-action-default => { Files.quick-picked(file.path); }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    VerticalLayout { alignment: center; Icon { source: FileIcons.of(file.icon); size: 14px; tint: Theme.muted; } }
+                    Text { text: file.name; color: Theme.text; font-size: Theme.body; vertical-alignment: center; }
+                    Text { text: file.folder; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                }
+                line := TouchArea { mouse-cursor: pointer; changed has-hover => { if (self.has-hover) { root.active = at; } } clicked => { Files.quick-picked(file.path); } }
+            }
+        }
+    }
+}
+
+component ShareCard inherits Dialog {
+    title: App.about-title;
+    about: "Anyone with this link can read this conversation.";
+    wide: 480px;
+    property <bool> copied;
+    close => { App.over = Over.none; }
+    Timer { interval: 2s; running: root.copied; triggered => { root.copied = false; } }
+    Rectangle { height: 14px; }
+    Buttons {
+        Button { text: "Open in browser"; icon: Icons.outside; clicked => { App.open-shared(App.about-id); } }
+        Button { text: root.copied ? "Copied" : "Copy link"; icon: root.copied ? Icons.check : Icons.copy; primary: true; clicked => { App.copy-link(App.about-id); root.copied = true; } }
+    }
+}
+
+component RenameCard inherits Dialog {
+    title: "Rename conversation";
+    wide: 380px;
+    close => { App.over = Over.none; }
+    init => { name.text = App.about-title; name.take-keyboard(); name.select-all(); }
+    function save() { App.rename(App.about-id, name.text); App.over = Over.none; }
+    VerticalLayout { padding: 20px; padding-top: 12px; padding-bottom: 16px; name := Field { tall: 36px; placeholder: "Conversation title"; accepted => { root.save(); } escaped => { App.over = Over.none; } } }
+    Buttons {
+        Button { text: "Cancel"; clicked => { App.over = Over.none; } }
+        Button { text: "Save"; primary: true; enabled: name.text != ""; clicked => { root.save(); } }
+    }
+}
+
+component ProjectCard inherits Dialog {
+    title: App.about-id == "" ? "New project" : "Edit project";
+    wide: 420px;
+    close => { App.over = Over.none; }
+    init => { name.text = App.about-title; about-it.text = App.about-text; name.take-keyboard(); }
+    function save() {
+        if (name.text != "") { App.save-project(App.about-id, name.text, about-it.text); App.over = Over.none; }
+    }
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 12px;
+        padding-bottom: 16px;
+        spacing: 4px;
+        Text { text: "Name"; color: Theme.text; font-size: Theme.label; font-weight: 500; }
+        name := Field { tall: 36px; placeholder: "Project name"; accepted => { root.save(); } escaped => { App.over = Over.none; } }
+        Rectangle { height: 8px; }
+        Text { text: "Description (optional)"; color: Theme.text; font-size: Theme.label; font-weight: 500; }
+        about-it := Area { tall: 64px; placeholder: "What the chats in it are about"; escaped => { App.over = Over.none; } }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { App.over = Over.none; } }
+        Button { text: App.about-id == "" ? "Create project" : "Save"; primary: true; enabled: name.text != ""; clicked => { root.save(); } }
+    }
+}
+
+component ConfirmCard inherits Dialog {
+    in property <string> action;
+    callback confirmed();
+    wide: 400px;
+    close => { App.over = Over.none; }
+    Rectangle { height: 14px; }
+    Buttons {
+        Button { text: "Cancel"; clicked => { App.over = Over.none; } }
+        Button { text: root.action; danger: true; clicked => { App.over = Over.none; root.confirmed(); } }
+    }
+}
+
+/// A picture at its full size, over everything.
+export component Lightbox inherits Rectangle {
+    background: #000000d9;
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => { if (event.text == Key.Escape) { Pictures.path = ""; return accept; } reject }
+    }
+    TouchArea { clicked => { Pictures.path = ""; } }
+    property <image> picture: Pictures.of(Pictures.root, Pictures.path, Pictures.known);
+    property <float> fit: min(1, min(root.width * 0.92 / max(1px, picture.width * 1px), root.height * 0.9 / max(1px, picture.height * 1px)));
+    Rectangle {
+        width: root.picture.width * 1px * root.fit;
+        height: root.picture.height * 1px * root.fit;
+        border-radius: 12px;
+        clip: true;
+        Image { width: 100%; height: 100%; source: root.picture; }
+        TouchArea { }
+    }
+    shut := Press {
+        x: parent.width - 48px;
+        y: 16px;
+        width: 32px;
+        height: 32px;
+        label: "Close";
+        clicked => { Pictures.path = ""; }
+        Rectangle { border-radius: Theme.medium; background: shut.hover ? #ffffff1a : transparent; Icon { source: Icons.close; size: 16px; tint: shut.hover ? white : #ffffffb3; } }
+    }
+    Text { y: parent.height - self.height - 16px; max-width: parent.width * 0.8; text: Pictures.name; color: #ffffffb3; font-size: Theme.label; overflow: elide; }
+}
+
+component Answer inherits Press {
+    in property <string> text;
+    in property <int> look;
+    label: text;
+    height: 32px;
+    horizontal-stretch: 0;
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.look == 0 ? (root.hover ? Theme.hover : transparent) : root.look == 1 ? (root.hover ? Theme.selected : Theme.hover) : root.look == 2 ? Theme.danger.with-alpha(root.hover ? 0.25 : 0.15) : (root.hover ? Theme.primary.with-alpha(0.86) : Theme.primary);
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            Text { text: root.text; color: root.look == 0 || root.look == 2 ? Theme.danger : root.look == 1 ? Theme.text : Theme.on-primary; font-size: Theme.label; font-weight: 500; vertical-alignment: center; }
+        }
+    }
+}
+
+/// Asks what `App.question` says, over everything else.
+export component QuestionCard inherits Dialog {
+    title: App.question.title;
+    no-header: true;
+    wide: 400px;
+    close => { App.answer(0); }
+    keys := FocusScope {
+        init => { self.focus(); }
+        height: words.preferred-height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { App.answer(0); return accept; }
+            if (event.text == Key.Return) { App.answer(App.question.first != "" ? 2 : 1); return accept; }
+            return reject;
+        }
+        words := VerticalLayout {
+            padding: 20px;
+            spacing: 6px;
+            Text { text: App.question.title; color: Theme.text; font-size: Theme.lead; font-weight: 500; wrap: word-wrap; }
+            if App.question.about != "": Text { text: App.question.about; color: Theme.muted; font-size: Theme.body; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+            Rectangle { height: 10px; }
+            HorizontalLayout {
+                spacing: 8px;
+                if App.question.first != "": Answer { text: App.question.action; clicked => { App.answer(1); } }
+                Rectangle { horizontal-stretch: 1; }
+                Answer { look: 1; text: "Cancel"; clicked => { App.answer(0); } }
+                Answer { look: App.question.danger && App.question.first == "" ? 2 : 3; text: App.question.first != "" ? App.question.first : App.question.action; clicked => { App.answer(App.question.first != "" ? 2 : 1); } }
+            }
+        }
+    }
+}
+
+export component Overlays inherits Rectangle {
+    if App.over == Over.palette: SearchCard { }
+    if App.over == Over.models: ModelPicker { }
+    property <Over> now: App.over;
+    changed now => {
+        if (now == Over.none) { Side.activity(false); if (App.under != Over.none) { App.over = App.under; App.under = Over.none; } }
+    }
+    if App.over == Over.environment || App.under == Over.environment: EnvironmentDialog { }
+    if App.over == Over.bot || App.under == Over.bot: BotDialog { }
+    if App.over == Over.automation || App.under == Over.automation: AutomationForm { }
+    if App.over == Over.agent || App.under == Over.agent: AgentDialog { }
+    if App.over == Over.limit: LimitDialog { }
+    if App.over == Over.rewind: RewindDialog { }
+    if App.over == Over.snapshot: SnapshotDialog { }
+    if App.over == Over.due: DueCard { }
+    if App.over == Over.issue || App.under == Over.issue: IssueDialog { }
+    if App.over == Over.plugin: PluginDialog { }
+    if App.over == Over.skill-view: SkillViewDialog { }
+    if App.over == Over.skill-new: SkillNewDialog { }
+    if App.over == Over.mcp-server: McpServerDialog { }
+    if App.over == Over.creation || App.under == Over.creation: CreationView { }
+    if App.over == Over.hook || App.under == Over.hook: HookForm { }
+    if App.over == Over.import || App.under == Over.import: BringCard { }
+    if App.over == Over.ship: ShipDialog { }
+    if App.over == Over.add-tab: NewTabCard { }
+    if App.over == Over.work: WorkMenu { }
+    if App.over == Over.work-models: WorkPicker { }
+    if App.over == Over.work-above: WorkMenu { above: true; }
+    if App.over == Over.work-before: WorkMenu { before: true; }
+    if App.over == Over.add: AddMenu { }
+    if App.over == Over.account: AccountMenu { }
+    if App.over == Over.themes: ThemeMenu { }
+    if App.over == Over.about: AboutCard { }
+    if App.over == Over.started: StartedCard { }
+    if App.over == Over.move-project: MoveDialog { }
+    if App.over == Over.host-token: HostDialog { }
+    if App.over == Over.row: RowMenu { }
+    if App.over == Over.title: TitleMenu { }
+    if App.over == Over.project: ProjectMenu { }
+    if App.over == Over.choose: ChooseMenu { }
+    if App.over == Over.rename: RenameCard { }
+    if App.over == Over.share: ShareCard { }
+    if App.over == Over.files: QuickCard { }
+    if App.over == Over.edit-project: ProjectCard { }
+    if App.over == Over.delete: ConfirmCard { title: "Delete this chat?"; about: "\"" + App.about-title + "\" and its history are deleted here and on the web. This can't be undone."; action: "Delete"; confirmed => { App.delete(App.about-id); } }
+    if App.over == Over.delete-project: ConfirmCard { title: "Remove this project?"; about: "\"" + App.about-title + "\" goes away. Its chats stay in Recents."; action: "Remove"; confirmed => { App.delete-project(App.about-id); } }
+}
+
+export component Notice inherits Rectangle {
+    /// The web page on screen, which would hide it.
+    in property <int> page;
+    if App.notice != "": Rectangle {
+        x: max(12px, parent.width - (root.page == 1 ? Web.aside : 0px) - self.width - 16px);
+        y: parent.height - self.height - 42px;
+        width: min(400px, parent.width - 48px);
+        height: line.preferred-height;
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        background: Theme.pane-glass;
+        backdrop-blur: 28px;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.dark ? transparent : #0000002e;
+        // It goes by itself once you had time to read it, unless you point at it.
+        property <string> said: App.notice;
+        changed said => { away.restart(); }
+        away := Timer { interval: 4s + App.notice.character-count * 60ms; running: !over.has-hover; triggered => { App.notice = ""; } }
+        over := TouchArea { mouse-cursor: default; }
+        line := HorizontalLayout {
+            padding: 10px;
+            padding-left: 14px;
+            spacing: 8px;
+            Text { text: App.notice; color: Theme.text; font-size: Theme.body; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; accessible-role: text; accessible-label: self.text; }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.close; label: "Dismiss"; clicked => { App.notice = ""; } } }
+        }
+    }
+}

@@ -1,0 +1,356 @@
+// Workspaces: projects, bots, threads in tabs and panes, and what stands
+// beside them. Rust fills it and answers the callbacks, like App.
+import { PickedChip } from "pick.slint";
+import { Block } from "state.slint";
+
+export enum WorkKind { bots, bot, no-bots, projects, project, thread, loose, note, more, child, agent, section, rested }
+/// What a thread wants from you.
+export enum Mood { none, working, needs, done, failed, stopped }
+export enum PartKind { block, plan, steps, waiting, note, stopped }
+export enum TabKind { thread, draft, file, diff, terminal, browser, design, phone }
+export enum PanelTab { environment, files, changes, review, pulls }
+
+export struct WorkRow {
+    kind: WorkKind,
+    id: string,
+    title: string,
+    when: string,
+    /// Under the title: what it is doing, or the worktree it is in.
+    line: string,
+    worktree: bool,
+    logo: string,
+    face: int,
+    mood: Mood,
+    pinned: bool,
+    folded: bool,
+    /// How many threads and agents stand under it.
+    under: int,
+    /// Space above it.
+    gap: length,
+    /// Its pull request, 0 for none: open (1), merged (2) or closed (3).
+    pr: int,
+    pr-state: int,
+}
+
+/// More about the thread you point at.
+export struct Peek { chat: string, title: string, project: string, branch: string, worktree: bool, model: string, logo: string, pr: int, pr-state: int, at: string }
+
+export struct StepLine { id: string, icon: int, text: string, command: bool, running: bool, failed: bool, result: string,
+    /// How long it has run.
+    clock: string,
+    /// What you chose, for a question.
+    answer: string }
+/// Finished steps in a row, on one line that opens; a step alone has no `head`.
+export struct StepGroup { id: string, head: string, icon: int, failed: int, steps: [StepLine] }
+export struct TodoLine { title: string, state: int }
+/// `tone`: 0 faint, 1 live, 2 success, 3 danger, 4 muted, 5 caution. `run` stops it, `chat` is its thread.
+/// `thread`: it is one of its own, not a sub-agent.
+export struct AgentLine { id: string, run: string, chat: string, thread: bool, name: string, model: string, logo: string, line: string, task: string, files: string, tone: int, working: bool, state: string, time: string, steps: [StepGroup] }
+export struct AgentGroup { id: string, head: string, about: string, time: string, running: bool, /* open until you close it */ stays: bool, agents: [AgentLine] }
+/// One line of work: steps, several agents, or what it said and thought on the way.
+export struct WorkEntry { steps: StepGroup, group: AgentGroup, said: [Block], thought: string }
+
+/// One stretch of a reply, from top to bottom.
+export struct Part {
+    kind: PartKind,
+    block: Block,
+    head: string,
+    sub: string,
+    active: string,
+    entries: [WorkEntry],
+    todos: [TodoLine],
+    first: bool,
+}
+
+/// What went with a message of yours: 0 a picture, 1 a file, 2 a note.
+export struct Sent { kind: int, name: string, note: string, root: string, path: string }
+
+/// Pictures kept in a project. Ask with `known`, so a picture shows once it is read.
+export global Pictures {
+    in property <int> known;
+    pure callback of(root: string, path: string, known: int) -> image;
+    /// 0 being read, 1 ready, 2 not on this computer.
+    pure callback state(root: string, path: string, known: int) -> int;
+    /// The one shown full size.
+    in-out property <string> root;
+    in-out property <string> path;
+    in-out property <string> name;
+    /// A drawing an agent wrote as code: 0 being drawn, 1 ready, 2 it stays code.
+    pure callback drawing(kind: string, source: string, dark: bool, known: int) -> int;
+    pure callback drawn(kind: string, source: string, dark: bool, known: int) -> image;
+    /// The living thing, in a page beside your thread.
+    callback open-drawing(kind: string, source: string);
+    callback run-commands(code: string);
+}
+
+/// A file a turn changed, or one that goes back with the thread (`gone`: it is deleted).
+export struct ChangedFile { path: string, name: string, folder: string, icon: int, added: int, removed: int, gone: bool }
+
+export struct WorkTurn { id: string, yours: bool, text: string, sent: [Sent], when: string, parts: [Part], live: bool, notice: bool, changed: [ChangedFile], added: int, removed: int }
+
+export struct PullNews { text: string, /** It was left alone. */ kept: bool }
+/// A pull request on the bar of its thread. Tone: 0 quiet, 1 good, 2 waits, 3 bad.
+export struct PullBar { url: string, number: int, title: string, head: string, base: string, stands: string, tone: int, can-merge: bool, ready: bool, merged: bool, auto-fix: bool, here: bool, busy: string, problem: string, done: [PullNews] }
+
+export struct WorkTab { id: string, kind: TabKind, icon: int, title: string, logo: string, mood: Mood, preview: bool, unsaved: bool, closable: bool, active: bool }
+
+/// Something the agent waits for: your yes, or your choice.
+export struct Answer { label: string, note: string, chosen: bool }
+export struct Asked {
+    id: string,
+    title: string,
+    /// The first line of what it wants to do; `detail` is all of it.
+    line: string,
+    detail: styled-text,
+    more: bool,
+    options: [Answer],
+    many: bool,
+    /// What the empty field for typed words says; "" for none.
+    hint: string,
+    approve: bool,
+    edit: bool,
+    always: string,
+}
+export struct Later { id: string, when: string, said: string }
+export struct Account { id: string, name: string }
+
+export struct NoteChip { id: string, title: string }
+/// The bot whose thread this is, while nothing was said in it.
+export struct BotWork { id: string, said: string }
+export struct BotCard { id: string, name: string, job: string, face: int, work: [BotWork] }
+
+export struct Pane {
+    bot: BotCard,
+    /// Its place among `Terminals.views`; below 0 for none.
+    term: int,
+    /// The same among `Web.pages`.
+    page: int,
+    /// And among `Phones.views`.
+    phone: int,
+    enter-sends: bool,
+    id: string,
+    /// Shares of the space the panes have.
+    x: float, y: float, w: float, h: float,
+    focused: bool,
+    corner: bool,
+    tabs: [WorkTab],
+    kind: TabKind,
+    chat: string,
+    turns: [WorkTurn],
+    live: [WorkTurn],
+    loading: bool,
+    earlier: bool,
+    busy: bool,
+    plan: [TodoLine],
+    plan-count: string,
+    plan-done: int,
+    /// The step it is on, and its place.
+    plan-now: string,
+    plan-at: int,
+    asked: [Asked],
+    pulls: [PullBar],
+    queued: [string],
+    joining: [string],
+    scheduled: [Later],
+    problem: string,
+    /// A usage limit stopped it.
+    limit: bool,
+    limit-text: string,
+    limit-known: bool,
+    limit-lifted: bool,
+    accounts: [Account],
+    project: string,
+    project-id: string,
+    folder: string,
+    worktree: bool,
+    branch: string,
+    model: string,
+    logo: string,
+    effort: string,
+    mode: string,
+    mode-name: string,
+    context: string,
+    context-share: float,
+    files: [string], looks: [string],
+    chips: [PickedChip],
+    notes: [NoteChip],
+    /// Counts how often the words being written were changed for you.
+    draft-at: int,
+    /// Its file or change in Files.views; -1 for none.
+    view: int,
+}
+
+/// A row of the model picker: a heading, or a model.
+export struct PickRow { heading: string, id: string, name: string, logo: string, about: string, note: string, keys: string, locked: bool, off: bool, starred: bool, chosen: bool }
+export struct Shelf { id: string, logo: string, name: string }
+export struct MenuLineItem { id: string, label: string, about: string, note: string, logo: string, icon: int, chosen: bool, line: bool, heading: bool, danger: bool, caution: bool, off: bool, field: bool, busy: bool,
+    /// A bar under it, how full (0 to 1); below 0 for none. `tone` colours it.
+    bar: bool, share: float, tone: int,
+    /// Colours the icon: 0 not, 1 quiet, 2 careful, 3 warning, 4 danger.
+    icon-tone: int,
+    /// A second thing to do, at the end of the row.
+    end: string, end-icon: int, end-label: string,
+    /// It leads to another list.
+    opens: bool }
+
+export global Work {
+    in property <[WorkRow]> rows;
+    /// Snoozed and settled threads.
+    in property <[WorkRow]> resting;
+    in property <string> chat;
+    in property <[Pane]> panes;
+    in property <bool> all-folded;
+    in property <int> project-count;
+    in property <string> computer;
+    in-out property <bool> panel: true;
+    /// Counts what you send, and from which pane: it shows what you sent.
+    in-out property <int> sent;
+    in-out property <string> sent-from;
+    in-out property <PanelTab> panel-tab: environment;
+    in-out property <length> panel-width: 420px;
+    in-out property <bool> terminal;
+    /// Goes up when the model picker should open.
+    in-out property <int> ask-model;
+
+    // The folder the thread in front works in.
+    in property <string> root;
+    in property <string> branch;
+    in property <bool> repo;
+    in property <string> git-note;
+    in property <int> ahead;
+    in property <int> behind;
+    in property <int> added;
+    in property <int> removed;
+    in property <float> context-share;
+    in property <string> context-text;
+    in property <string> context-about;
+
+    in property <int> running;
+    /// Opens Design, or brings it to the front.
+    callback design();
+    in property <int> waiting;
+    /// Design is the front tab of a pane.
+    in property <bool> drawing;
+    in property <Peek> peeked;
+    /// Beside which row it stands.
+    in-out property <Point> peek-at;
+    /// Drafts you put aside.
+    in property <int> stashed;
+
+    /// The menu that is open, and what it lists.
+    in-out property <string> menu;
+    in-out property <string> menu-for;
+    in property <[MenuLineItem]> menu-items;
+    in property <length> menu-wide: 232px;
+    /// What its search field says; "" for a menu without one.
+    in property <string> menu-search;
+    in property <string> menu-foot;
+    in property <string> menu-problem;
+
+    // The model picker.
+    in property <[PickRow]> picks;
+    in property <[Shelf]> shelves;
+    /// "*" for the starred ones, "kode", or an agent.
+    in property <string> shelf;
+    in property <bool> pick-search;
+    in property <int> older;
+    in-out property <bool> all-ages;
+    in property <string> trouble;
+    in property <string> trouble-action;
+    in property <[string]> levels;
+    in property <int> level;
+    in property <string> level-name;
+    in property <bool> can-ultra: true;
+    in property <string> level-note;
+    /// How much the model has room for, where there is nothing to choose.
+    in property <string> window-note;
+    in property <string> pick-name;
+    in property <bool> ultra;
+    in property <bool> can-fast;
+    in property <bool> fast;
+    in property <[string]> windows;
+    in property <int> window;
+
+    /// The to-do list above the message box shows its steps.
+    in-out property <bool> plan-open: true;
+
+    callback open(thread: string);
+    /// "" for none.
+    callback peek(thread: string);
+    callback fold(row: string);
+    callback fold-all();
+    callback more(row: string);
+    callback settle(thread: string);
+    callback bring-back(thread: string);
+    callback start(project: string);
+    callback add-project();
+    callback open-bot(id: string);
+    callback hide-bots();
+
+    callback focus-pane(pane: string);
+    callback pick-tab(pane: string, tab: string);
+    callback close-tab(pane: string, tab: string);
+    callback keep-tab(tab: string);
+    callback split(pane: string, down: bool);
+    callback resize-pane(pane: string, across: float, down: float);
+
+    callback send(pane: string, text: string);
+    callback stop(pane: string);
+    callback typed(pane: string, text: string);
+    /// What is being written in a pane, for a composer that starts to show it.
+    pure callback words(string) -> string;
+    callback detach(pane: string, at: int);
+    /// The next of the permission modes.
+    callback next-mode(pane: string);
+    callback drop-note(id: string);
+    callback unqueue(pane: string, at: int);
+    /// `choice` is an option; -1 is no, -2 yes, -3 yes and always, -4 yes to every edit.
+    callback answer(pane: string, id: string, choice: int);
+    callback say(pane: string, id: string, words: string);
+    callback send-now(pane: string);
+    callback go-on(pane: string);
+    /// "again", "reset", or an account.
+    callback after-limit(pane: string, what: string);
+    callback send-later(id: string, now: bool);
+    /// How big the space for panes is.
+    callback space(width: length, height: length);
+    callback earlier(pane: string);
+    callback rewind(chat: string, message: string);
+    /// The question before a thread goes back.
+    in property <[ChangedFile]> back-files;
+    in property <int> back-count;
+    in property <string> back-problem;
+    in property <string> back-beside;
+    callback go-back(code: bool);
+    /// "" for all of them.
+    callback open-changed(path: string);
+    callback pull(pane: string, url: string, what: string);
+    in property <bool> navigator: true;
+    callback fork(chat: string, message: string);
+    callback edit(chat: string, message: string, text: string);
+    callback stop-agent(run: string);
+    callback stop-thread(chat: string);
+    /// What you opened or closed in replies stays so while they change.
+    in property <int> flips;
+    pure callback flipped(id: string, open: bool, flips: int) -> bool;
+    callback flip(id: string, open: bool);
+
+    callback open-panel(tab: PanelTab);
+    callback refresh(tab: PanelTab);
+    callback open-local(port: string);
+
+    /// Fills `menu-items` for `name`, about `subject`, then shows it at `at`.
+    callback list-menu(name: string, subject: string);
+    callback pick(id: string);
+    callback search-menu(words: string);
+    callback name-menu(id: string, words: string);
+
+    callback show-models(shelf: string, words: string);
+    callback pick-model(id: string);
+    callback star(id: string);
+    callback set-level(at: int);
+    callback set-ultra(on: bool);
+    callback set-fast(on: bool);
+    callback set-window(at: int);
+    callback mend-agent();
+}

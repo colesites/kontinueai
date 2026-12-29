@@ -1,0 +1,165 @@
+// The Tasks screen: pull requests and issues of your projects, and your own
+// tasks. Rust fills it (src/ui/todo.rs, src/ui/github.rs).
+
+export struct TaskRow {
+    /// A heading of the list instead of a task.
+    heading: string, group: int, count: int, folded: bool, first: bool,
+    id: string, title: string, done: bool, started: bool, due: string, late: bool,
+    /// 0 is medium, which goes unsaid; then low, high, urgent.
+    priority: int, priority-name: string, reminder: string, repeat: string, agent: bool,
+    /// "9:00am", when its day has a time.
+    time: string,
+}
+/// What the small pickers of a task say.
+export struct TaskFields { due: string, has-due: bool, late: bool, reminder: string, has-reminder: bool, repeat: string, has-repeat: bool, priority: int, priority-name: string }
+export struct TaskDetail { id: string, title: string, notes: string, status: int, done: bool, agent: bool, instruction: string, stamp: string }
+export struct TaskColumn { label: string, tasks: [TaskRow] }
+/// `day` 0 is a gap before the first or after the last.
+export struct DayCell { day: int, at: string, name: string, today: bool, tasks: [TaskRow], more: string }
+export struct DueDay { day: int, name: string, on: bool, today: bool }
+
+export struct GitLabel { name: string, ink: color }
+export struct Reviewer { name: string, tone: int }
+/// Narrows the pull requests or issues. `count` is how many it would leave.
+export struct TaskFilter { id: string, label: string, on: bool, count: int }
+/// A pull request or issue that waits for you, shown among your own tasks.
+export struct GitAsk { issue: bool, at: int, title: string, place: string, why: string, tone: int, action: string }
+/// Tones: 0 quiet, 1 careful, 2 good, 3 bad, 4 faint.
+export struct GitRow {
+    header: bool, issue: bool, at: int, number: string, title: string, draft: bool, labels: [GitLabel], project: string,
+    branch: string, added: string, removed: string, author: string, /** 0 open, 1 merged, 2 closed. */ state: int,
+    people: [Reviewer], checks: string, checks-tone: int, merge: string, merge-tone: int, comments: string,
+    when: string, action: string,
+}
+
+export global Tasks {
+    /// 0 your own, 1 pull requests, 2 issues.
+    in-out property <int> tab;
+    in property <int> pull-count;
+    in property <int> issue-count;
+    in property <int> open-count;
+    callback tabbed(at: int);
+
+    // Pull requests and issues.
+    in property <[GitRow]> rows;
+    in property <string> project: "All projects";
+    in property <bool> one-project;
+    in property <bool> loading;
+    in property <bool> known;
+    in property <bool> has-projects;
+    in property <[string]> problems;
+    in property <string> empty;
+    in-out property <string> words;
+    in property <string> find-keys;
+    /// 0 fine, 1 not signed in to GitHub, 2 its tool isn't installed.
+    in property <int> hub;
+    /// 0 open, 1 closed, 2 both.
+    in property <int> state;
+    in property <string> state-name;
+    in property <[TaskFilter]> filters;
+    in property <[GitAsk]> asks;
+    callback filter(id: string);
+    callback set-up-hub();
+    callback open-hub();
+    callback take(at: int);
+    callback open-ask(issue: bool, at: int);
+    callback start-ask(issue: bool, at: int);
+    /// A thread about one of your own tasks.
+    callback work-on(id: string);
+    callback shown();
+    callback refresh();
+    callback find();
+    callback open(at: int);
+    callback start(at: int);
+    // A new issue.
+    in property <string> issue-project;
+    in-out property <string> issue-title;
+    in-out property <string> issue-body;
+    in property <bool> issue-busy;
+    in property <string> issue-problem;
+    callback new-issue();
+    callback create-issue();
+
+    // Your own.
+    /// 0 list, 1 board, 2 calendar.
+    in-out property <int> view;
+    in property <string> summary;
+    in property <bool> waiting;
+    in property <bool> none;
+    in property <bool> no-match;
+    in property <bool> all-done;
+    in property <bool> reminders: true;
+    in property <string> computer;
+    in property <[TaskRow]> list;
+    in property <[TaskColumn]> columns;
+    in property <string> month;
+    in property <string> undated;
+    in property <[DayCell]> days;
+    /// The most tasks shown on one day, and whether it says there are more.
+    in property <int> day-most;
+    in property <bool> day-more;
+    in property <string> selected;
+    /// Where the keyboard is in the list.
+    in property <string> cursor;
+    in-out property <string> query;
+    in property <string> problem;
+    in property <string> deleted;
+    in property <[string]> undo-keys;
+    callback viewed(at: int);
+    callback search();
+    callback remind(on: bool);
+    callback select(id: string);
+    callback toggle(id: string);
+    callback remove(id: string);
+    callback undo();
+    callback dismiss();
+    callback fold(group: int);
+    /// The keyboard goes to the next row (1) or the one before (-1).
+    callback step(by: int);
+    /// Months ahead (1) or back (-1); 0 is this one.
+    callback turn(by: int);
+    callback more(at: string);
+    callback add-on(at: string);
+    callback move(id: string, status: int);
+    callback reschedule(id: string, at: string);
+
+    // The line that adds one.
+    in-out property <string> new-title;
+    in-out property <string> new-instruction;
+    in property <TaskFields> new;
+    in property <bool> new-agent;
+    in property <bool> new-dirty;
+    in property <bool> new-busy;
+    in property <string> new-problem;
+    /// Goes up when the line should take the keyboard.
+    in property <int> new-focus;
+    callback add();
+    callback new-typed();
+    callback new-agent-flip();
+    callback clear-due(owner: string);
+
+    // The open one.
+    in property <TaskDetail> task;
+    in property <TaskFields> fields;
+    in property <string> task-problem;
+    /// `field` is title, notes, status, agent or instruction.
+    callback change(id: string, field: string, value: string);
+
+    // The small calendar a due date is picked in; for `new` or `open`.
+    in property <string> due-month;
+    in property <[DueDay]> due-days;
+    in property <[string]> due-hints;
+    in property <string> due-time;
+    in property <bool> due-has;
+    callback ask-due(owner: string);
+    callback due-preset(at: int);
+    callback due-turn(by: int);
+    callback due-pick(day: int);
+    callback due-at(time: string) -> bool;
+
+    // A task on its way to another day or column.
+    in-out property <string> held;
+    in-out property <string> held-title;
+    in-out property <length> held-x;
+    in-out property <length> held-y;
+}

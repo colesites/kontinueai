@@ -1,0 +1,369 @@
+import { Theme, Icons } from "theme.slint";
+import { App, Turn, Block, BlockKind, SourceLink } from "state.slint";
+import { Icon, IconButton, Button, Pulse, Spinner } from "parts.slint";
+import { ReadButton } from "speech.slint";
+import { MenuKeys } from "keystate.slint";
+import { Said } from "words.slint";
+import { Pictures } from "workstate.slint";
+
+/// Under a message: small and quiet until you point at it.
+export component Action inherits IconButton { size: 24px; icon-size: 13px; }
+
+component Prose inherits StyledText {
+    default-color: Theme.text;
+    default-font-size: Theme.lead;
+    default-font-family: Theme.reading;
+    link-color: Theme.link;
+    selectable: true;
+    selection-background-color: Theme.selection;
+    selection-foreground-color: Theme.text;
+    link-clicked(url) => { App.open-link(url); }
+}
+
+/// Right click on a reply. What is selected is in the part with the keyboard.
+export component ReplyMenu inherits ContextMenuArea {
+    in property <string> text;
+    Menu {
+        MenuItem { title: "Copy"; activated => { MenuKeys.press("c", false); } }
+        MenuItem { title: "Copy Whole Reply"; enabled: root.text != ""; activated => { App.copy(root.text); } }
+    }
+}
+
+export component CopyButton {
+    in property <string> text;
+    in property <string> label: "Copy";
+    property <bool> copied;
+    width: 24px;
+    height: 24px;
+    Timer { interval: 1.5s; running: root.copied; triggered => { root.copied = false; } }
+    Action {
+        icon: root.copied ? Icons.check : Icons.copy;
+        label: root.copied ? "Copied" : root.label;
+        clicked => { App.copy(root.text); root.copied = true; }
+    }
+}
+
+component Code inherits Rectangle {
+    in property <Block> block;
+    property <bool> draws: block.kind == BlockKind.drawing;
+    property <bool> reads;
+    property <int> drawing: draws ? Pictures.drawing(block.label, block.source, Theme.dark, Pictures.known) : 2;
+    property <image> picture: draws && drawing == 1 ? Pictures.drawn(block.label, block.source, Theme.dark, Pictures.known) : @image-url("");
+    border-radius: Theme.round;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.code;
+    clip: true;
+    VerticalLayout {
+        HorizontalLayout {
+            height: 32px;
+            padding-left: 12px;
+            padding-right: 4px;
+            Text { text: root.draws ? (block.label == "mermaid" ? "Diagram" : "Interactive view") : block.label != "" ? block.label : "text"; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; horizontal-stretch: 1; }
+            if root.drawing == 1: VerticalLayout { alignment: center; Action { icon: Icons.code; selected: root.reads; label: root.reads ? "Show the drawing" : "Show the code"; clicked => { root.reads = !root.reads; } } }
+            if root.draws: VerticalLayout { alignment: center; Action { icon: Icons.outside; label: "Open it beside the thread"; clicked => { Pictures.open-drawing(block.label, block.source); } } }
+            if !root.draws && block.root != "": VerticalLayout { alignment: center; Action { icon: Icons.play; label: "Run in the terminal"; clicked => { Pictures.run-commands(block.source); } } }
+            VerticalLayout { alignment: center; CopyButton { text: block.source; label: "Copy code"; } }
+        }
+        Rectangle { height: 1px; background: Theme.edge; }
+        if root.drawing == 0: Rectangle { height: 140px; Spinner { size: 16px; } }
+        if root.drawing == 1 && !root.reads: Rectangle {
+            height: root.picture.width > 0 ? min(root.width, 720px) * (root.picture.height / root.picture.width) : 0px;
+            Image { x: (parent.width - self.width) / 2; width: min(root.width, 720px); height: 100%; source: root.picture; image-fit: contain; accessible-role: image; accessible-label: "A drawing. Its code can be shown."; }
+        }
+        if root.drawing == 2 || root.reads: Flickable {
+            height: lines.preferred-height + 24px;
+            content-width: max(self.width, lines.preferred-width + 24px);
+            content-height: self.height;
+            mouse-drag-pan-enabled: false;
+            lines := StyledText {
+                x: 12px;
+                y: 12px;
+                width: self.preferred-width;
+                height: self.preferred-height;
+                text: block.styled;
+                default-color: Theme.text;
+                default-font-family: Theme.mono;
+                default-font-size: 12.5px;
+                selectable: true;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+            }
+        }
+    }
+}
+
+component TableBlock inherits Rectangle {
+    in property <Block> block;
+    border-radius: Theme.round;
+    border-width: 1px;
+    border-color: Theme.edge;
+    clip: true;
+    VerticalLayout {
+        for line[row] in block.lines: Rectangle {
+            background: row == 0 ? Theme.hover : transparent;
+            if row > 0: Rectangle { y: 0; height: 1px; background: Theme.edge; }
+            HorizontalLayout {
+                padding: 9px;
+                spacing: 14px;
+                for cell in line.cells: Prose { text: cell; default-font-size: Theme.body; min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; }
+            }
+        }
+    }
+}
+
+/// What stands before an item, as high as its first line.
+component Marker inherits Rectangle {
+    in property <string> label;
+    property <bool> box: label == "☐" || label == "☑";
+    width: max(14px, number.preferred-width);
+    height: 24.5px;
+    number := Text {
+        text: root.box || root.label == "•" ? "" : root.label;
+        width: 100%;
+        height: 100%;
+        color: Theme.muted;
+        font-size: Theme.lead;
+        font-family: Theme.reading;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    if root.label == "•": Rectangle { width: 5px; height: 5px; border-radius: 2.5px; background: Theme.muted; }
+    if root.box: Rectangle {
+        width: 14px;
+        height: 14px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: root.label == "☑" ? Theme.success : Theme.faint;
+        if root.label == "☑": Icon { source: Icons.check; size: 10px; tint: Theme.success; }
+    }
+}
+
+/// A picture an agent put into its reply, from the project.
+component Shown inherits VerticalLayout {
+    in property <Block> block;
+    property <int> state: Pictures.state(block.root, block.source, Pictures.known);
+    property <image> picture: Pictures.of(block.root, block.source, Pictures.known);
+    /// How much of its size fits.
+    property <float> fit: min(1, min(root.width / max(1px, picture.width * 0.5px), 420px / max(1px, picture.height * 0.5px)));
+    spacing: 6px;
+    if root.state == 0: Rectangle { height: 120px; border-radius: Theme.large; background: Theme.hover; }
+    if root.state == 1: Rectangle {
+        height: root.picture.height * 0.5px * root.fit;
+        Rectangle {
+            x: 0;
+            width: root.picture.width * 0.5px * root.fit;
+            border-radius: Theme.large;
+            clip: true;
+            Image { width: 100%; height: 100%; source: root.picture; }
+            Rectangle { border-radius: Theme.large; border-width: 1px; border-color: Theme.edge; }
+            TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: "View " + (root.block.label != "" ? root.block.label : "the picture") + " full size";
+                accessible-action-default => { self.clicked(); }
+                clicked => { Pictures.root = root.block.root; Pictures.name = root.block.label; Pictures.path = root.block.source; }
+            }
+        }
+    }
+    if root.state == 2 || root.block.label != "": Text { text: root.state == 2 ? (root.block.label != "" ? root.block.label + ", " : "") + root.block.source + " isn't there" : root.block.label; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+}
+
+export component BlockView {
+    in property <Block> block;
+    HorizontalLayout {
+        padding-left: (block.level > 0 && block.kind != BlockKind.heading ? (block.level - 1) * 20px : 0px);
+        spacing: 10px;
+        if block.quoted: Rectangle { width: 3px; border-radius: 1.5px; background: Theme.edge-strong; }
+        if block.kind == BlockKind.item: VerticalLayout { alignment: start; Marker { label: block.label; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            if block.kind == BlockKind.text || block.kind == BlockKind.item: Prose {
+                text: block.styled;
+                default-color: block.quoted ? Theme.muted : Theme.text;
+            }
+            if block.kind == BlockKind.heading: VerticalLayout {
+                padding-top: 6px;
+                Prose { text: block.styled; default-font-size: block.level <= 1 ? 20px : (block.level == 2 ? 17px : 15px); }
+            }
+            if block.kind == BlockKind.code || block.kind == BlockKind.drawing: Code { block: block; }
+            if block.kind == BlockKind.table: TableBlock { block: block; }
+            if block.kind == BlockKind.picture: Shown { block: block; }
+            if block.kind == BlockKind.rule: VerticalLayout { padding-top: 6px; padding-bottom: 6px; Rectangle { height: 1px; background: Theme.edge; } }
+        }
+    }
+}
+
+component SourceChip {
+    in property <SourceLink> source;
+    in property <int> number;
+    height: 26px;
+    max-width: 260px;
+    accessible-role: button;
+    accessible-label: "Open source: " + source.title;
+    accessible-action-default => { App.open-link(source.url); }
+    Rectangle {
+        border-radius: 13px;
+        border-width: 1px;
+        border-color: Theme.edge;
+        background: touch.has-hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 6px;
+            Text { text: root.number; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            Text { text: source.host; color: Theme.muted; font-size: Theme.caption; vertical-alignment: center; }
+            Text { text: source.title; color: Theme.text; font-size: Theme.caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { App.open-link(source.url); } }
+}
+
+component Yours inherits Rectangle {
+    in property <Turn> turn;
+    property <bool> editing: App.editing == turn.id && turn.id != "";
+    over := TouchArea {
+        VerticalLayout {
+            spacing: 6px;
+            if !root.editing: Rectangle {
+                height: words.preferred-height + 20px;
+                // How wide the words are on one line.
+                line := Text { visible: false; text: turn.text; font-size: Theme.lead; }
+                Rectangle {
+                    x: parent.width - self.width;
+                    width: min(line.preferred-width + 34px, parent.width * 0.85);
+                    height: 100%;
+                    border-radius: 16px;
+                    background: Theme.bubble;
+                    words := Said { x: 16px; y: 10px; width: parent.width - 32px; text: turn.text; face: Theme.sans; }
+                }
+            }
+            if !root.editing: HorizontalLayout {
+                height: 24px;
+                padding-right: 4px;
+                spacing: 2px;
+                alignment: end;
+                opacity: over.has-hover && !turn.live ? 1 : 0;
+                Text { text: turn.when + "  "; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+                if !App.busy: Action { icon: Icons.edit; label: "Edit"; clicked => { App.editing = turn.id; } }
+                CopyButton { text: turn.text; label: "Copy"; }
+                Action { icon: Icons.fork; label: "Fork from here"; clicked => { App.fork(turn.id); } }
+                if !App.busy: Action { icon: Icons.rewind; label: "Rewind to here"; clicked => { App.rewind(turn.id); } }
+            }
+            if root.editing: Rectangle {
+                height: change.preferred-height + 64px;
+                border-radius: 16px;
+                background: Theme.bubble;
+                init => { change.text = turn.text; change.focus(); }
+                function save() {
+                    if (change.text != "" && change.text != turn.text) { App.edit(turn.id, change.text); }
+                    App.editing = "";
+                }
+                change := TextInput {
+                    x: 16px;
+                    y: 12px;
+                    width: parent.width - 32px;
+                    height: self.preferred-height;
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Theme.text;
+                    font-size: Theme.lead;
+                    selection-background-color: Theme.selection;
+                    selection-foreground-color: Theme.text;
+                    accessible-role: text-input;
+                    accessible-label: "Edit message";
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) { App.editing = ""; return accept; }
+                        if (event.text == Key.Return && event.modifiers.control) { save(); return accept; }
+                        reject
+                    }
+                }
+                HorizontalLayout {
+                    x: parent.width - self.width - 12px;
+                    y: parent.height - 40px;
+                    height: 28px;
+                    width: self.preferred-width;
+                    spacing: 6px;
+                    Button { tall: 28px; text: "Cancel"; clicked => { App.editing = ""; } }
+                    Button { tall: 28px; text: "Send"; primary: true; enabled: change.text != "" && change.text != turn.text; clicked => { save(); } }
+                }
+            }
+        }
+    }
+}
+
+component Theirs inherits Rectangle {
+    in property <Turn> turn;
+    in property <bool> last;
+    property <bool> show-thinking;
+    over := TouchArea {
+        VerticalLayout {
+            spacing: 11px;
+            if turn.live && turn.text == "" && turn.thinking == "": HorizontalLayout {
+                spacing: 9px;
+                VerticalLayout { alignment: center; Pulse { } }
+                Text { text: turn.status != "" ? turn.status : "Working"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; accessible-role: text; accessible-label: self.text; }
+            }
+            if turn.thinking != "": VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: start;
+                    toggle := TouchArea {
+                        width: head.preferred-width;
+                        height: 20px;
+                        accessible-role: button;
+                        accessible-label: root.show-thinking ? "Hide the thinking" : "Show the thinking";
+                        accessible-action-default => { root.show-thinking = !root.show-thinking; }
+                        clicked => { root.show-thinking = !root.show-thinking; }
+                        head := HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout { alignment: center; Icon { source: Icons.think; size: 14px; tint: toggle.has-hover ? Theme.text : Theme.muted; } }
+                            Text { text: turn.live && turn.text == "" ? "Thinking" : "Thought"; color: toggle.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; Icon { source: root.show-thinking ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; } }
+                        }
+                    }
+                }
+                if root.show-thinking: HorizontalLayout {
+                    spacing: 16px;
+                    Rectangle { width: 1px; background: Theme.edge; }
+                    Text { text: turn.thinking; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+            }
+            for block in turn.blocks: BlockView { block: block; }
+            if turn.sources.length > 0: VerticalLayout {
+                spacing: 5px;
+                Text { text: "Sources"; color: Theme.faint; font-size: Theme.caption; font-weight: 500; }
+                FlexboxLayout {
+                    spacing: 6px;
+                    for source[at] in turn.sources: SourceChip { source: source; number: at + 1; }
+                }
+            }
+            if !turn.live: HorizontalLayout {
+                height: 24px;
+                padding-left: -4px;
+                spacing: 2px;
+                alignment: start;
+                opacity: root.last || over.has-hover ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+                CopyButton { text: turn.text; label: "Copy"; }
+                Action { icon: Icons.fork; label: "Fork from here"; clicked => { App.fork(turn.id); } }
+                if !App.busy: Action { icon: Icons.rewind; label: "Undo this turn"; clicked => { App.rewind(turn.id); } }
+                ReadButton { about: turn.id; text: turn.text; }
+                if root.last && !App.busy: Action { icon: Icons.again; label: "Answer again"; clicked => { App.regenerate(); } }
+                Text { text: " " + turn.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            }
+        }
+    }
+    ReplyMenu { text: turn.text; }
+}
+
+export component TurnView {
+    in property <Turn> turn;
+    in property <bool> last;
+    VerticalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        if turn.yours: Yours { turn: turn; }
+        if !turn.yours: Theirs { turn: turn; last: root.last; }
+    }
+}

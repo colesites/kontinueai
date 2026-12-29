@@ -1,0 +1,489 @@
+// Your tasks as a list, a board by status and a month, and the details of one.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Tasks, TaskRow, TaskColumn, DayCell } from "taskstate.slint";
+import { Icon, IconButton, Button, Press, Area, Segmented, Switch } from "parts.slint";
+import { TaskCheck, TaskMeta, TaskInk, DueChip, PriorityChip, ReminderChip, RepeatChip } from "taskparts.slint";
+
+component Struck inherits Text {
+    in property <bool> done;
+    color: done ? Theme.muted : Theme.text;
+    font-size: Theme.body;
+    if root.done: Rectangle { x: 0; y: 9px; width: min(root.width, root.preferred-width); height: 1px; background: Theme.muted; }
+}
+
+/// Takes hold of a task when the pointer moves with the button down.
+component Hold inherits TouchArea {
+    in property <TaskRow> task;
+    property <bool> moved-it;
+    callback chosen();
+    callback dropped();
+    mouse-cursor: Tasks.held == task.id ? grabbing : default;
+    moved => {
+        if (self.pressed && (self.moved-it || abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 5px)) {
+            self.moved-it = true;
+            Tasks.held = task.id;
+            Tasks.held-title = task.title;
+            Tasks.held-x = self.absolute-position.x + self.mouse-x;
+            Tasks.held-y = self.absolute-position.y + self.mouse-y;
+        }
+    }
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.down) { self.moved-it = false; }
+        if (event.kind == PointerEventKind.up && self.moved-it) { root.dropped(); Tasks.held = ""; }
+        if (event.kind == PointerEventKind.cancel) { Tasks.held = ""; }
+    }
+    clicked => { if (!self.moved-it) { root.chosen(); } }
+}
+
+// ── List ────────────────────────────────────────────────────────────────────
+
+component Line inherits Rectangle {
+    in property <TaskRow> task;
+    in property <bool> keyed;
+    property <length> gap: task.heading != "" && !task.first ? 18px : 0px;
+    property <bool> over-line;
+    property <bool> over-bin;
+    property <bool> over-work;
+    property <bool> near: root.over-line || root.over-bin || root.over-work;
+    height: gap + (task.heading != "" ? 32px : 41px);
+    if task.heading != "": fold := Press {
+        x: 0;
+        y: root.gap;
+        width: self.preferred-width;
+        height: 28px;
+        label: task.heading;
+        clicked => { Tasks.fold(task.group); }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-right: 10px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Icon { source: task.folded ? Icons.right : Icons.down; size: 13px; tint: fold.hover ? Theme.text : Theme.muted; } }
+            Text { text: task.heading; color: task.group == 0 ? Theme.danger : Theme.text; font-size: Theme.label; font-weight: 600; vertical-alignment: center; }
+            Text { text: task.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+    if task.heading == "": Rectangle { x: 13px; y: parent.height - 1px; width: parent.width - 26px; height: 1px; background: Theme.edge; }
+    if task.heading == "": Rectangle {
+        border-radius: Theme.medium;
+        border-width: root.keyed ? 1px : 0px;
+        border-color: Theme.edge-focus;
+        background: Tasks.selected == task.id ? Theme.selected : root.near ? Theme.hover : transparent;
+        accessible-role: list-item;
+        accessible-label: task.title;
+        accessible-item-selected: Tasks.selected == task.id;
+        accessible-action-default => { Tasks.select(task.id); }
+        touch := TouchArea { mouse-cursor: pointer; changed has-hover => { root.over-line = self.has-hover; } clicked => { Tasks.select(task.id); } }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-right: 8px;
+            spacing: 12px;
+            VerticalLayout { alignment: center; TaskCheck { task: task; } }
+            VerticalLayout { alignment: center; horizontal-stretch: 1; min-width: 0px; Struck { height: 18px; done: task.done; text: task.title; overflow: elide; vertical-alignment: center; } }
+            if !root.near: TaskMeta { task: task; quiet: true; horizontal-stretch: 0; }
+            HorizontalLayout {
+                visible: root.near;
+                width: root.near ? self.preferred-width : 0px;
+                spacing: 4px;
+                VerticalLayout { alignment: center; work := Press { height: 28px; label: "Work on " + task.title; tip: "Start a thread about it"; changed hover => { root.over-work = self.hover; } clicked => { Tasks.work-on(task.id); } Rectangle { border-radius: Theme.medium; background: work.hover ? Theme.primary : Theme.selected; } HorizontalLayout { padding-left: 11px; padding-right: 11px; Text { text: "Start"; color: work.hover ? Theme.on-primary : Theme.text; font-size: Theme.label; font-weight: 500; vertical-alignment: center; } } } }
+                VerticalLayout { alignment: center; bin := IconButton { size: 28px; icon: Icons.delete; icon-size: 14px; tint: Theme.muted; label: "Delete " + task.title; changed hover => { root.over-bin = self.hover; } clicked => { Tasks.remove(task.id); } } }
+            }
+            Text { width: 136px; text: task.due; color: task.late ? Theme.danger : Theme.muted; font-size: Theme.label; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+        }
+    }
+}
+
+export component TaskList inherits VerticalLayout {
+    in property <bool> keyed;
+    alignment: start;
+    if Tasks.all-done: HorizontalLayout { padding-left: 12px; padding-bottom: 20px; Text { text: "Everything is done. Nothing open right now."; color: Theme.muted; font-size: Theme.body; } }
+    for task in Tasks.list: Line { task: task; keyed: root.keyed && task.id != "" && Tasks.cursor == task.id; }
+}
+
+// ── Board ───────────────────────────────────────────────────────────────────
+
+component BoardCard inherits Rectangle {
+    in property <TaskRow> task;
+    property <bool> facts: task.due != "" || task.started || task.priority != 0 || task.reminder != "" || task.repeat != "" || task.agent;
+    callback dropped();
+    border-radius: Theme.medium;
+    border-width: 1px;
+    border-color: Tasks.selected == task.id ? Theme.primary : Theme.edge;
+    background: Theme.card;
+    opacity: Tasks.held == task.id ? 0.4 : 1;
+    accessible-role: button;
+    accessible-label: task.title;
+    accessible-action-default => { Tasks.select(task.id); }
+    Hold { task: task; chosen => { Tasks.select(task.id); } dropped => { root.dropped(); } }
+    HorizontalLayout {
+        padding: 11px;
+        spacing: 10px;
+        VerticalLayout { padding-top: 1px; alignment: start; TaskCheck { task: task; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Struck { done: task.done; text: task.title; wrap: word-wrap; overflow: elide; max-height: 54px; min-height: 18px; line-height-factor: 1.16; }
+            if root.facts: TaskMeta { task: task; }
+        }
+    }
+}
+
+export component TaskBoard inherits HorizontalLayout {
+    property <length> each: (self.width - 24px) / 3;
+    property <int> over: Tasks.held == "" || Tasks.held-y < self.absolute-position.y || Tasks.held-x < self.absolute-position.x ? -1 : floor((Tasks.held-x - self.absolute-position.x) / (each + 12px));
+    function drop() { if (root.over >= 0 && root.over < 3) { Tasks.move(Tasks.held, root.over); } }
+    min-height: 240px;
+    spacing: 12px;
+    for column[at] in Tasks.columns: Rectangle {
+        width: root.each;
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: root.over == at ? Theme.primary : Theme.edge;
+        background: root.over == at ? Theme.selected : Theme.hover;
+        accessible-role: groupbox;
+        accessible-label: column.label;
+        VerticalLayout {
+            padding: 9px;
+            HorizontalLayout {
+                height: 32px;
+                padding-left: 8px;
+                padding-right: 8px;
+                Text { text: column.label; color: Theme.muted; font-size: Theme.label; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: column.tasks.length; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            }
+            if column.tasks.length == 0: Text { vertical-stretch: 1; min-height: 82px; text: Tasks.held != "" ? "Drop here" : "Nothing here"; color: Theme.faint; font-size: Theme.label; horizontal-alignment: center; vertical-alignment: center; }
+            if column.tasks.length > 0: VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+                for task in column.tasks: BoardCard { task: task; dropped => { root.drop(); } }
+            }
+        }
+    }
+}
+
+// ── Calendar ────────────────────────────────────────────────────────────────
+
+component DayTask inherits Rectangle {
+    in property <TaskRow> task;
+    in property <bool> roomy;
+    callback dropped();
+    height: 22px;
+    border-radius: Theme.small;
+    background: Tasks.selected == task.id ? Theme.selected : Theme.hover;
+    opacity: Tasks.held == task.id ? 0.4 : 1;
+    accessible-role: button;
+    accessible-label: task.title;
+    accessible-action-default => { Tasks.select(task.id); }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: task.done ? Theme.muted : TaskInk.flag(task.priority); } }
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+            name := Text { x: 0; width: 100%; text: task.title; color: task.done ? Theme.muted : Theme.text; font-size: Theme.caption; overflow: elide; vertical-alignment: center; }
+            if task.done: Rectangle { x: 0; width: min(parent.width, name.preferred-width); height: 1px; background: Theme.muted; }
+        }
+        if root.roomy && task.time != "": Text { text: task.time; color: Theme.muted; font-size: 10px; vertical-alignment: center; }
+    }
+    Hold { task: task; chosen => { Tasks.select(task.id); } dropped => { root.dropped(); } }
+}
+
+export component TaskCalendar inherits VerticalLayout {
+    /// How high it can be without scrolling.
+    in property <length> room;
+    property <int> lines: Tasks.days.length / 7;
+    property <length> each: (grid.width - 2px) / 7;
+    property <length> tall: max(max(104px, 12px + 24px + Tasks.day-most * 24px + (Tasks.day-more ? 18.5px : 0px)), lines > 0 ? (root.room - 68px) / lines : 0px);
+    property <int> over: Tasks.held == "" || Tasks.held-x < grid.absolute-position.x || Tasks.held-y < grid.absolute-position.y || Tasks.held-x > grid.absolute-position.x + grid.width ? -1
+        : floor((Tasks.held-x - grid.absolute-position.x) / each) + 7 * floor((Tasks.held-y - grid.absolute-position.y) / tall);
+    function drop() { if (root.over >= 0 && root.over < Tasks.days.length && Tasks.days[root.over].day > 0) { Tasks.reschedule(Tasks.held, Tasks.days[root.over].at); } }
+    alignment: start;
+    HorizontalLayout {
+        height: 44px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        Text { text: Tasks.month; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+        if Tasks.undated != "": HorizontalLayout { padding-right: 4px; Text { text: Tasks.undated; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+        Button { text: "Today"; clicked => { Tasks.turn(0); } }
+        VerticalLayout { alignment: center; Rectangle { width: 28px; height: 28px; border-radius: Theme.medium; background: Theme.hover; IconButton { size: 28px; tint: Theme.muted; icon: Icons.left; label: "Previous month"; clicked => { Tasks.turn(-1); } } } }
+        VerticalLayout { alignment: center; Rectangle { width: 28px; height: 28px; border-radius: Theme.medium; background: Theme.hover; IconButton { size: 28px; tint: Theme.muted; icon: Icons.right; label: "Next month"; clicked => { Tasks.turn(1); } } } }
+    }
+    HorizontalLayout {
+        height: 22.5px;
+        padding-bottom: 6px;
+        for name in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]: HorizontalLayout { width: root.each; padding-left: 8px; Text { text: name; color: Theme.faint; font-size: Theme.caption; font-weight: 500; vertical-alignment: center; } }
+    }
+    grid := Rectangle {
+        height: root.tall * root.lines + 2px;
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge;
+        clip: true;
+        for cell[at] in Tasks.days: box := Rectangle {
+            property <bool> last: at >= Tasks.days.length - 7;
+            x: 1px + mod(at, 7) * root.each;
+            y: 1px + floor(at / 7) * root.tall;
+            width: root.each;
+            height: root.tall;
+            background: root.over == at && cell.day > 0 ? Theme.selected : cell.day == 0 ? Theme.hover : transparent;
+            over := TouchArea { }
+            if mod(at, 7) != 6: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.edge; }
+            if !box.last: Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+            if cell.day > 0: Rectangle {
+                x: 8px;
+                y: 6px;
+                width: 24px;
+                height: 24px;
+                border-radius: Theme.small;
+                background: cell.today ? Theme.primary : transparent;
+                Text { text: cell.day; color: cell.today ? Theme.on-primary : Theme.muted; font-size: Theme.label; font-weight: cell.today ? 600 : 400; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            if cell.day > 0: plus := IconButton { x: parent.width - 27px; y: 8px; size: 20px; icon-size: 12px; tint: Theme.muted; icon: Icons.add; opacity: over.has-hover || self.hover || self.focused ? 1 : 0; label: "Add a task on " + cell.name; clicked => { Tasks.add-on(cell.at); } }
+            VerticalLayout {
+                x: 6px;
+                y: 32px;
+                width: parent.width - 13px;
+                height: self.preferred-height;
+                alignment: start;
+                spacing: 2px;
+                for task in cell.tasks: DayTask { task: task; roomy: root.each >= 163px; dropped => { root.drop(); } }
+                if cell.more != "": HorizontalLayout {
+                    alignment: start;
+                    more := Press { height: 16.5px; label: cell.more; clicked => { Tasks.more(cell.at); } HorizontalLayout { padding-left: 6px; padding-right: 6px; Text { text: cell.more; color: more.hover ? Theme.text : Theme.muted; font-size: Theme.caption; vertical-alignment: center; } } }
+                }
+            }
+        }
+    }
+}
+
+// ── Details ─────────────────────────────────────────────────────────────────
+
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    height: 36px;
+    Text { text: root.label; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+    VerticalLayout { alignment: center; @children }
+}
+
+export component TaskInspector inherits Rectangle {
+    out property <bool> typing: title.has-focus || notes.focused || instruction.focused;
+    callback left();
+    width: 340px;
+    background: Theme.card;
+    /// Whose words are in the fields: saved to it even when another opens.
+    property <string> of;
+    property <string> now: Tasks.task.id;
+    property <string> its-title: Tasks.task.title;
+    property <string> its-notes: Tasks.task.notes;
+    property <string> its-instruction: Tasks.task.instruction;
+    public function keep() {
+        if (root.of == "") { return; }
+        if (title.text != root.its-title || root.now != root.of) { Tasks.change(root.of, "title", title.text); }
+        if (notes.text != root.its-notes || root.now != root.of) { Tasks.change(root.of, "notes", notes.text); }
+        if (Tasks.task.agent && (instruction.text != root.its-instruction || root.now != root.of)) { Tasks.change(root.of, "instruction", instruction.text); }
+    }
+    function fill() { root.of = Tasks.task.id; title.text = Tasks.task.title; notes.text = Tasks.task.notes; instruction.text = Tasks.task.instruction; view.content-y = 0; }
+    function shut() { root.keep(); root.of = ""; root.left(); Tasks.select(""); }
+    init => { root.fill(); }
+    changed now => { if (root.now != "") { root.fill(); } }
+    changed its-title => { if (!title.has-focus) { title.text = root.its-title; } }
+    changed its-notes => { if (!notes.focused) { notes.text = root.its-notes; } }
+    changed its-instruction => { if (!instruction.focused) { instruction.text = root.its-instruction; } }
+    accessible-role: groupbox;
+    accessible-label: "Task details";
+    Rectangle { x: 0; width: 1px; background: Theme.edge; }
+    HorizontalLayout {
+        y: 0;
+        height: 52px;
+        padding-left: 21px;
+        padding-right: 12px;
+        spacing: 2px;
+        Text { text: "Details"; color: Theme.muted; font-size: Theme.label; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; IconButton { size: 24px; tint: Theme.muted; icon: Icons.delete; label: "Delete task"; clicked => { root.of = ""; Tasks.remove(Tasks.task.id); } } }
+        VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 15px; tint: Theme.muted; icon: Icons.close; label: "Close details"; clicked => { root.shut(); } } }
+    }
+    view := Flickable {
+        x: 1px;
+        y: 52px;
+        width: parent.width - 1px;
+        height: parent.height - 52px;
+        content-height: max(self.height, words.preferred-height);
+        mouse-drag-pan-enabled: false;
+        words := VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-bottom: 24px;
+            alignment: start;
+            Rectangle {
+                height: max(19.25px, title.preferred-height);
+                title := TextInput {
+                    width: 100%;
+                    single-line: false;
+                    wrap: word-wrap;
+                    font-size: Theme.lead;
+                    font-weight: 600;
+                    color: Tasks.task.done ? Theme.muted : Theme.text;
+                    selection-background-color: Theme.selection;
+                    selection-foreground-color: Theme.text;
+                    accessible-role: text-input;
+                    accessible-label: "Task title";
+                    changed has-focus => { if (!self.has-focus) { root.keep(); if (self.text == "") { self.text = root.its-title; } } }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) { root.shut(); return accept; }
+                        if (event.text == Key.Return) { root.left(); return accept; }
+                        reject
+                    }
+                }
+            }
+            Rectangle { height: 17.75px; }
+            HorizontalLayout { alignment: start; Segmented { options: ["To do", "In progress", "Done"]; value: Tasks.task.status; picked(at) => { Tasks.move(Tasks.task.id, at); } } }
+            Rectangle { height: 10px; }
+            HorizontalLayout { alignment: start; Button { icon: Icons.play; text: "Start a thread about it"; clicked => { root.keep(); Tasks.work-on(Tasks.task.id); } } }
+            Rectangle { height: 16px; }
+            Rectangle { height: 1px; background: Theme.edge; }
+            Rectangle { height: 8px; }
+            Row { label: "Due"; DueChip { owner: "open"; before: true; hint: "Add date"; fields: Tasks.fields; } }
+            Row { label: "Reminder"; ReminderChip { owner: "open"; fields: Tasks.fields; } }
+            Row { label: "Repeat"; RepeatChip { owner: "open"; fields: Tasks.fields; } }
+            Row { label: "Priority"; PriorityChip { owner: "open"; fields: Tasks.fields; } }
+            Rectangle { height: 8px; }
+            Rectangle { height: 1px; background: Theme.edge; }
+            Rectangle { height: 16px; }
+            Text { height: 18px; text: "Notes"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            Rectangle { height: 6px; }
+            notes := Area { tall: 102.5px; soft: true; beside: 13px; over: 9px; placeholder: "Add notes"; left => { root.keep(); } escaped => { root.shut(); } }
+            Rectangle { height: 22px; }
+            Rectangle { height: 1px; background: Theme.edge; }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout { padding-top: 2px; alignment: start; Icon { source: Icons.bot; size: 14px; tint: Theme.text; } }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    Text { height: 19.5px; text: "Run with K-AI"; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+                    Text { text: "K-AI carries out an instruction at the due time and sends you the result."; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+                }
+                Rectangle { width: 4px; }
+                VerticalLayout { alignment: center; Switch { label: "Run with K-AI"; on: Tasks.task.agent; clicked => { Tasks.change(Tasks.task.id, "agent", Tasks.task.agent ? "" : "on"); } } }
+            }
+            Rectangle { height: Tasks.task.agent ? 10px : 0px; }
+            instruction := Area { visible: Tasks.task.agent; tall: Tasks.task.agent ? 81.5px : 0px; soft: true; beside: 13px; over: 9px; placeholder: Tasks.task.agent ? "What should K-AI do?" : ""; left => { root.keep(); } escaped => { root.shut(); } }
+            if Tasks.task.agent && instruction.text == "": VerticalLayout { padding-top: 6px; Text { text: "Without an instruction this stays a normal reminder."; color: Theme.caution; font-size: Theme.label; wrap: word-wrap; } }
+            if Tasks.task-problem != "": VerticalLayout { padding-top: 6px; Text { text: Tasks.task-problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; } }
+            Rectangle { height: 26px; }
+            Text { height: 16.5px; text: Tasks.task.stamp; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+        }
+    }
+}
+
+// ── Due date ────────────────────────────────────────────────────────────────
+
+component Small inherits Press {
+    in property <string> text;
+    label: text;
+    height: 24px;
+    around: Theme.small;
+    horizontal-stretch: 1;
+    Rectangle { border-radius: Theme.small; background: root.hover ? Theme.selected : Theme.hover; Text { text: root.text; color: root.hover ? Theme.text : Theme.muted; font-size: Theme.caption; } }
+}
+
+export component DueCard inherits Rectangle {
+    property <length> tall: 180px + 34px * ceil(Tasks.due-days.length / 7) - 2px;
+    TouchArea { clicked => { App.over = Over.none; } }
+    Rectangle {
+        x: clamp(App.over-x, 12px, max(12px, root.width - 284px));
+        y: clamp(App.over-y, 12px, max(12px, root.height - root.tall - 12px));
+        width: 272px;
+        height: root.tall;
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        background: Theme.pane-glass;
+        backdrop-blur: 28px;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: Theme.dark ? transparent : #0000002e;
+        TouchArea { }
+        keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => { if (event.text == Key.Escape) { App.over = Over.none; return accept; } reject }
+            VerticalLayout {
+                padding: 13px;
+                alignment: start;
+                HorizontalLayout { spacing: 6px; for name[at] in ["Today", "Tomorrow", "Next week"]: Small { text: name; accessible-description: Tasks.due-hints[at]; clicked => { Tasks.due-preset(at); App.over = Over.none; } } }
+                Rectangle { height: 12px; }
+                HorizontalLayout {
+                    height: 24px;
+                    padding-left: 4px;
+                    Text { text: Tasks.due-month; color: Theme.text; font-size: Theme.label; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                    IconButton { size: 24px; tint: Theme.muted; icon: Icons.left; label: "Previous month"; clicked => { Tasks.due-turn(-1); } }
+                    IconButton { size: 24px; tint: Theme.muted; icon: Icons.right; label: "Next month"; clicked => { Tasks.due-turn(1); } }
+                }
+                Rectangle { height: 4px; }
+                HorizontalLayout { height: 23px; for name in ["S", "M", "T", "W", "T", "F", "S"]: Text { width: 246px / 7; text: name; color: Theme.faint; font-size: 10px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; } }
+                Rectangle {
+                    height: 34px * ceil(Tasks.due-days.length / 7);
+                    for one[at] in Tasks.due-days: day := Press {
+                        visible: one.day > 0;
+                        enabled: one.day > 0;
+                        x: mod(at, 7) * 246px / 7 + (246px / 7 - 32px) / 2;
+                        y: 2px + floor(at / 7) * 34px;
+                        width: 32px;
+                        height: 32px;
+                        label: one.name;
+                        checkable: true;
+                        checked: one.on;
+                        clicked => { Tasks.due-pick(one.day); }
+                        Rectangle {
+                            border-radius: Theme.medium;
+                            background: one.on ? Theme.primary : day.hover ? Theme.hover : transparent;
+                            Text { text: one.day; color: one.on ? Theme.on-primary : Theme.text; font-size: Theme.label; font-weight: one.on || one.today ? 600 : 400; }
+                        }
+                    }
+                }
+                Rectangle { height: 8px; }
+                Rectangle { height: 1px; background: Theme.edge; }
+                Rectangle { height: 10px; }
+                HorizontalLayout {
+                    height: 28px;
+                    padding-left: 4px;
+                    Text { text: "Time"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 112px;
+                        border-radius: Theme.medium;
+                        border-width: 1px;
+                        border-color: time.has-focus ? Theme.ring : bad ? Theme.danger : Theme.edge;
+                        opacity: Tasks.due-has ? 1 : 0.45;
+                        property <bool> bad;
+                        property <string> given: Tasks.due-time;
+                        changed given => { if (!time.has-focus) { time.text = self.given; } self.bad = false; }
+                        if time.text == "": Text { x: 11px; text: "--:-- --"; color: Theme.text; font-size: Theme.label; vertical-alignment: center; }
+                        time := TextInput {
+                            x: 11px;
+                            width: parent.width - 22px;
+                            height: 100%;
+                            enabled: Tasks.due-has;
+                            text: Tasks.due-time;
+                            color: Theme.text;
+                            font-size: Theme.label;
+                            single-line: true;
+                            vertical-alignment: center;
+                            selection-background-color: Theme.selection;
+                            selection-foreground-color: Theme.text;
+                            accessible-role: text-input;
+                            accessible-label: "Time";
+                            edited => { parent.bad = !Tasks.due-at(self.text); }
+                            accepted => { if (!parent.bad) { App.over = Over.none; } }
+                            changed has-focus => { if (self.has-focus) { self.select-all(); } else { self.text = Tasks.due-time; } }
+                            key-pressed(event) => { if (event.text == Key.Escape) { App.over = Over.none; return accept; } reject }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

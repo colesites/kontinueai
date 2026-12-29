@@ -1,0 +1,44 @@
+// Phones in tabs: simulators, emulators and real ones. Rust fills this in
+// (src/ui/phone.rs).
+
+export struct PhoneRow { id: string, name: string, system: string, tablet: bool, android: bool, on: bool, real: bool }
+
+export enum Standing { choosing, starting, shown, gone }
+
+/// A phone open in a tab of a pane.
+export struct PhoneView {
+    id: string,
+    name: string, system: string, tablet: bool, android: bool,
+    standing: Standing,
+    /// Why it isn't there, or what doesn't work.
+    problem: string,
+    screen: image,
+    /// How wide it is for its height; 0 before the first picture.
+    ratio: float,
+    dark: bool,
+    /// What an agent does on it now.
+    driven: string,
+}
+
+export global Phones {
+    in property <[PhoneView]> views;
+    in property <[PhoneRow]> all;
+    in property <bool> looking;
+    /// Which tools are on this computer.
+    in property <bool> apple;
+    in property <bool> android;
+    callback look();
+    callback choose(tab: string, phone: string);
+    callback again(tab: string);
+    /// 0 down, 1 moved, 2 up, and where as shares of the screen.
+    callback touch(tab: string, phase: int, x: float, y: float);
+    callback scroll(tab: string, x: float, y: float, by-x: float, by-y: float);
+    callback key(tab: string, text: string);
+    /// "home", "lock", "back" or "recents".
+    callback press(tab: string, button: string);
+    callback dark(tab: string);
+    callback open(tab: string, what: string);
+    callback picture(tab: string);
+    /// How many pixels wide it is drawn.
+    callback sized(tab: string, wide: int);
+}

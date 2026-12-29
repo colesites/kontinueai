@@ -1,0 +1,344 @@
+import { Shell, Pill, Plus, Send, FileCard } from "composer.slint";
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Icon, IconButton, Button, Quiet, Pulse, WindowDrag, WordsMenu, Glass, Veil, ToEnd, SendButton } from "parts.slint";
+import { TurnView } from "message.slint";
+import { Links, Linked } from "words.slint";
+import { Speech, Talk, Placed, DictateButton, TalkBar, SpeechProblem } from "speech.slint";
+
+/// Something added to the message, with its own remove button.
+component Chip {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> remove;
+    callback removed();
+    height: 24px;
+    max-width: 220px;
+    Rectangle {
+        border-radius: Theme.medium;
+        background: Theme.selected;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 6px;
+            VerticalLayout { alignment: center; Icon { source: root.icon; size: 12px; tint: Theme.text; } }
+            Text { text: root.text; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+            VerticalLayout { alignment: center; IconButton { size: 16px; icon-size: 11px; icon: Icons.close; tint: Theme.muted; label: root.remove; clicked => { root.removed(); } } }
+        }
+    }
+}
+
+component Composer {
+    /// A conversation is open, so it takes less room.
+    in property <bool> compact;
+    property <int> focus-composer: App.focus-composer;
+    property <bool> linked: Links.any(input.text) && input.preedit-text == "";
+    property <Point> cursor;
+    property <bool> can-send: (input.text != "" || App.files.length > 0) && !App.busy;
+    property <length> side: 14px;
+    property <length> files-tall: App.files.length > 0 ? 62px : 0px;
+    property <length> chips-tall: App.research ? 32px : 0px;
+    property <bool> talking: Speech.owner == "chat" && Speech.talk != Talk.idle;
+    property <bool> trouble: Speech.owner == "chat" && Speech.problem != "";
+    property <int> news: Speech.news;
+    // New words, and maybe the message goes out with them.
+    changed news => {
+        if (Speech.owner == "chat") {
+            root.take(Speech.write(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset));
+            if (Speech.sends && Speech.talk == Talk.idle) { root.send(); }
+        }
+    }
+    function dictate() { Speech.toggle("chat", input.anchor-position-byte-offset, input.cursor-position-byte-offset); input.focus(); }
+    function take(new: Placed) { if (new.text != input.text) { input.text = new.text; input.set-selection-offsets(new.anchor, new.cursor); } }
+    property <int> asked-to-talk: Speech.asked;
+    changed asked-to-talk => { root.dictate(); }
+    property <length> top: 11px + files-tall + chips-tall + (trouble ? 24px : 0px);
+    changed focus-composer => { input.focus(); }
+    init => { input.focus(); }
+    function send() {
+        if (root.talking) { Speech.send(); return; }
+        if (root.can-send) { App.send(App.draft); App.sent += 1; }
+    }
+    height: top + area.height + 58px;
+    Shell {
+        lit: input.has-focus;
+        pressed => { input.focus(); }
+        area := Flickable {
+            x: root.side + 6px;
+            y: root.top + 4px;
+            width: parent.width - 2 * self.x;
+            height: clamp(input.preferred-height, root.compact ? 24px : 64px, root.compact ? 172px : 272px);
+            content-height: max(self.height, input.preferred-height);
+            mouse-drag-pan-enabled: false;
+            if root.linked: Linked { width: 100%; height: input.height; text: input.text; typing: input.has-focus; cursor: root.cursor; }
+            input := TextInput {
+                width: 100%;
+                height: max(area.height, self.preferred-height);
+                single-line: false;
+                wrap: word-wrap;
+                text <=> App.draft;
+                edited => { Speech.edited("chat", self.text); }
+                color: root.linked ? transparent : Theme.text;
+                font-size: Theme.lead;
+                font-family: Theme.reading;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                accessible-role: text-input;
+                accessible-label: "Message";
+                accessible-value: self.text;
+                cursor-position-changed(at) => {
+                    root.cursor = at;
+                    if (at.y + area.content-y < 0) { area.content-y = -at.y; }
+                    if (at.y + 20px + area.content-y > area.height) { area.content-y = area.height - at.y - 20px; }
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.Return && !event.modifiers.shift && !event.modifiers.alt && (App.enter-sends || event.modifiers.control)) { root.send(); return accept; }
+                    if (event.text == "v" && event.modifiers.control && !event.modifiers.alt && App.paste()) { return accept; }
+                    if (event.text == Key.Escape && root.talking) { root.dictate(); return accept; }
+                    if (event.text == Key.Escape && App.busy) { App.stop(); return accept; }
+                    reject
+                }
+            }
+        }
+        Rectangle {
+            x: area.x;
+            y: area.y;
+            width: area.width;
+            height: area.height;
+            WordsMenu {
+                selected: input.has-selection;
+                cut => { input.focus(); input.cut(); }
+                copy => { input.copy(); }
+                paste => { input.focus(); if (!App.paste()) { input.paste(); } }
+                select-all => { input.focus(); input.select-all(); }
+            }
+        }
+        if input.text == "" && input.preedit-text == "": Text { x: root.side + 6px; y: root.top + 4px; text: "Ask anything"; color: Theme.faint; font-size: Theme.lead; font-family: Theme.reading; }
+        if root.trouble: SpeechProblem { x: root.side + 6px; y: root.top - 24px; width: parent.width - 2 * self.x; height: 20px; }
+        if App.files.length > 0: HorizontalLayout {
+            x: 14px; y: 14px; height: 52px; spacing: 8px; alignment: start;
+            for file[at] in App.files: FileCard { name: file.name; look: file.look; removed => { App.detach(at); } }
+        }
+        if root.chips-tall > 0: HorizontalLayout {
+            x: root.side;
+            y: 13px + root.files-tall;
+            width: parent.width - 2 * self.x;
+            height: 24px;
+            spacing: 6px;
+            alignment: start;
+            if App.research: Chip { icon: Icons.research; text: "Deep research"; remove: "Turn off deep research"; removed => { App.research = false; } }
+        }
+        if root.talking: TalkBar { x: 14px; y: parent.height - 41px; width: parent.width - 26px; height: 30px; stop => { root.dictate(); } send => { root.send(); } }
+        HorizontalLayout {
+            visible: !root.talking;
+            x: 11px;
+            y: parent.height - 42px;
+            width: parent.width - 21px;
+            height: 32px;
+            spacing: 3px;
+            VerticalLayout { alignment: center; Plus { on: App.over == Over.add; clicked => { App.show(Over.add, { x: self.absolute-position.x, y: self.absolute-position.y - 8px }); } } }
+            VerticalLayout {
+                alignment: center;
+                Pill {
+                    logo: App.model-provider != "" ? App.model-provider : "kontinue";
+                    text: App.model != "" ? App.model : "Choose a model";
+                    label: "Model: " + App.model;
+                    tip: "Choose a model"; tip-keys: Theme.overlay ? "⌘⇧M" : "Ctrl+Shift+M";
+                    strong: true;
+                    opens: true;
+                    property <int> asked: App.ask-model;
+                    changed asked => { self.clicked(); }
+                    clicked => { App.show(Over.models, { x: self.absolute-position.x + 340px, y: self.absolute-position.y }); }
+                }
+            }
+            if App.model-reasons: VerticalLayout { alignment: center; Pill { icon: Icons.think; text: "Think"; on: App.reasoning; tip: App.reasoning ? "Thinks before it answers" : "Answers at once"; clicked => { App.set-reasoning(!App.reasoning); } } }
+            VerticalLayout { alignment: center; Pill { icon: Icons.web; text: "Search"; on: App.web; tip: "Looks things up on the web"; clicked => { App.web = !App.web; } } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; DictateButton { size: 30px; icon-size: 15px; around: 15px; clicked => { root.dictate(); } } }
+            Rectangle { width: 3px; }
+            VerticalLayout { alignment: center; Send { busy: App.busy; ready: root.can-send; clicked => { if (App.busy) { App.stop(); } else { root.send(); } } } }
+        }
+    }
+}
+
+component Header inherits Rectangle {
+    height: 40px;
+    WindowDrag { }
+    HorizontalLayout {
+        padding-left: App.sidebar ? 6px : (Theme.overlay && !App.full-screen ? 160px : 90px);
+        padding-right: 6px;
+        VerticalLayout {
+            alignment: center;
+            title := TouchArea {
+                function options() {
+                    App.about-id = App.chat;
+                    App.about-title = App.title;
+                    App.about-pinned = App.pinned;
+                    App.show(Over.title, { x: self.absolute-position.x, y: self.absolute-position.y + 34px });
+                }
+                height: 28px;
+                width: min(words.preferred-width, 450px);
+                enabled: App.chat != "";
+                accessible-role: button;
+                accessible-label: "Options for " + App.title;
+                accessible-action-default => { self.options(); }
+                clicked => { self.options(); }
+                Rectangle { border-radius: Theme.medium; background: App.over == Over.title ? Theme.selected : (title.has-hover ? Theme.hover : transparent); }
+                words := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    Text { text: App.title != "" ? App.title : "Chat"; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; overflow: elide; }
+                    VerticalLayout { alignment: center; Icon { source: Icons.down; size: 12px; tint: Theme.faint; } }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if App.chat != "": VerticalLayout {
+            alignment: center;
+            IconButton { icon: Icons.share; tint: Theme.muted; label: "Share chat"; clicked => { App.about-id = App.chat; App.about-title = App.title; App.over = Over.share; } }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+}
+
+component Importing inherits VerticalLayout {
+    alignment: start;
+    padding-top: 90px;
+    spacing: 4px;
+    HorizontalLayout { alignment: center; padding-bottom: 8px; Pulse { } }
+    Text { text: "Importing this chat"; color: Theme.text; font-size: Theme.body; font-weight: 500; horizontal-alignment: center; }
+    Text { text: App.import-stage; color: Theme.muted; font-size: Theme.label; horizontal-alignment: center; }
+    HorizontalLayout {
+        alignment: center;
+        padding-top: 8px;
+        Rectangle {
+            width: 448px;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.hover;
+            clip: true;
+            Rectangle { x: 0; width: parent.width * clamp(App.import-percent, 4, 100) / 100; border-radius: 2px; background: Theme.primary; animate width { duration: 500ms; } }
+        }
+    }
+}
+
+export component ChatPage inherits Rectangle {
+    background: Theme.chrome;
+    property <length> column: min(768px, root.width - 48px);
+    property <bool> fresh: App.chat == "" && App.turns.length == 0 && App.live.length == 0;
+    property <bool> empty: App.turns.length == 0 && App.live.length == 0;
+    property <string> chat: App.chat;
+    /// Stay at the newest words until you scroll up.
+    property <bool> follow: true;
+    property <length> grown-from;
+    property <bool> adding-earlier;
+    property <length> end: min(0px, thread.height - thread.content-height);
+    property <int> sent: App.sent;
+    changed chat => { root.follow = true; thread.content-y = root.end; }
+    changed sent => { root.follow = true; thread.content-y = root.end; }
+    changed end => {
+        if (root.follow) { thread.content-y = root.end; }
+        else if (root.adding-earlier) {
+            // Older messages went in above; what you were reading stays put.
+            root.adding-earlier = false;
+            thread.content-y = root.end + root.grown-from;
+        }
+    }
+    min-width: 360px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    // The content pane: rounded where it meets the sidebar and the status bar.
+    Rectangle {
+        border-bottom-left-radius: 12px;
+        background: Theme.edge;
+        Rectangle { x: 1px; y: 0; width: parent.width - 1px; height: parent.height - 1px; border-bottom-left-radius: 11px; background: Theme.chrome; }
+        Rectangle { x: 1px; y: 0; width: parent.width - 1px; height: parent.height - 1px; border-bottom-left-radius: 11px; background: Theme.pane; }
+    }
+    if root.fresh: Rectangle {
+        WindowDrag { y: 0; height: 40px; }
+        VerticalLayout {
+            y: 40px;
+            height: parent.height - 40px;
+            padding-bottom: 64px;
+            alignment: center;
+            Text { text: "What do you want to know?"; color: Theme.text; font-size: 24px; font-family: Theme.title; letter-spacing: -0.6px; horizontal-alignment: center; }
+            Rectangle { height: 28px; }
+            HorizontalLayout { alignment: center; Composer { width: root.column; } }
+            Rectangle { height: 24px; }
+            HorizontalLayout { alignment: center; Quiet { icon: Icons.import; text: "Import a chat from ChatGPT, Claude or Gemini"; clicked => { App.over = Over.import; } } }
+        }
+    }
+    // Placed by hand: the page gives its content a size, never the other way.
+    VerticalLayout {
+        visible: !root.fresh;
+        x: 1px;
+        y: 0;
+        width: root.width - 1px;
+        height: root.height - 1px;
+        Header { }
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            thread := Flickable {
+                content-width: self.width;
+                content-height: max(self.height, turns.preferred-height);
+                mouse-drag-pan-enabled: false;
+                flicked => { root.follow = self.content-y <= root.end + 40px; }
+                turns := VerticalLayout {
+                    x: (root.width - root.column) / 2;
+                    width: root.column;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 24px;
+                    // The message box floats over the end of it.
+                    padding-bottom: box.height + 44px;
+                    spacing: 12px;
+                    alignment: start;
+                    if App.earlier: HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Show earlier messages";
+                            clicked => {
+                                root.follow = false;
+                                root.grown-from = thread.content-y - root.end;
+                                root.adding-earlier = true;
+                                App.show-earlier();
+                            }
+                        }
+                    }
+                    for turn[at] in App.turns: TurnView { turn: turn; last: at == App.turns.length - 1; }
+                    for turn in App.live: TurnView { turn: turn; }
+                }
+            }
+            if root.empty && App.import-percent >= 0: Importing { }
+            if root.empty && App.import-percent < 0: HorizontalLayout {
+                alignment: center;
+                spacing: 9px;
+                if App.loading: VerticalLayout { alignment: center; Pulse { } }
+                Text { text: App.loading ? "Loading this chat" : "Nothing here yet"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+            }
+            Veil { y: box.y + box.height * 0.4; height: parent.height - self.y; }
+            if !root.follow && thread.content-y > root.end + 40px: HorizontalLayout {
+                x: (parent.width - self.width) / 2;
+                y: box.y - 40px;
+                width: self.preferred-width;
+                height: 30px;
+                spacing: 6px;
+                ToEnd { clicked => { root.follow = true; thread.content-y = root.end; } }
+                Rectangle {
+                    width: 30px;
+                    Glass { around: 15px; }
+                    IconButton { size: 30px; around: 15px; icon: Icons.send; label: "Back to the start"; clicked => { thread.content-y = 0px; } }
+                }
+            }
+            box := Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 16px;
+                width: root.column;
+                height: holds.preferred-height;
+                holds := VerticalLayout { if !root.fresh: Composer { compact: true; width: root.column; } }
+            }
+        }
+    }
+}

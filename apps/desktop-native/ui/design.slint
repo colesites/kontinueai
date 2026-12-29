@@ -1,0 +1,767 @@
+// Design: a canvas of real pages that an agent draws and you change by hand.
+import { Shell } from "composer.slint";
+import { Theme, Icons } from "theme.slint";
+import { ListView } from "std-widgets.slint";
+import { App, Over, Page } from "state.slint";
+import { Work } from "workstate.slint";
+import { Web, WebSlot } from "web.slint";
+import { DesignUi, DesignCard, DesignSaid, DesignLayer, DesignToken, DesignMatch } from "designstate.slint";
+import { Icon, IconButton, Button, Press, Quiet, Field, BoxField, Area, Segmented, Select, Spinner, Glass, SendButton, Logo, Switch, WindowDrag, Veil } from "parts.slint";
+import { Tag } from "page.slint";
+
+// ── The parts of the inspector ──────────────────────────────────────────────
+
+component Heading inherits Rectangle {
+    in property <string> text;
+    height: 36px;
+    Rectangle { y: 0; height: 1px; width: 100%; background: Theme.edge; }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 8px; spacing: 4px;
+        Text { text: root.text; color: Theme.text; font-size: Theme.label; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+        @children
+    }
+}
+
+component Line inherits HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 6px; height: 28px; }
+
+/// A value you type, step with the arrows, or leave as it is.
+component Value inherits Rectangle {
+    in property <string> name;
+    in property <image> icon;
+    in property <string> value;
+    in property <string> label;
+    in property <string> none;
+    callback set(text: string);
+    height: 28px;
+    horizontal-stretch: 1;
+    min-width: 40px;
+    border-radius: Theme.small;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.ring : transparent;
+    background: input.has-focus ? Theme.pane : over.has-hover ? Theme.selected : Theme.hover;
+    property <string> now: root.value;
+    changed now => { if (!input.has-focus) { input.text = root.now; } }
+    init => { input.text = root.value; }
+    over := TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+    HorizontalLayout {
+        padding-left: 7px; padding-right: 6px; spacing: 5px;
+        if root.name != "": Text { text: root.name; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; horizontal-stretch: 0; }
+        if root.icon.width > 0: VerticalLayout { alignment: center; Icon { source: root.icon; size: 12px; tint: Theme.faint; } }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            if input.text == "" && !input.has-focus: Text { x: 0; width: 100%; height: 100%; text: root.none; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            input := TextInput {
+                x: 0; width: max(parent.width, self.preferred-width); height: 100%;
+                color: Theme.text; font-size: Theme.label; vertical-alignment: center;
+                selection-background-color: Theme.selection; selection-foreground-color: Theme.text;
+                accessible-role: text-input; accessible-label: root.label; accessible-value: self.text;
+                function step(by: float) { if (self.text.is-float()) { self.text = round((self.text.to-float() + by) * 100) / 100; root.set(self.text); self.select-all(); } }
+                accepted => { root.set(self.text); self.select-all(); }
+                changed has-focus => {
+                    if (self.has-focus) { self.select-all(); }
+                    else { if (self.text != root.value) { root.set(self.text); } self.set-selection-offsets(0, 0); self.text = root.value; }
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.UpArrow) { self.step(event.modifiers.shift ? 10 : 1); return accept; }
+                    if (event.text == Key.DownArrow) { self.step(event.modifiers.shift ? -10 : -1); return accept; }
+                    if (event.text == Key.Escape) { self.text = root.value; self.clear-focus(); return accept; }
+                    reject
+                }
+            }
+        }
+    }
+}
+
+/// Small pictures to choose one of.
+component Marks inherits Rectangle {
+    in property <[image]> icons;
+    in property <[string]> labels;
+    in property <int> value;
+    callback picked(at: int);
+    height: 28px;
+    horizontal-stretch: 0;
+    border-radius: Theme.small;
+    background: Theme.hover;
+    HorizontalLayout {
+        padding: 2px; spacing: 1px;
+        for icon[at] in root.icons: one := Press {
+            width: 26px;
+            label: root.labels[at];
+            around: 6px;
+            checkable: true;
+            checked: root.value == at;
+            clicked => { root.picked(at); }
+            Rectangle {
+                border-radius: 6px;
+                background: root.value == at ? Theme.popover : transparent;
+                border-width: root.value == at ? 1px : 0px;
+                border-color: Theme.edge-strong;
+                Icon { source: icon; size: 13px; tint: root.value == at || one.hover ? Theme.text : Theme.faint; }
+            }
+        }
+    }
+}
+
+component Swatch inherits Rectangle {
+    in property <color> shown;
+    in property <bool> none;
+    in property <length> size: 16px;
+    width: size; height: size;
+    border-radius: 5px;
+    background: none ? transparent : shown;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    if none: Path { width: 100%; height: 100%; stroke: Theme.danger; stroke-width: 1.2px; viewbox-width: 16; viewbox-height: 16; MoveTo { x: 3; y: 13; } LineTo { x: 13; y: 3; } }
+}
+
+/// A colour: its swatch opens the picker.
+component Colour inherits Press {
+    in property <string> what;
+    in property <color> shown;
+    in property <string> name;
+    in property <bool> none;
+    height: 28px;
+    horizontal-stretch: 1;
+    around: Theme.small;
+    clicked => { DesignUi.colours(root.what, root.absolute-position.x, root.absolute-position.y + root.height + 4px); }
+    Rectangle {
+        border-radius: Theme.small;
+        background: root.hover ? Theme.selected : Theme.hover;
+        HorizontalLayout {
+            padding-left: 6px; padding-right: 8px; spacing: 7px;
+            VerticalLayout { alignment: center; Swatch { shown: root.shown; none: root.none; } }
+            Text { text: root.none ? "None" : root.name; color: root.none ? Theme.faint : Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        }
+    }
+}
+
+component Choice inherits Press {
+    in property <string> text;
+    in property <string> menu;
+    height: 28px;
+    horizontal-stretch: 1;
+    around: Theme.small;
+    clicked => { Work.list-menu(root.menu, ""); App.show(Over.work, { x: root.absolute-position.x, y: root.absolute-position.y + root.height + 4px }); }
+    Rectangle {
+        border-radius: Theme.small;
+        background: root.hover ? Theme.selected : Theme.hover;
+        HorizontalLayout {
+            padding-left: 8px; padding-right: 7px; spacing: 4px;
+            Text { text: root.text; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; tint: Theme.faint; } }
+        }
+    }
+}
+
+// ── What is selected ────────────────────────────────────────────────────────
+
+component LayerFacts inherits VerticalLayout {
+    property <bool> several: DesignUi.chosen == 3;
+    spacing: 6px;
+    padding-bottom: 20px;
+    alignment: start;
+    Rectangle {
+        height: 40px;
+        HorizontalLayout {
+            padding-left: 14px; padding-right: 8px; spacing: 2px;
+            Text { text: DesignUi.facts.name; color: Theme.text; font-size: Theme.body; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: DesignUi.facts.hidden ? Icons.eye-off : Icons.eye; label: DesignUi.facts.hidden ? "Show" : "Hide"; clicked => { DesignUi.mark("hidden", ""); } } }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: DesignUi.facts.locked ? Icons.locked : Icons.unlocked; label: DesignUi.facts.locked ? "Unlock" : "Lock"; clicked => { DesignUi.mark("locked", ""); } } }
+        }
+    }
+    // Whether a change is for this one, or for all of its kind.
+    if DesignUi.facts.reach.length > 1: Line { Choice { text: DesignUi.facts.reach[DesignUi.facts.reach-at]; menu: "design-reach"; label: "What a change is for"; } }
+    if !root.several: Line { Choice { text: DesignUi.facts.state; menu: "design-state"; label: "The state you change"; } }
+    if root.several: Line {
+        Marks { icons: [Icons.align-start, Icons.align-center, Icons.align-end]; labels: ["Align left", "Align to the middle", "Align right"]; value: -1; picked(at) => { DesignUi.run(at == 0 ? "align:left" : at == 1 ? "align:center" : "align:right"); } }
+        Marks { icons: [Icons.align-top, Icons.align-middle, Icons.align-bottom]; labels: ["Align top", "Align to the center", "Align bottom"]; value: -1; picked(at) => { DesignUi.run(at == 0 ? "align:top" : at == 1 ? "align:middle" : "align:bottom"); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    Heading {
+        text: "Size";
+        VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 12px; icon: Icons.pin; selected: DesignUi.facts.free; label: DesignUi.facts.free ? "Put it back in the layout" : "Place it freely"; clicked => { DesignUi.run(DesignUi.facts.free ? "free:off" : "free:on"); } } }
+    }
+    Line {
+        Value { name: "W"; label: "Width"; value: DesignUi.facts.w; set(text) => { DesignUi.set("w", text); } }
+        Marks { icons: [Icons.minus, Icons.stretch-across, Icons.fold-all]; labels: ["Fixed width", "Fills the width", "As wide as what is in it"]; value: DesignUi.facts.w-mode; picked(at) => { DesignUi.set("w-mode", at); } }
+    }
+    Line {
+        Value { name: "H"; label: "Height"; value: DesignUi.facts.h; set(text) => { DesignUi.set("h", text); } }
+        Marks { icons: [Icons.minus, Icons.stretch-down, Icons.fold-all]; labels: ["Fixed height", "Fills the height", "As tall as what is in it"]; value: DesignUi.facts.h-mode; picked(at) => { DesignUi.set("h-mode", at); } }
+    }
+    if DesignUi.facts.free: Line {
+        Value { name: "X"; label: "From the left"; value: DesignUi.facts.x; set(text) => { DesignUi.set("left", text); } }
+        Value { name: "Y"; label: "From the top"; value: DesignUi.facts.y; set(text) => { DesignUi.set("top", text); } }
+    }
+
+    if DesignUi.facts.holds: Heading { text: "Layout"; }
+    if DesignUi.facts.holds: Line {
+        Marks { icons: [Icons.square, Icons.across, Icons.to-end, Icons.grid]; labels: ["Plain", "In a row", "In a column", "In a grid"]; value: DesignUi.facts.layout; picked(at) => { DesignUi.set("layout", at); } }
+        if DesignUi.facts.layout == 3: Value { name: "Cols"; label: "Columns"; value: DesignUi.facts.columns; set(text) => { DesignUi.set("columns", text); } }
+        if DesignUi.facts.layout == 1 || DesignUi.facts.layout == 2 || DesignUi.facts.layout == 3: Value { name: "Gap"; label: "Gap"; value: DesignUi.facts.gap; set(text) => { DesignUi.set("gap", text); } }
+        if DesignUi.facts.layout == 0: Rectangle { horizontal-stretch: 1; }
+    }
+    if DesignUi.facts.holds && DesignUi.facts.layout == 1: Line {
+        Marks { icons: [Icons.align-start, Icons.align-center, Icons.align-end, Icons.align-between]; labels: ["To the left", "In the middle", "To the right", "Spread out"]; value: DesignUi.facts.justify; picked(at) => { DesignUi.set("justify", at); } }
+        Marks { icons: [Icons.align-top, Icons.align-middle, Icons.align-bottom]; labels: ["At the top", "In the center", "At the bottom"]; value: DesignUi.facts.align; picked(at) => { DesignUi.set("align", at); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if DesignUi.facts.holds && DesignUi.facts.layout == 2: Line {
+        Marks { icons: [Icons.align-top, Icons.align-middle, Icons.align-bottom, Icons.align-apart]; labels: ["At the top", "In the center", "At the bottom", "Spread out"]; value: DesignUi.facts.justify; picked(at) => { DesignUi.set("justify", at); } }
+        Marks { icons: [Icons.align-start, Icons.align-center, Icons.align-end]; labels: ["To the left", "In the middle", "To the right"]; value: DesignUi.facts.align; picked(at) => { DesignUi.set("align", at); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if DesignUi.facts.holds: Line {
+        Value { name: "T"; label: "Padding at the top"; value: DesignUi.facts.pt; set(text) => { DesignUi.set("padding-top", text); } }
+        Value { name: "R"; label: "Padding on the right"; value: DesignUi.facts.pr; set(text) => { DesignUi.set("padding-right", text); } }
+        Value { name: "B"; label: "Padding at the bottom"; value: DesignUi.facts.pb; set(text) => { DesignUi.set("padding-bottom", text); } }
+        Value { name: "L"; label: "Padding on the left"; value: DesignUi.facts.pl; set(text) => { DesignUi.set("padding-left", text); } }
+    }
+
+    if DesignUi.facts.is-text: Heading { text: "Text"; }
+    if DesignUi.facts.is-text: Line { Choice { text: DesignUi.facts.font; menu: "design-font"; label: "Font"; } }
+    if DesignUi.facts.is-text: Line {
+        Value { icon: Icons.words; label: "Text size"; value: DesignUi.facts.size; set(text) => { DesignUi.set("font-size", text); } }
+        Choice { text: DesignUi.facts.weight; menu: "design-weight"; label: "Weight"; }
+    }
+    if DesignUi.facts.is-text: Line {
+        Value { name: "Line"; label: "Line height"; none: "Auto"; value: DesignUi.facts.line; set(text) => { DesignUi.set("line-height", text); } }
+        Value { name: "Space"; label: "Letter spacing"; value: DesignUi.facts.spacing; set(text) => { DesignUi.set("letter-spacing", text); } }
+    }
+    if DesignUi.facts.is-text: Line {
+        Colour { what: "color"; label: "Text colour"; shown: DesignUi.facts.ink; name: DesignUi.facts.ink-name; }
+        Marks { icons: [Icons.text-left, Icons.text-middle, Icons.text-right]; labels: ["Left", "Center", "Right"]; value: DesignUi.facts.side; picked(at) => { DesignUi.set("text-align", at); } }
+    }
+
+    Heading { text: "Look"; }
+    Line {
+        Colour { what: "background"; label: "Background"; shown: DesignUi.facts.fill; none: !DesignUi.facts.has-fill; name: DesignUi.facts.image ? "Gradient or picture" : DesignUi.facts.fill-name; }
+        if DesignUi.facts.is-picture: Button { tall: 28px; text: "Replace"; clicked => { DesignUi.use-picture(); } }
+    }
+    Line {
+        Colour { what: "border-color"; label: "Border colour"; shown: DesignUi.facts.edge; none: DesignUi.facts.border == "0" || DesignUi.facts.border == ""; name: DesignUi.facts.edge-name; }
+        Value { max-width: 74px; name: "Line"; label: "Border width"; value: DesignUi.facts.border; set(text) => { DesignUi.set("border-width", text); } }
+    }
+    Line {
+        Value { icon: Icons.corner; label: "Corners"; value: DesignUi.facts.radius; set(text) => { DesignUi.set("border-radius", text); } }
+        Value { icon: Icons.sees-through; label: "Opacity"; value: DesignUi.facts.opacity; set(text) => { DesignUi.set("opacity", text); } }
+    }
+    Line {
+        Choice { text: DesignUi.facts.shadow; menu: "design-shadow"; label: "Shadow"; }
+        Value { name: "Blur"; label: "Blur behind it"; value: DesignUi.facts.blur; set(text) => { DesignUi.set("blur", text); } }
+    }
+    if DesignUi.facts.holds: Line {
+        Text { text: "Cut off what sticks out"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; Switch { label: "Cut off what sticks out"; on: DesignUi.facts.clips; clicked => { DesignUi.set("clips", DesignUi.facts.clips ? "0" : "1"); } } }
+    }
+
+    if !root.several: Heading { text: "When played"; }
+    if !root.several: Line { Choice { text: DesignUi.facts.goes == "" ? "Opens nothing" : "Opens " + DesignUi.facts.goes; menu: "design-goes"; label: "The screen it opens"; } }
+
+    if DesignUi.facts.css != "": Heading {
+        text: "Code";
+        VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 12px; icon: Icons.copy; label: "Copy the code"; clicked => { App.copy(DesignUi.facts.css); } } }
+    }
+    if DesignUi.facts.css != "": HorizontalLayout {
+        padding-left: 14px; padding-right: 14px;
+        Rectangle {
+            border-radius: Theme.medium; background: Theme.code; clip: true;
+            HorizontalLayout { padding: 10px; Text { text: DesignUi.facts.css; color: Theme.code-text; font-family: Theme.mono; font-size: 11px; wrap: word-wrap; } }
+        }
+    }
+}
+
+component ScreenFacts inherits VerticalLayout {
+    spacing: 6px;
+    padding-bottom: 20px;
+    alignment: start;
+    Rectangle { height: 40px; HorizontalLayout { padding-left: 14px; padding-right: 8px; Text { text: DesignUi.screen-name; color: Theme.text; font-size: Theme.body; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; } VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.fit; label: "Zoom to it"; clicked => { DesignUi.run("zoom:selection"); } } } } }
+    if DesignUi.screen-of != "": HorizontalLayout { padding-left: 14px; padding-right: 14px; padding-bottom: 6px; Button { text: "Keep this version"; primary: true; clicked => { DesignUi.run("choose"); } } }
+    Line { Choice { text: DesignUi.screen-size; menu: "design-size"; label: "Screen size"; } }
+    Line {
+        Value { name: "W"; label: "Width"; value: DesignUi.screen-width; set(text) => { DesignUi.set("screen-width", text); } }
+        Value { name: "H"; label: "Height"; value: DesignUi.screen-height; set(text) => { DesignUi.set("screen-height", text); } }
+    }
+    Heading { text: "Other widths"; }
+    HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "See the same screen at other widths, live. Changes there become media queries."; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; } }
+    Line { Choice { text: DesignUi.screen-also == "" ? "Add a width" : DesignUi.screen-also; menu: "design-also"; label: "Other widths"; } }
+    if DesignUi.screen-source != "": Heading { text: "Taken from"; }
+    if DesignUi.screen-source != "": HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: DesignUi.screen-source; color: Theme.muted; font-size: Theme.label; overflow: elide; } }
+}
+
+component TokenRow inherits Rectangle {
+    in property <DesignToken> item;
+    height: 30px;
+    background: over.has-hover ? Theme.hover : transparent;
+    over := TouchArea { }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 8px; spacing: 7px;
+        if item.is-color: VerticalLayout { alignment: center; day := Press { width: 18px; height: 18px; label: item.name + " in light"; around: 5px; clicked => { DesignUi.colours("light:" + item.name, day.absolute-position.x, day.absolute-position.y + 24px); } Swatch { size: 18px; shown: item.color; } } }
+        if item.is-color: VerticalLayout { alignment: center; night := Press { width: 18px; height: 18px; label: item.name + " in the dark"; around: 5px; clicked => { DesignUi.colours("dark:" + item.name, night.absolute-position.x, night.absolute-position.y + 24px); } Swatch { size: 18px; shown: item.has-night ? item.dark : item.color; opacity: item.has-night ? 1 : 0.45; } } }
+        Text { text: item.name; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        if item.is-color: Text { text: item.uses; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+        if !item.is-color: VerticalLayout { alignment: center; width: 104px; Value { height: 24px; label: item.name; value: item.value; set(text) => { DesignUi.token(item.name, text, false); } } }
+    }
+}
+
+component Nothing inherits VerticalLayout {
+    padding-bottom: 20px;
+    alignment: start;
+    if DesignUi.matches.length > 0: Heading { text: "Built"; VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 12px; icon: Icons.compare; label: "Compare"; clicked => { DesignUi.compare(""); } } } }
+    for one in DesignUi.matches: row := Press {
+        height: 32px; label: one.screen + " " + one.score;
+        clicked => { DesignUi.compare(one.screen); }
+        Rectangle {
+            background: row.hover ? Theme.hover : transparent;
+            HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; spacing: 8px;
+                Text { text: one.screen; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                VerticalLayout { alignment: center; Tag { text: one.score; tone: one.good ? 2 : 1; } }
+            }
+        }
+    }
+    Heading {
+        text: "Styles";
+        Text { text: "Light, dark"; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+    }
+    if DesignUi.tokens.length == 0: HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "The colours, corners and type the screens share show here. Change one and every screen follows."; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; } }
+    for one in DesignUi.tokens: TokenRow { item: one; }
+}
+
+// ── The left side ───────────────────────────────────────────────────────────
+
+component SaidRow inherits VerticalLayout {
+    in property <DesignSaid> item;
+    padding-left: 14px; padding-right: 14px; padding-top: 6px; padding-bottom: 6px; spacing: 6px;
+    if item.yours: HorizontalLayout {
+        alignment: end;
+        Rectangle { max-width: 230px; border-radius: 14px; background: Theme.bubble; HorizontalLayout { padding: 8px; padding-left: 11px; padding-right: 11px; Text { text: item.text; color: Theme.text; font-size: Theme.body; wrap: word-wrap; } } }
+    }
+    if !item.yours && item.text != "": Text { text: item.text; color: Theme.text; font-size: Theme.body; wrap: word-wrap; }
+    if item.drew != "": HorizontalLayout { spacing: 6px; VerticalLayout { alignment: center; Icon { source: Icons.design; size: 11px; tint: Theme.faint; } } Text { text: item.drew; color: Theme.faint; font-size: Theme.label; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; } }
+    if item.problem != "": Text { text: item.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+}
+
+component PictureChips inherits HorizontalLayout {
+    alignment: start; spacing: 6px;
+    for one[at] in DesignUi.pictures: Rectangle {
+        width: 44px; height: 44px; border-radius: Theme.small; clip: true; background: Theme.hover;
+        Image { source: one.picture; width: 100%; height: 100%; image-fit: cover; }
+        Rectangle { x: 26px; y: 2px; width: 16px; height: 16px; border-radius: 8px; background: #000000b0; IconButton { size: 16px; icon-size: 9px; icon: Icons.close; tint: #ffffff; label: "Remove " + one.name; clicked => { DesignUi.detach(at); } } }
+    }
+}
+
+component ModelButton inherits Quiet {
+    text: DesignUi.model;
+    logo: DesignUi.model-logo;
+    opens: true;
+    label: "Model";
+    clicked => { Work.menu-for = "design"; Work.show-models("", ""); App.show(Over.work-models, { x: root.absolute-position.x, y: root.absolute-position.y - 6px }); }
+}
+
+component Box inherits Rectangle {
+    in property <string> hint;
+    in property <length> tall: 52px;
+    height: all.preferred-height;
+    public function take-keyboard() { field.take-keyboard(); }
+    in property <length> around: 18px;
+    Shell { width: 100%; height: 100%; around: root.around; lit: field.focused; pressed => { field.take-keyboard(); } }
+    all := VerticalLayout {
+        padding: root.around > 20px ? 11px : 8px; spacing: 4px;
+        if DesignUi.about != "": HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                height: 24px; border-radius: Theme.small; background: Theme.hover;
+                HorizontalLayout { padding-left: 7px; padding-right: 7px; spacing: 5px; VerticalLayout { alignment: center; Icon { source: Icons.pointer; size: 11px; tint: Theme.muted; } } Text { text: DesignUi.about; color: Theme.text; font-size: Theme.label; vertical-alignment: center; max-width: 180px; overflow: elide; } }
+            }
+        }
+        if DesignUi.pictures.length > 0: PictureChips { }
+        field := Area { tall: root.tall; bare: true; sends: true; beside: 5px; placeholder: root.hint; text <=> DesignUi.draft; sent => { DesignUi.send(); } }
+        HorizontalLayout {
+            spacing: 2px;
+            VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 14px; icon: Icons.add; tint: Theme.muted; label: "Add pictures"; clicked => { DesignUi.attach(); } } }
+            VerticalLayout { alignment: center; many := IconButton { size: 28px; icon-size: 14px; icon: Icons.columns; tint: Theme.muted; selected: DesignUi.tries > 1; label: DesignUi.tries > 1 ? DesignUi.tries + " versions" : "One version"; clicked => { DesignUi.set-tries(DesignUi.tries > 1 ? 1 : 3); } } }
+            if DesignUi.tries > 1: Text { text: DesignUi.tries + " versions"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+            VerticalLayout { alignment: center; max-width: 150px; ModelButton { } }
+            VerticalLayout { alignment: center; padding-left: 4px; SendButton { busy: DesignUi.busy; ready: DesignUi.draft != ""; label: DesignUi.busy ? "Stop" : "Send"; clicked => { if (DesignUi.busy) { DesignUi.stop(); } else { DesignUi.send(); } } } }
+        }
+    }
+}
+
+component Talk inherits Rectangle {
+    clip: true;
+    view := Flickable {
+        width: 100%; height: parent.height - box.height - 16px;
+        content-height: max(self.height, all.preferred-height);
+        content-width: self.width;
+        mouse-drag-pan-enabled: false;
+        property <length> tall: all.preferred-height;
+        changed tall => { self.content-y = min(0px, self.height - self.content-height); }
+        all := VerticalLayout {
+            alignment: start; padding-top: 6px; padding-bottom: 8px;
+            for one in DesignUi.said: SaidRow { item: one; }
+            if DesignUi.busy: HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; padding-top: 6px; spacing: 7px;
+                VerticalLayout { alignment: center; Spinner { size: 12px; } }
+                Text { text: DesignUi.doing; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+    }
+    if DesignUi.said.length == 0 && !DesignUi.busy: Text { y: 40px; width: parent.width - 48px; text: "Say what to draw or change. Select something on the canvas first and your words are about it."; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; horizontal-alignment: center; }
+    box := Box { x: 8px; y: parent.height - self.height - 8px; width: parent.width - 16px; hint: DesignUi.said.length == 0 ? "What should it be?" : "Ask for a change"; }
+}
+
+component LayerRow inherits Rectangle {
+    in property <DesignLayer> item;
+    height: 26px;
+    property <bool> naming;
+    touch := TouchArea {
+        clicked => { DesignUi.layer(item.id, false); }
+        double-clicked => { root.naming = true; }
+        changed has-hover => { DesignUi.point(self.has-hover ? item.id : ""); }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                DesignUi.layer(item.id, false);
+                Work.list-menu(item.kind == "screen" ? "design-screen" : "design-layer", item.id);
+                App.show(Over.work, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+            }
+        }
+    }
+    Rectangle { x: 6px; width: parent.width - 12px; border-radius: Theme.small; background: item.on ? Theme.selected : touch.has-hover ? Theme.hover : transparent; }
+    HorizontalLayout {
+        padding-left: 8px + item.depth * 12px; padding-right: 12px; spacing: 4px;
+        VerticalLayout { alignment: center; Rectangle { width: 16px; height: 16px; if item.opens: IconButton { size: 16px; icon-size: 11px; icon: item.open ? Icons.down : Icons.right; label: item.open ? "Fold" : "Unfold"; clicked => { DesignUi.fold(item.id); } } } }
+        VerticalLayout { alignment: center; Icon { size: 12px; tint: item.on ? Theme.text : Theme.faint; source: item.kind == "screen" ? Icons.frame : item.kind == "text" ? Icons.letters : item.kind == "picture" ? Icons.picture : item.kind == "icon" ? Icons.star : item.kind == "field" ? Icons.write : item.kind == "row" ? Icons.columns : item.kind == "column" ? Icons.stacked : item.kind == "grid" ? Icons.grid : Icons.square; } }
+        if !root.naming: Text { text: item.name; color: item.hidden ? Theme.faint : item.on || item.kind == "screen" ? Theme.text : Theme.muted; font-size: Theme.label; font-weight: item.kind == "screen" ? 600 : 400; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        if root.naming: VerticalLayout { alignment: center; horizontal-stretch: 1; Field { init => { self.text = item.name; self.take-keyboard(); self.select-all(); } bare: true; tall: 22px; text-size: Theme.label; placeholder: "Name"; accepted => { root.naming = false; DesignUi.name-layer(item.id, self.text); } escaped => { root.naming = false; } left => { root.naming = false; } } }
+        if (touch.has-hover || item.hidden) && item.kind != "screen" && !root.naming: VerticalLayout { alignment: center; IconButton { size: 18px; icon-size: 11px; icon: item.hidden ? Icons.eye-off : Icons.eye; label: item.hidden ? "Show" : "Hide"; clicked => { DesignUi.mark("hidden", item.id); } } }
+        if item.locked: VerticalLayout { alignment: center; IconButton { size: 18px; icon-size: 11px; icon: Icons.locked; label: "Unlock"; clicked => { DesignUi.mark("locked", item.id); } } }
+    }
+}
+
+component Layers inherits ListView {
+    for one in DesignUi.layers: LayerRow { width: root.visible-width; item: one; }
+}
+
+// ── Against what was built ──────────────────────────────────────────────────
+
+component Compare inherits VerticalLayout {
+    Rectangle {
+        height: 48px;
+        HorizontalLayout {
+            padding-left: 14px; padding-right: 14px; spacing: 8px;
+            VerticalLayout { alignment: center; which := Select { tall: 30px; text: DesignUi.compare-screen; label: "Screen"; clicked => { Work.list-menu("design-compare", ""); App.show(Over.work, { x: which.absolute-position.x, y: which.absolute-position.y + which.height + 4px }); } } }
+            VerticalLayout { alignment: center; horizontal-stretch: 1; Field { tall: 30px; icon: Icons.web; placeholder: "The built page, like localhost:3000/login"; text <=> DesignUi.page-url; accepted => { DesignUi.check(); } } }
+            VerticalLayout { alignment: center; Button { tall: 30px; text: DesignUi.checking ? "Checking" : "Check"; primary: !DesignUi.has-built; enabled: !DesignUi.checking && DesignUi.page-url != ""; clicked => { DesignUi.check(); } } }
+            if DesignUi.has-built: VerticalLayout { alignment: center; Segmented { options: ["Side by side", "Over it", "Differences"]; value: DesignUi.view; picked(at) => { DesignUi.view = at; } } }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.close; label: "Back to the canvas"; clicked => { DesignUi.comparing = false; } } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        show := Rectangle {
+            horizontal-stretch: 1; clip: true; background: Theme.hover;
+            property <length> gap: 20px;
+            property <float> shape: DesignUi.drawn.height > 0 ? DesignUi.drawn.width / DesignUi.drawn.height : 1;
+            if DesignUi.checking: HorizontalLayout { alignment: center; spacing: 8px; VerticalLayout { alignment: center; Spinner { size: 14px; } } Text { text: "Opening your page and measuring it"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; } }
+            if !DesignUi.checking && !DesignUi.has-built: Text { width: parent.width - 80px; text: DesignUi.check-problem != "" ? DesignUi.check-problem : "Enter the address of the built page. Kontinue opens it at this screen's size and compares every element and the picture with the design."; color: DesignUi.check-problem != "" ? Theme.danger : Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+            if !DesignUi.checking && DesignUi.has-built && DesignUi.view != 1: Flickable {
+                property <length> each: DesignUi.view == 2 ? min(self.width - 2 * show.gap, 900px) : (self.width - 3 * show.gap) / 2;
+                content-height: max(self.height, self.each / show.shape + 64px);
+                mouse-drag-pan-enabled: false;
+                if DesignUi.view == 0: Text { x: show.gap; y: 12px; text: "Design"; color: Theme.muted; font-size: Theme.label; }
+                if DesignUi.view == 0: Image { x: show.gap; y: 36px; width: parent.each; height: self.width / show.shape; source: DesignUi.drawn; }
+                Text { x: DesignUi.view == 2 ? (parent.width - parent.each) / 2 : show.gap * 2 + parent.each; y: 12px; text: DesignUi.view == 2 ? "Red is where the built page differs" : "Built"; color: Theme.muted; font-size: Theme.label; }
+                Image { x: DesignUi.view == 2 ? (parent.width - parent.each) / 2 : show.gap * 2 + parent.each; y: 36px; width: parent.each; height: DesignUi.built.width > 0 ? self.width * DesignUi.built.height / DesignUi.built.width : 0px; source: DesignUi.view == 2 ? DesignUi.marked : DesignUi.built; }
+            }
+            // One over the other: the line follows the pointer.
+            if !DesignUi.checking && DesignUi.has-built && DesignUi.view == 1: over := Rectangle {
+                width: min(show.width - 2 * show.gap, (show.height - 2 * show.gap) * show.shape);
+                height: self.width / show.shape;
+                clip: true;
+                property <float> at: 0.5;
+                Image { width: 100%; height: 100%; source: DesignUi.built; image-fit: fill; }
+                Rectangle { x: 0; width: over.width * over.at; clip: true; Image { x: 0; width: over.width; height: over.height; source: DesignUi.drawn; image-fit: fill; } }
+                Rectangle { x: over.width * over.at - 1px; width: 2px; background: Theme.live; }
+                TouchArea { mouse-cursor: ew-resize; moved => { over.at = clamp(self.mouse-x / self.width, 0, 1); } clicked => { over.at = clamp(self.mouse-x / self.width, 0, 1); } }
+            }
+        }
+        if DesignUi.has-built && !DesignUi.checking: Rectangle {
+            width: 300px;
+            Rectangle { x: 0; width: 1px; background: Theme.edge; }
+            VerticalLayout {
+                padding: 16px; padding-bottom: 12px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: DesignUi.score; color: DesignUi.good ? Theme.success : Theme.text; font-size: 26px; font-weight: 600; vertical-alignment: center; }
+                    Text { text: DesignUi.good ? "It matches the design." : "of 100"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: max(self.height, list.preferred-height);
+                    list := VerticalLayout { alignment: start; spacing: 9px; for one in DesignUi.notes: Text { text: one; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; } }
+                }
+                if DesignUi.notes.length > 0 && DesignUi.building: Button { text: "Send these to the agent"; clicked => { DesignUi.fix(); } }
+            }
+        }
+    }
+}
+
+// ── The screen ──────────────────────────────────────────────────────────────
+
+component Tool inherits IconButton {
+    in property <string> name;
+    size: 30px; icon-size: 15px; tint: Theme.muted;
+    selected: DesignUi.tool == root.name;
+    clicked => { DesignUi.run("tool:" + root.name); }
+}
+
+component Open inherits VerticalLayout {
+    property <bool> narrow: self.width < 900px;
+    Rectangle {
+        height: 48px;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 14px; spacing: 2px;
+            VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 15px; icon: Icons.sidebar; label: DesignUi.left ? "Hide chat and layers" : "Show chat and layers"; clicked => { DesignUi.left = !DesignUi.left; } } }
+            VerticalLayout { alignment: center; max-width: 220px; chip := Quiet { strong: true; opens: true; text: DesignUi.name; label: "This design"; clicked => { Work.list-menu("design-open", ""); App.show(Over.work, { x: chip.absolute-position.x, y: chip.absolute-position.y + chip.height + 4px }); } } }
+            if DesignUi.project != "": Text { text: DesignUi.project; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; max-width: 140px; }
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+            if !DesignUi.comparing: HorizontalLayout {
+                spacing: 1px;
+                VerticalLayout { alignment: center; Tool { name: "select"; icon: Icons.pointer; label: "Select, V"; } }
+                VerticalLayout { alignment: center; Tool { name: "hand"; icon: Icons.hand; label: "Move around, H"; } }
+                VerticalLayout { alignment: center; Tool { name: "screen"; icon: Icons.frame; label: "Screen, F"; } }
+                VerticalLayout { alignment: center; Tool { name: "box"; icon: Icons.square; label: "Box, R"; } }
+                VerticalLayout { alignment: center; Tool { name: "text"; icon: Icons.letters; label: "Text, T"; } }
+                VerticalLayout { alignment: center; IconButton { size: 30px; icon-size: 15px; tint: Theme.muted; icon: Icons.picture; label: "Picture, I"; clicked => { DesignUi.use-picture(); } } }
+                Rectangle { width: 10px; }
+                VerticalLayout { alignment: center; IconButton { size: 30px; icon-size: 14px; tint: Theme.muted; icon: Icons.rewind; enabled: DesignUi.undo; label: "Undo"; clicked => { DesignUi.run("undo"); } } }
+                VerticalLayout { alignment: center; IconButton { size: 30px; icon-size: 14px; tint: Theme.muted; icon: Icons.redo; enabled: DesignUi.redo; label: "Redo"; clicked => { DesignUi.run("redo"); } } }
+            }
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+            if !DesignUi.comparing: VerticalLayout { alignment: center; size := Quiet { text: DesignUi.zoom; opens: true; label: "Zoom"; clicked => { Work.list-menu("design-zoom", ""); App.show(Over.work-before, { x: size.absolute-position.x + size.width, y: size.absolute-position.y + size.height + 4px }); } } }
+            if !DesignUi.comparing: VerticalLayout { alignment: center; IconButton { size: 30px; icon-size: 14px; tint: Theme.muted; icon: DesignUi.dark ? Icons.moon : Icons.sun; label: DesignUi.dark ? "Show it in light" : "Show it in the dark"; clicked => { DesignUi.run(DesignUi.dark ? "dark:off" : "dark:on"); } } }
+            if !DesignUi.comparing: VerticalLayout { alignment: center; IconButton { size: 30px; icon-size: 14px; tint: Theme.muted; icon: DesignUi.playing == "" ? Icons.play : Icons.stop-solid; selected: DesignUi.playing != ""; enabled: DesignUi.screens > 0; label: DesignUi.playing == "" ? "Play" : "Stop playing"; clicked => { DesignUi.play(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 30px; icon-size: 14px; tint: Theme.muted; icon: Icons.compare; selected: DesignUi.comparing; enabled: DesignUi.screens > 0; label: "Compare with the built page"; clicked => { if (DesignUi.comparing) { DesignUi.comparing = false; } else { DesignUi.compare(""); } } } }
+            Rectangle { width: 6px; }
+            VerticalLayout { alignment: center; Button { tall: 30px; primary: true; text: DesignUi.preparing ? "Preparing" : DesignUi.building ? "Build again" : "Build with agent"; enabled: DesignUi.screens > 0 && !DesignUi.busy && !DesignUi.preparing; clicked => { DesignUi.build(); } } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+    if DesignUi.comparing: Compare { vertical-stretch: 1; }
+    if !DesignUi.comparing: HorizontalLayout {
+        vertical-stretch: 1;
+        if DesignUi.left && !(root.narrow && DesignUi.chosen > 0): Rectangle {
+            width: 288px;
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.edge; }
+            VerticalLayout {
+                padding-right: 1px;
+                HorizontalLayout { padding: 8px; Segmented { horizontal-stretch: 1; options: ["Chat", "Layers"]; value: DesignUi.tab; picked(at) => { DesignUi.tab = at; } } }
+                if DesignUi.tab == 0: Talk { vertical-stretch: 1; }
+                if DesignUi.tab == 1: Layers { vertical-stretch: 1; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            WebSlot { page: "canvas"; stilled: Web.canvas-stilled; still: Web.canvas-still; vertical-stretch: 1; }
+            // The canvas lies over everything, so what the app says stands under it.
+            if App.notice != "": Rectangle {
+                height: line.preferred-height;
+                background: Theme.popover;
+                Rectangle { y: 0; height: 1px; background: Theme.edge; }
+                line := HorizontalLayout {
+                    padding: 8px; padding-left: 14px; spacing: 8px;
+                    Text { text: App.notice; color: Theme.text; font-size: Theme.body; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.close; label: "Dismiss"; clicked => { App.notice = ""; } } }
+                }
+                away := Timer { interval: 4s + App.notice.character-count * 60ms; running: true; triggered => { App.notice = ""; } }
+            }
+        }
+        if DesignUi.right && !(root.narrow && DesignUi.chosen == 0): Rectangle {
+            width: 264px;
+            clip: true;
+            Rectangle { x: 0; width: 1px; background: Theme.edge; }
+            Flickable {
+                x: 1px; width: parent.width - 1px;
+                content-width: self.width;
+                content-height: max(self.height, all.preferred-height);
+                mouse-drag-pan-enabled: false;
+                all := VerticalLayout {
+                    alignment: start;
+                    if DesignUi.chosen == 0: Nothing { }
+                    if DesignUi.chosen == 1: ScreenFacts { }
+                    if DesignUi.chosen >= 2: LayerFacts { }
+                }
+            }
+        }
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <DesignCard> item;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        accessible-role: button; accessible-label: item.name; accessible-action-default => { self.clicked(); }
+        clicked => { DesignUi.open-design(item.id); }
+        pointer-event(event) => { if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { Work.list-menu("design-card", item.id); App.show(Over.work, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); } }
+    }
+    VerticalLayout {
+        spacing: 9px;
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.large; background: Theme.card; clip: true;
+            if item.has-thumb: Image { width: 100%; height: 100%; source: item.thumb; image-fit: cover; vertical-alignment: top; }
+            if !item.has-thumb: Icon { source: Icons.design; size: 18px; tint: Theme.faint; }
+            Rectangle { border-radius: parent.border-radius; border-width: 1px; border-color: touch.has-hover ? Theme.edge-focus : Theme.edge; }
+        }
+        HorizontalLayout {
+            height: 34px; spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1; spacing: 2px; alignment: center;
+                Text { text: item.name; color: Theme.text; font-size: Theme.body; overflow: elide; min-width: 0px; }
+                Text { text: item.about; color: Theme.faint; font-size: Theme.label; overflow: elide; min-width: 0px; }
+            }
+            if item.busy: VerticalLayout { alignment: center; Spinner { size: 13px; } }
+            VerticalLayout { alignment: center; more := IconButton { size: 24px; icon-size: 13px; icon: Icons.more; tint: touch.has-hover || self.hover ? Theme.muted : transparent; label: "More about " + item.name; clicked => { Work.list-menu("design-card", item.id); App.show(Over.work-before, { x: more.absolute-position.x + more.width, y: more.absolute-position.y + more.height + 4px }); } } }
+        }
+    }
+}
+
+component Home inherits Rectangle {
+    property <bool> fresh: DesignUi.designs.length == 0;
+    init => { DesignUi.look(); }
+    if !root.fresh: view := Flickable {
+        property <length> inner: self.width - 40px;
+        property <int> columns: max(1, min(5, floor(self.inner / 240px)));
+        property <length> wide: (self.inner - (self.columns - 1) * 16px) / self.columns;
+        property <length> step: self.wide * 0.68 + 58px;
+        width: 100%; height: 100%;
+        content-width: self.width;
+        content-height: max(self.height, 20px + ceil(DesignUi.designs.length / self.columns) * self.step + 190px);
+        mouse-drag-pan-enabled: false;
+        for item[at] in DesignUi.designs: Tile { x: 20px + mod(at, view.columns) * (view.wide + 16px); y: 20px + floor(at / view.columns) * view.step; width: view.wide; height: view.step - 14px; item: item; }
+    }
+    if !root.fresh: Veil { y: dock.y + 40px; height: parent.height - self.y; }
+    if root.fresh: Text {
+        x: 24px; width: parent.width - 48px;
+        y: dock.y - 64px;
+        text: "What should we design?";
+        color: Theme.text; font-size: 24px; font-family: Theme.title; letter-spacing: -0.6px; horizontal-alignment: center;
+    }
+    dock := Rectangle {
+        width: min(720px, parent.width - 40px);
+        height: ask.height + 42px;
+        x: (parent.width - self.width) / 2;
+        // In the middle until there are designs to show above it.
+        y: root.fresh ? (parent.height - self.height) / 2 : parent.height - self.height - 10px;
+        ask := Box { y: 0; width: 100%; around: 24px; hint: root.fresh ? "A pricing page, a settings screen, a whole app" : "What should be designed?"; }
+        HorizontalLayout {
+            y: parent.height - 32px; height: 28px; padding-left: 4px; spacing: 4px;
+            alignment: root.fresh ? center : start;
+            place := Quiet { icon: Icons.folder; text: DesignUi.project == "" ? "No project" : DesignUi.project; opens: true; label: "Project"; clicked => { Work.list-menu("design-project", ""); App.show(Over.work-above, { x: place.absolute-position.x, y: place.absolute-position.y - 4px }); } }
+            page := Quiet { icon: Icons.web; text: "Start from a page"; clicked => { Work.list-menu("design-page", ""); App.show(Over.work-above, { x: page.absolute-position.x, y: page.absolute-position.y - 4px }); } }
+            Quiet { icon: Icons.frame; text: "Blank canvas"; clicked => { DesignUi.new-blank(); } }
+        }
+    }
+}
+
+/// Design in a pane: your designs, or the one that is open.
+export component DesignView inherits Rectangle {
+    clip: true;
+    // Its colours open over its own right side, wherever the pane is.
+    property <length> edge: self.absolute-position.x + self.width;
+    changed edge => { DesignUi.edge = self.edge; }
+    init => { DesignUi.edge = self.edge; }
+    VerticalLayout {
+        if DesignUi.open == "": Home { vertical-stretch: 1; }
+        if DesignUi.open != "": Open { vertical-stretch: 1; }
+    }
+}
+
+// ── The colour picker ───────────────────────────────────────────────────────
+
+export component ColourMenu inherits Rectangle {
+    property <length> wide: 236px;
+    property <length> tall: body.preferred-height;
+    property <float> hue;
+    property <float> strong;
+    property <float> bright;
+    property <float> solid: 1;
+    property <color> now: hsv(root.hue, root.strong, root.bright, root.solid);
+    function take() { root.hue = DesignUi.colour.to-hsv().hue; root.strong = DesignUi.colour.to-hsv().saturation; root.bright = DesignUi.colour.to-hsv().value; root.solid = DesignUi.colour.to-hsv().alpha; }
+    init => { root.take(); }
+    function two(n: int) -> string { return (Math.floor(n / 16) < 10 ? Math.floor(n / 16) : Math.floor(n / 16) == 10 ? "a" : Math.floor(n / 16) == 11 ? "b" : Math.floor(n / 16) == 12 ? "c" : Math.floor(n / 16) == 13 ? "d" : Math.floor(n / 16) == 14 ? "e" : "f") + (Math.mod(n, 16) < 10 ? Math.mod(n, 16) : Math.mod(n, 16) == 10 ? "a" : Math.mod(n, 16) == 11 ? "b" : Math.mod(n, 16) == 12 ? "c" : Math.mod(n, 16) == 13 ? "d" : Math.mod(n, 16) == 14 ? "e" : "f"); }
+    function text() -> string { return "#" + root.two(root.now.red) + root.two(root.now.green) + root.two(root.now.blue) + (root.solid < 0.995 ? root.two(round(root.solid * 255)) : ""); }
+    function tell(done: bool) { field.text = root.text(); DesignUi.pick-colour(root.text(), done); }
+    TouchArea { clicked => { App.over = Over.none; } }
+    Rectangle {
+        // It stays off the canvas, which lies over everything, so you see the colour there.
+        x: clamp(DesignUi.edge - root.wide - 14px, 6px, root.width - root.wide - 6px);
+        y: clamp(App.over-y, 6px, max(6px, root.height - root.tall - 6px));
+        width: root.wide; height: root.tall;
+        border-radius: Theme.large; border-width: 1px; border-color: Theme.edge-strong; background: Theme.popover;
+        drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        FocusScope { init => { self.focus(); } key-pressed(event) => { if (event.text == Key.Escape || event.text == Key.Return) { App.over = Over.none; return accept; } reject } }
+        body := VerticalLayout {
+            padding: 10px; spacing: 9px;
+            plane := Rectangle {
+                height: 128px; border-radius: Theme.small; clip: true;
+                background: hsv(root.hue, 1, 1);
+                Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+                Rectangle { background: @linear-gradient(0deg, #000000 0%, #00000000 100%); }
+                Rectangle { x: root.strong * parent.width - 7px; y: (1 - root.bright) * parent.height - 7px; width: 14px; height: 14px; border-radius: 7px; border-width: 2px; border-color: #ffffff; drop-shadow-blur: 3px; drop-shadow-color: #00000080; background: root.now.with-alpha(1); }
+                area := TouchArea {
+                    function at() { root.strong = clamp(self.mouse-x / self.width, 0, 1); root.bright = 1 - clamp(self.mouse-y / self.height, 0, 1); }
+                    moved => { self.at(); root.tell(false); }
+                    pointer-event(event) => { if (event.kind == PointerEventKind.down) { self.at(); root.tell(false); } if (event.kind == PointerEventKind.up) { root.tell(true); } }
+                }
+            }
+            Rectangle {
+                height: 14px; border-radius: 7px;
+                background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.6%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.6%, #ff00ff 83.3%, #ff0000 100%);
+                Rectangle { x: clamp(root.hue / 360 * parent.width - 7px, 0px, parent.width - 14px); width: 14px; height: 14px; border-radius: 7px; border-width: 2px; border-color: #ffffff; drop-shadow-blur: 3px; drop-shadow-color: #00000080; }
+                TouchArea {
+                    function at() { root.hue = clamp(self.mouse-x / self.width, 0, 1) * 359.9; }
+                    moved => { self.at(); root.tell(false); }
+                    pointer-event(event) => { if (event.kind == PointerEventKind.down) { self.at(); root.tell(false); } if (event.kind == PointerEventKind.up) { root.tell(true); } }
+                }
+            }
+            Rectangle {
+                height: 14px; border-radius: 7px; background: Theme.selected;
+                Rectangle { border-radius: 7px; background: @linear-gradient(90deg, root.now.with-alpha(0) 0%, root.now.with-alpha(1) 100%); }
+                Rectangle { x: clamp(root.solid * parent.width - 7px, 0px, parent.width - 14px); width: 14px; height: 14px; border-radius: 7px; border-width: 2px; border-color: #ffffff; drop-shadow-blur: 3px; drop-shadow-color: #00000080; }
+                TouchArea {
+                    function at() { root.solid = clamp(self.mouse-x / self.width, 0, 1); }
+                    moved => { self.at(); root.tell(false); }
+                    pointer-event(event) => { if (event.kind == PointerEventKind.down) { self.at(); root.tell(false); } if (event.kind == PointerEventKind.up) { root.tell(true); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                field := BoxField { tall: 28px; mono: true; placeholder: "#0f766e"; init => { self.text = DesignUi.colour-text; } accepted => { DesignUi.pick-colour(self.text, true); App.over = Over.none; } escaped => { App.over = Over.none; } }
+                if DesignUi.colour-none: Button { tall: 28px; text: "None"; clicked => { DesignUi.pick-colour("", true); App.over = Over.none; } }
+            }
+            if DesignUi.tokens.length > 0: Flickable {
+                property <int> many: DesignUi.tokens.length;
+                height: min(168px, names.preferred-height);
+                content-height: names.preferred-height;
+                names := VerticalLayout {
+                    alignment: start;
+                    for one in DesignUi.tokens: VerticalLayout { if one.is-color: pick := Press {
+                        height: 28px; label: one.name; around: Theme.small;
+                        clicked => { DesignUi.pick-colour("var(" + one.name + ")", true); App.over = Over.none; }
+                        Rectangle {
+                            border-radius: Theme.small; background: pick.hover ? Theme.hover : transparent;
+                            HorizontalLayout { padding-left: 6px; padding-right: 6px; spacing: 8px; VerticalLayout { alignment: center; Swatch { shown: DesignUi.dark && one.has-night ? one.dark : one.color; } } Text { text: one.name; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; } }
+                        }
+                    } }
+                }
+            }
+        }
+    }
+}

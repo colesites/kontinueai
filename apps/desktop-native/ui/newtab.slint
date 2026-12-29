@@ -1,0 +1,197 @@
+// What the plus beside the tabs opens: find anything, open a terminal, a page,
+// a file or a design, or give one of your agents its first message right here.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Icon, Logo, Press, Card, Button } from "parts.slint";
+import { Pill } from "composer.slint";
+
+export struct NewAgentRow { name: string, logo: string, keys: string, model: string, model-id: string, chat: bool, terminal: bool }
+export struct NewModelRow { id: string, name: string, on: bool }
+export struct NewHit { title: string, note: string, logo: string, icon: image }
+
+export global NewTab {
+    in-out property <string> pane;
+    in property <[NewAgentRow]> agents;
+    in property <[NewModelRow]> models;
+    in property <[NewHit]> hits;
+    in property <bool> phones;
+    callback open(pane: string);
+    callback typed(words: string);
+    callback choose(at: int);
+    /// Its models, for the list in the card.
+    callback look(agent: int);
+    callback set-model(agent: int, id: string);
+    callback chat(agent: int, words: string);
+    callback shell(agent: int, words: string);
+    callback go(what: string);
+}
+
+component Tile inherits Press {
+    in property <image> icon;
+    in property <string> keys;
+    height: 34px; around: 10px; horizontal-stretch: 1;
+    tip: root.label; tip-keys: root.keys;
+    Rectangle {
+        border-radius: 10px; background: root.hover ? Theme.selected : Theme.hover;
+        animate background { duration: Theme.quick; }
+        Icon { source: root.icon; size: 16px; tint: root.hover ? Theme.text : Theme.muted; }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <string> text;
+    in property <string> note;
+    in property <string> logo;
+    in property <image> icon;
+    in property <bool> on;
+    in property <bool> more;
+    callback clicked();
+    callback pointed();
+    height: 34px; border-radius: 10px;
+    background: root.on ? Theme.selected : transparent;
+    accessible-role: list-item; accessible-label: root.text; accessible-item-selected: root.on;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } changed has-hover => { if (self.has-hover) { root.pointed(); } } }
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 9px; spacing: 11px;
+        VerticalLayout { alignment: center; if root.logo != "": Logo { provider: root.logo; size: 16px; } if root.logo == "": Icon { source: root.icon; size: 15px; tint: Theme.muted; } }
+        Text { text: root.text; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        if root.note != "": Text { text: root.note; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; max-width: 110px; }
+        if root.more: VerticalLayout { alignment: center; Icon { source: Icons.right; size: 13px; tint: root.on ? Theme.muted : Theme.faint; } }
+    }
+}
+
+export component NewTabCard inherits Rectangle {
+    property <int> at: -1;
+    property <bool> finding: words.text != "";
+    property <bool> choosing;
+    property <string> said;
+    property <int> hit: 0;
+    /// Counts up to put the keyboard in the card.
+    property <int> writes;
+    property <NewAgentRow> agent: NewTab.agents[max(0, root.at)];
+    property <bool> beside: !root.finding && root.at >= 0 && root.at < NewTab.agents.length;
+    property <length> from-left: clamp(App.over-x, 8px, max(8px, root.width - main.width - 8px));
+    /// To the right of the menu, or to its left where that has no room.
+    property <bool> is-after: root.from-left + main.width + 6px + side-wide <= root.width - 8px;
+    property <length> side-wide: 344px;
+    function shut() { App.over = Over.none; }
+    function look(at: int) { if (root.at != at) { root.at = at; root.choosing = false; } }
+    function begin(at: int, shell: bool) {
+        if (at < 0 || at >= NewTab.agents.length) { return; }
+        root.shut();
+        if ((shell && NewTab.agents[at].terminal) || !NewTab.agents[at].chat) { NewTab.shell(at, root.said); } else { NewTab.chat(at, root.said); }
+    }
+    init => { NewTab.open(NewTab.pane); words.focus(); }
+    TouchArea { clicked => { root.shut(); } }
+    main := Card {
+        x: root.from-left; y: min(App.over-y, max(8px, root.height - self.height - 8px));
+        width: 312px;
+        height: body.preferred-height;
+        border-radius: 18px;
+        clip: true;
+        accessible-role: groupbox; accessible-label: "Open a tab";
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 8px; spacing: 2px;
+            HorizontalLayout {
+                height: 38px; padding-left: 10px; padding-right: 8px; spacing: 10px;
+                VerticalLayout { alignment: center; Icon { source: Icons.search; size: 15px; } }
+                Rectangle {
+                    horizontal-stretch: 1; clip: true;
+                    if words.text == "" && words.preedit-text == "": Text { x: 0; width: 100%; height: 100%; text: "Tabs, threads, files, pages, agents"; color: Theme.faint; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                    words := TextInput {
+                        width: 100%; height: 100%; vertical-alignment: center; color: Theme.text; font-size: Theme.body;
+                        selection-background-color: Theme.selection; selection-foreground-color: Theme.text;
+                        accessible-role: text-input; accessible-label: "Find a tab, thread, file, page or agent";
+                        edited => { root.hit = 0; NewTab.typed(self.text); }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) { root.shut(); return accept; }
+                            if (event.text == Key.DownArrow) { if (root.finding) { root.hit = min(NewTab.hits.length - 1, root.hit + 1); } else { root.look(min(NewTab.agents.length - 1, root.at + 1)); } return accept; }
+                            if (event.text == Key.UpArrow) { if (root.finding) { root.hit = max(0, root.hit - 1); } else { root.look(max(0, root.at - 1)); } return accept; }
+                            if (event.text == Key.Return) { if (root.finding) { if (root.hit < NewTab.hits.length) { root.shut(); NewTab.choose(root.hit); } } else { root.begin(max(0, root.at), event.modifiers.control); } return accept; }
+                            if ((event.text == Key.RightArrow || event.text == Key.Tab) && root.beside) { root.writes += 1; return accept; }
+                            if (event.modifiers.control && event.text >= "1" && event.text <= "9" && event.text.to-float() <= NewTab.agents.length) { root.begin(event.text.to-float() - 1, false); return accept; }
+                            reject
+                        }
+                    }
+                }
+            }
+            if !root.finding: HorizontalLayout {
+                padding: 2px; padding-bottom: 6px; spacing: 6px;
+                Tile { icon: Icons.terminal; label: "Terminal"; keys: "⌃⇧`"; clicked => { root.shut(); NewTab.go("terminal"); } }
+                Tile { icon: Icons.web; label: "Browser"; keys: Theme.overlay ? "⌘⇧B" : "Ctrl+Shift+B"; clicked => { root.shut(); NewTab.go("browser"); } }
+                Tile { icon: Icons.file-new; label: "New file"; clicked => { root.shut(); NewTab.go("file"); } }
+                Tile { icon: Icons.design; label: "Design"; clicked => { root.shut(); NewTab.go("design"); } }
+                if NewTab.phones: Tile { icon: Icons.phone; label: "Phone simulator"; clicked => { root.shut(); NewTab.go("phone"); } }
+            }
+            if root.finding: VerticalLayout {
+                padding-top: 2px;
+                for one[index] in NewTab.hits: Row { text: one.title; note: one.note; logo: one.logo; icon: one.icon; on: root.hit == index; pointed => { root.hit = index; } clicked => { root.shut(); NewTab.choose(index); } }
+                if NewTab.hits.length == 0: Text { height: 44px; text: "Nothing here has that name"; color: Theme.faint; font-size: Theme.body; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            if !root.finding: Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.edge; } }
+            if !root.finding: HorizontalLayout { height: 24px; padding-left: 10px; Text { text: "Start with"; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; } }
+            if !root.finding: VerticalLayout {
+                for one[index] in NewTab.agents: Row { text: one.name; note: one.keys; logo: one.logo; more: true; on: root.at == index; pointed => { root.look(index); } clicked => { root.begin(index, false); } }
+                Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.edge; } }
+                Row { text: "Agent settings"; icon: Icons.settings; pointed => { root.look(-1); } clicked => { root.shut(); NewTab.go("settings"); } }
+            }
+        }
+    }
+    if root.beside: Card {
+        property <int> asked: root.writes;
+        changed asked => { input.focus(); }
+        x: root.is-after ? root.from-left + main.width + 6px : max(8px, root.from-left - root.side-wide - 6px);
+        y: clamp(main.y + 128px + root.at * 34px, 8px, max(8px, root.height - self.height - 8px));
+        width: root.side-wide;
+        height: inside.preferred-height;
+        border-radius: 18px;
+        clip: true;
+        accessible-role: groupbox; accessible-label: "Start " + root.agent.name;
+        TouchArea { }
+        inside := VerticalLayout {
+            padding: 14px; spacing: 10px;
+            HorizontalLayout {
+                spacing: 9px;
+                VerticalLayout { alignment: center; Logo { provider: root.agent.logo; size: 17px; } }
+                Text { text: root.agent.name; color: Theme.text; font-size: Theme.body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+            }
+            Rectangle {
+                height: clamp(input.preferred-height, 58px, 150px);
+                clip: true;
+                TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+                if input.text == "" && input.preedit-text == "": Text { x: 0; y: 0; width: 100%; text: "What should " + root.agent.name + " do?"; color: Theme.faint; font-size: Theme.lead; wrap: word-wrap; }
+                input := TextInput {
+                    x: 0; y: min(0px, parent.height - self.height); width: 100%; height: max(parent.height, self.preferred-height);
+                    text <=> root.said; single-line: false; wrap: word-wrap; color: Theme.text; font-size: Theme.lead;
+                    selection-background-color: Theme.selection; selection-foreground-color: Theme.text;
+                    accessible-role: text-input; accessible-label: "The first message";
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) { root.shut(); return accept; }
+                        if (event.text == Key.Return && !event.modifiers.shift) { root.begin(root.at, event.modifiers.control); return accept; }
+                        reject
+                    }
+                }
+            }
+            if root.agent.chat: HorizontalLayout {
+                alignment: start;
+                Pill { logo: root.agent.logo; text: root.agent.model; opens: true; on: root.choosing; most: 220px; label: "Model: " + root.agent.model; clicked => { root.choosing = !root.choosing; if (root.choosing) { NewTab.look(root.at); } } }
+            }
+            if root.choosing: Flickable {
+                height: min(196px, rows.preferred-height); content-height: rows.preferred-height; mouse-drag-pan-enabled: false;
+                rows := VerticalLayout {
+                    for one in NewTab.models: Row { height: 28px; text: one.name; logo: root.agent.logo; on: one.on; clicked => { NewTab.set-model(root.at, one.id); root.choosing = false; } }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.edge; }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                if root.agent.terminal: Button { text: "Terminal  " + (Theme.overlay ? "⌘↩" : "Ctrl+↩"); clicked => { root.begin(root.at, true); } }
+                if root.agent.chat: Button { text: "Start chat  ↩"; primary: true; clicked => { root.begin(root.at, false); } }
+            }
+        }
+    }
+}
+

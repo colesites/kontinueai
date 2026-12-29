@@ -1,0 +1,664 @@
+// An open file or a change in the main area: src/ui/files.rs says what is on it.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { App, Over, Block } from "state.slint";
+import { Work } from "workstate.slint";
+import { Files, FileView, FileKind, CodeRow, CodeBox, DiffKind, DiffLine } from "filestate.slint";
+import { Icon, IconButton, Button, Quiet, Spinner, Field, Area } from "parts.slint";
+import { BlockView } from "message.slint";
+
+component Small inherits TouchArea {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> ink: root.on || root.has-hover ? Theme.text : Theme.muted;
+    in property <image> icon;
+    in property <bool> busy;
+    height: 24px;
+    width: line.preferred-width;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { self.clicked(); }
+    mouse-cursor: self.enabled ? pointer : default;
+    Rectangle { border-radius: 6px; background: root.on ? Theme.selected : root.has-hover && root.enabled ? Theme.hover : transparent; }
+    line := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        if root.busy: VerticalLayout { alignment: center; Spinner { size: 10px; } }
+        if root.icon.width > 0: VerticalLayout { alignment: center; Icon { source: root.icon; size: 11px; tint: root.ink; } }
+        Text { text: root.text; color: root.ink; font-size: Theme.caption; vertical-alignment: center; }
+    }
+}
+
+component Notice inherits Rectangle {
+    in property <string> text;
+    height: 36px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-bottom: 6px;
+        Rectangle {
+            border-radius: 12px;
+            background: Theme.caution.with-alpha(0.1);
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                spacing: 8px;
+                VerticalLayout { alignment: center; Icon { source: Icons.warning; size: 12px; tint: Theme.caution; } }
+                Text { text: root.text; color: Theme.caution; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                @children
+            }
+        }
+    }
+}
+
+export component Slider inherits Rectangle {
+    out property <bool> active: touch.has-hover || touch.pressed;
+    in property <bool> flat;
+    /// How far it is and how much of the whole is on screen, 0 to 1.
+    in property <float> at;
+    in property <float> share: 1;
+    callback moved(to: float);
+    property <length> long: flat ? root.width : root.height;
+    property <length> size: max(20px, root.long * root.share);
+    property <length> place: (root.long - root.size) * clamp(root.at, 0, 1);
+    property <length> held;
+    visible: root.share < 1;
+    touch := TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.held = (root.flat ? self.mouse-x : self.mouse-y) - root.place;
+                if (root.held < 0px || root.held > root.size) { root.held = root.size / 2; self.moved(); }
+            }
+        }
+        moved => { root.moved(clamp(((root.flat ? self.mouse-x : self.mouse-y) - root.held) / max(1px, root.long - root.size), 0, 1)); }
+    }
+    Rectangle {
+        x: root.flat ? root.place : 0;
+        y: root.flat ? 0 : root.place;
+        width: root.flat ? root.size : 10px;
+        height: root.flat ? 10px : root.size;
+        background: touch.pressed ? Theme.ring.with-alpha(0.45) : Theme.text.with-alpha(touch.has-hover ? 0.2 : Theme.dark ? 0.12 : 0.14);
+    }
+}
+
+component Toggle inherits TouchArea {
+    in property <string> text;
+    in property <string> label;
+    in property <bool> on;
+    width: 22px;
+    height: 22px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checked: on;
+    accessible-action-default => { self.clicked(); }
+    Rectangle { border-radius: 5px; background: root.on ? Theme.text.with-alpha(0.12) : root.has-hover ? Theme.hover : transparent; }
+    Text { text: root.text; color: root.on ? Theme.text : Theme.muted; font-size: Theme.caption; }
+}
+
+/// Find and replace, over the top right corner.
+component FindBox inherits Rectangle {
+    in property <FileView> view;
+    callback leave();
+    property <int> at: view.find-at;
+    changed at => { words.text = root.view.words; words.take-keyboard(); words.select-all(); }
+    in property <length> room;
+    width: min(420px, room);
+    height: view.replace ? 76px : 40px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    background: Theme.pane-glass;
+    backdrop-blur: 28px;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.dark ? transparent : #0000002e;
+    TouchArea { }
+    VerticalLayout {
+        padding: 5px;
+        spacing: 6px;
+        alignment: start;
+        HorizontalLayout {
+            height: 30px;
+            spacing: 2px;
+            VerticalLayout { alignment: center; IconButton { size: 20px; icon-size: 11px; icon: root.view.replace ? Icons.down : Icons.right; label: "Replace too"; clicked => { Files.do(root.view.pane, "replace-too"); } } }
+            words := Field {
+                init => { self.text = root.view.words; self.take-keyboard(); self.select-all(); }
+                tall: 30px;
+                bare: true;
+                horizontal-stretch: 1;
+                placeholder: "Find";
+                edited(text) => { Files.find-typed(root.view.pane, text); }
+                accepted => { Files.do(root.view.pane, "find-next"); }
+                escaped => { root.leave(); }
+            }
+            VerticalLayout { alignment: center; Toggle { text: "Aa"; label: "Match case"; on: root.view.exact; clicked => { Files.do(root.view.pane, "find-exact"); } } }
+            VerticalLayout { alignment: center; Toggle { text: "ab"; label: "Whole word"; on: root.view.whole; clicked => { Files.do(root.view.pane, "find-whole"); } } }
+            VerticalLayout { alignment: center; Toggle { text: ".*"; label: "Pattern"; on: root.view.pattern; clicked => { Files.do(root.view.pane, "find-pattern"); } } }
+            Text { min-width: 64px; text: root.view.found; color: root.view.bad ? Theme.danger : Theme.muted; font-size: Theme.caption; vertical-alignment: center; horizontal-alignment: center; }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.up; label: "Previous match"; clicked => { Files.do(root.view.pane, "find-previous"); } } }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.down; label: "Next match"; clicked => { Files.do(root.view.pane, "find-next"); } } }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.close; label: "Close"; clicked => { root.leave(); } } }
+        }
+        if root.view.replace: HorizontalLayout {
+            height: 30px;
+            spacing: 2px;
+            padding-left: 22px;
+            new := Field { tall: 30px; bare: true; horizontal-stretch: 1; placeholder: "Replace with"; accepted => { Files.replace-with(root.view.pane, self.text, false); } escaped => { root.leave(); } }
+            VerticalLayout { alignment: center; Small { text: "Replace"; clicked => { Files.replace-with(root.view.pane, new.text, false); } } }
+            VerticalLayout { alignment: center; Small { text: "All"; clicked => { Files.replace-with(root.view.pane, new.text, true); } } }
+        }
+    }
+}
+
+component Code inherits Rectangle {
+    in property <FileView> view;
+    property <length> size: Files.size * 1px;
+    property <length> tall: Files.size * 1.6px;
+    property <length> letter: max(1px, ruler.preferred-width / 20);
+    property <length> gutter: max(5, view.digits) * letter + 26px;
+    property <length> across: max(1px, root.width - gutter - 10px - (chart.visible ? chart.width : 0px));
+    property <length> down: max(1px, root.height);
+    property <int> go: view.go;
+    property <int> focused: view.focus;
+    property <float> shown-x: -flick.content-x / letter;
+    property <float> shown-y: -flick.content-y / tall;
+    property <length> seen-size: root.across + root.down * 3 + letter * 7;
+    property <bool> has-focus: input.has-focus;
+    changed has-focus => { if (has-focus) { Files.typing = view.pane; } else if (Files.typing == view.pane) { Files.typing = ""; } }
+    background: Theme.pane;
+    clip: true;
+    function tell() { Files.seen(view.pane, shown-x, shown-y, across / letter, down / tall, floor(root.height / 3px)); }
+    function land() {
+        flick.content-y = -clamp(view.go-y * tall, 0px, max(0px, flick.content-height - flick.height));
+        flick.content-x = -clamp(view.go-x * letter, 0px, max(0px, flick.content-width - flick.width));
+    }
+    init => { tell(); input.focus(); }
+    changed shown-x => { tell(); }
+    changed shown-y => { tell(); }
+    changed seen-size => { tell(); }
+    changed go => { land(); }
+    changed focused => { input.focus(); }
+
+    ruler := Text { visible: false; text: "00000000000000000000"; font-family: Theme.mono; font-size: root.size; }
+
+    // Outside what scrolls: a field in there scrolls to itself as you type.
+    input := TextInput {
+        x: root.gutter + flick.content-x + (root.view.carets.length > 0 ? root.view.carets[root.view.carets.length - 1].x : 0) * root.letter;
+        y: flick.content-y + 8px + (root.view.carets.length > 0 ? root.view.carets[root.view.carets.length - 1].y : 0) * root.tall + (root.tall - self.preferred-height) / 2;
+        width: max(2px, self.preferred-width);
+        height: self.preferred-height;
+        color: Theme.text;
+        font-family: Theme.mono;
+        font-size: root.size;
+        text-cursor-width: 0px;
+        accessible-role: text-input;
+        accessible-label: root.view.path;
+        edited => { if (self.text != "") { Files.typed(root.view.pane, self.text); self.text = ""; } }
+        key-pressed(event) => {
+            if (Files.key(root.view.pane, event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta)) { return accept; }
+            reject
+        }
+    }
+
+    flick := Flickable {
+        x: root.gutter;
+        // The text goes on, faintly, under the minimap.
+        width: root.width - root.gutter;
+        content-width: Files.wrap ? self.width : max(self.width, root.view.widest * root.letter + 60px + (chart.visible ? chart.width : 0px));
+        content-height: max(self.height, root.view.total * root.tall + 16px);
+        mouse-drag-pan-enabled: false;
+        Rectangle {
+            x: 0; y: 0;
+            width: flick.content-width;
+            height: flick.content-height;
+            // The line the cursor is on, right across.
+            for row[at] in root.view.rows: Rectangle {
+                y: 8px + (root.view.first + at) * root.tall;
+                height: root.tall;
+                background: row.on ? Theme.text.with-alpha(Theme.dark ? 0.04 : 0.035) : transparent;
+                for guide in row.guides: Rectangle { x: guide * root.view.tab * root.letter; width: 1px; background: Theme.text.with-alpha(0.07); }
+            }
+            for box in root.view.boxes: Rectangle {
+                x: box.x * root.letter;
+                y: 8px + box.y * root.tall;
+                width: box.w * root.letter;
+                height: root.tall;
+                border-radius: 2px;
+                background: box.kind == 0 ? Theme.ring.with-alpha(root.has-focus ? (Theme.dark ? 0.32 : 0.22) : (Theme.dark ? 0.16 : 0.12)) : box.kind == 1 ? Theme.text.with-alpha(0.08) : box.kind == 2 ? Theme.ring.with-alpha(0.2) : box.kind == 3 ? Theme.ring.with-alpha(0.45) : transparent;
+                border-width: box.kind == 4 ? 1px : 0px;
+                border-color: Theme.text.with-alpha(0.3);
+            }
+            for row[at] in root.view.rows: StyledText {
+                x: 0;
+                y: 8px + (root.view.first + at) * root.tall + (root.tall - self.preferred-height) / 2;
+                width: self.preferred-width;
+                height: self.preferred-height;
+                text: row.text;
+                default-color: Theme.code-text;
+                default-font-family: Theme.mono;
+                default-font-size: root.size;
+            }
+            touch := TouchArea {
+                property <bool> held;
+                mouse-cursor: text;
+                function tell(what: int, event: PointerEvent) {
+                    Files.mouse(root.view.pane, what, (self.mouse-y - 8px) / root.tall, self.mouse-x / root.letter, event.modifiers.shift, event.modifiers.alt, event.modifiers.control);
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) { input.focus(); self.held = true; tell(0, event); }
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                        input.focus();
+                        tell(3, event);
+                        Work.list-menu("editor", root.view.pane);
+                        App.show(Over.work, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                    }
+                    if (event.kind == PointerEventKind.move && self.held) { tell(1, event); }
+                    if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { self.held = false; tell(2, event); }
+                }
+            }
+            if root.has-focus: blink := Rectangle {
+                property <bool> on: true;
+                Timer { interval: 530ms; running: root.view.carets.length > 0; triggered => { blink.on = !blink.on; } }
+                for caret in root.view.carets: Rectangle { visible: blink.on; x: caret.x * root.letter; y: 8px + caret.y * root.tall + 1px; width: 2px; height: root.tall - 2px; background: Theme.text; }
+            }
+            // Takes what you type, in any script, right where the cursor is.
+        }
+    }
+
+    // Line numbers stay when you scroll sideways.
+    Rectangle {
+        x: 0; y: 0;
+        width: root.gutter;
+        height: parent.height;
+        background: Theme.pane;
+        clip: true;
+        side := TouchArea {
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                    input.focus();
+                    if (self.mouse-x > root.gutter - 26px) { Files.fold(root.view.pane, floor((self.mouse-y - flick.content-y - 8px) / root.tall)); }
+                    else { Files.line-mouse(root.view.pane, floor((self.mouse-y - flick.content-y - 8px) / root.tall), true); }
+                }
+                if (event.kind == PointerEventKind.move && self.pressed && self.pressed-x <= root.gutter - 26px) { Files.line-mouse(root.view.pane, floor((self.mouse-y - flick.content-y - 8px) / root.tall), false); }
+            }
+        }
+        for row[at] in root.view.rows: Rectangle {
+            y: flick.content-y + 8px + (root.view.first + at) * root.tall;
+            height: root.tall;
+            Text { x: 0; width: root.gutter - 26px; height: 100%; text: row.number; color: row.on ? Theme.text : Theme.muted.with-alpha(0.55); font-family: Theme.mono; font-size: root.size; horizontal-alignment: right; vertical-alignment: center; }
+            if row.fold == 2 || (row.fold == 1 && side.has-hover): Icon { x: root.gutter - 20px; size: 12px; source: row.fold == 2 ? Icons.right : Icons.down; tint: Theme.muted; }
+        }
+    }
+
+    // The blocks around what you see.
+    if root.view.above.length > 0 && !Files.wrap: Rectangle {
+        x: 0; y: 0;
+        width: flick.x + flick.width;
+        height: root.view.above.length * root.tall;
+        background: Theme.pane;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: Theme.shadow;
+        clip: true;
+        for row[at] in root.view.above: Rectangle {
+            y: at * root.tall;
+            height: root.tall;
+            background: jump.has-hover ? Theme.hover : transparent;
+            Text { x: 0; width: root.gutter - 26px; height: 100%; text: row.number; color: Theme.muted.with-alpha(0.55); font-family: Theme.mono; font-size: root.size; horizontal-alignment: right; vertical-alignment: center; }
+            Rectangle {
+                x: root.gutter;
+                width: parent.width - self.x;
+                clip: true;
+                StyledText { x: flick.content-x; width: self.preferred-width; height: self.preferred-height; text: row.text; default-color: Theme.code-text; default-font-family: Theme.mono; default-font-size: root.size; }
+            }
+            jump := TouchArea { clicked => { input.focus(); Files.go-to(root.view.pane, row.guides); } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+
+    chart := Rectangle {
+        property <float> rate: max(1, root.view.total);
+        visible: Files.map && root.width > 320px;
+        x: root.width - self.width - 10px;
+        width: min(100px, max(0px, floor((root.width - root.gutter - 12px) / (root.letter + 1px)) * 1px)) + 8px;
+        background: Theme.pane.with-alpha(0.86);
+        clip: true;
+        Image { x: 8px; y: 0; width: self.source.width * 1px / 2; height: self.source.height * 1px / 2; source: root.view.map; image-rendering: pixelated; }
+        Rectangle { visible: slide.has-hover || slide.pressed; y: (root.shown-y - root.view.map-from) * 3px; height: root.down / root.tall * 3px; background: Theme.text.with-alpha(slide.pressed ? 0.14 : 0.1); }
+        slide := TouchArea {
+            function go() { flick.content-y = -clamp((root.view.map-from + self.mouse-y / 3px) * root.tall - root.down / 2, 0px, max(0px, flick.content-height - flick.height)); }
+            pointer-event(event) => { if (event.kind == PointerEventKind.down) { go(); } }
+            moved => { go(); }
+        }
+    }
+
+    Slider {
+        x: root.width - 10px - (chart.visible ? chart.width : 0px);
+        width: 10px;
+        at: -flick.content-y / max(1px, flick.content-height - flick.height);
+        share: flick.height / max(1px, flick.content-height);
+        moved(to) => { flick.content-y = -(flick.content-height - flick.height) * to; }
+    }
+    Slider {
+        flat: true;
+        x: flick.x;
+        y: root.height - 10px;
+        width: flick.width - 10px;
+        height: 10px;
+        at: -flick.content-x / max(1px, flick.content-width - flick.width);
+        share: flick.width / max(1px, flick.content-width);
+        moved(to) => { flick.content-x = -(flick.content-width - flick.width) * to; }
+    }
+
+    if root.view.find: FindBox { room: root.width - 40px; x: root.width - self.width - 24px - (chart.visible ? chart.width : 0px); y: 6px; view: root.view; leave => { Files.do(root.view.pane, "find-close"); input.focus(); } }
+
+    // What the word you type could be.
+    if root.view.offers.length > 0 && root.view.carets.length == 1: Rectangle {
+        property <length> under: flick.content-y + 8px + (root.view.carets[0].y + 1) * root.tall;
+        x: clamp(root.gutter + flick.content-x + root.view.carets[0].x * root.letter - 24px, 4px, max(4px, root.width - self.width - 4px));
+        y: self.under + self.height > root.height ? self.under - root.tall - self.height : self.under;
+        width: min(360px, root.width - 8px);
+        height: min(8, root.view.offers.length) * 24px + 2px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        background: Theme.pane-glass;
+        backdrop-blur: 24px;
+        clip: true;
+        list := Flickable {
+            x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+            property <int> now: root.view.offer;
+            changed now => {
+                if (self.now * 24px + self.content-y < 0px) { self.content-y = -self.now * 24px; }
+                if ((self.now + 1) * 24px + self.content-y > self.height) { self.content-y = self.height - (self.now + 1) * 24px; }
+            }
+            content-height: root.view.offers.length * 24px;
+            mouse-drag-pan-enabled: false;
+            for offer[at] in root.view.offers: Rectangle {
+                y: at * 24px;
+                height: 24px;
+                background: at == root.view.offer ? Theme.ring.with-alpha(Theme.dark ? 0.22 : 0.12) : pick.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    VerticalLayout { alignment: center; Icon { size: 12px; source: offer.kind == 1 ? Icons.snippet : offer.kind == 2 ? Icons.function : offer.kind == 3 ? Icons.shape : Icons.words; tint: offer.kind == 2 ? Theme.ring : offer.kind == 3 ? Theme.caution : Theme.muted; } }
+                    Text { text: offer.label; color: Theme.text; font-family: Theme.mono; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+                    Text { text: offer.detail; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; }
+                }
+                pick := TouchArea { clicked => { Files.take-offer(root.view.pane, at); input.focus(); } }
+            }
+        }
+    }
+}
+
+component PictureView inherits Rectangle {
+    in property <image> source;
+    in property <string> about;
+    in property <string> name;
+    property <float> zoom: 0;
+    property <float> fit: min(1, min((root.width - 48px) / max(1px, source.width * 1px), (root.height - 80px) / max(1px, source.height * 1px)));
+    property <float> scale: zoom > 0 ? zoom : fit;
+    clip: true;
+    Flickable {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height - 32px;
+        content-width: max(self.width, root.source.width * 1px * root.scale + 48px);
+        content-height: max(self.height, root.source.height * 1px * root.scale + 48px);
+        Image { source: root.source; width: root.source.width * 1px * root.scale; height: root.source.height * 1px * root.scale; image-fit: contain; accessible-role: image; accessible-label: root.name; }
+    }
+    Text { x: 12px; y: root.height - 32px; height: 32px; width: max(0px, root.width - 190px); text: root.about; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; overflow: elide; }
+    Small { x: root.width - 168px; y: root.height - 28px; text: "Fit"; on: root.zoom == 0; clicked => { root.zoom = 0; } }
+    TouchArea {
+        x: root.width - 124px; y: root.height - 28px; width: 56px; height: 24px;
+        accessible-role: button;
+        accessible-label: "Actual size";
+        accessible-action-default => { root.zoom = 1; }
+        clicked => { root.zoom = 1; }
+        Text { text: round(root.scale * 100) + "%"; color: parent.has-hover ? Theme.text : Theme.muted; font-size: Theme.caption; }
+    }
+    IconButton { x: root.width - 62px; y: root.height - 28px; size: 24px; icon-size: 12px; icon: Icons.minus; label: "Zoom out"; clicked => { root.zoom = max(0.1, root.scale / 1.25); } }
+    IconButton { x: root.width - 34px; y: root.height - 28px; size: 24px; icon-size: 12px; icon: Icons.add; label: "Zoom in"; clicked => { root.zoom = min(8, root.scale * 1.25); } }
+}
+
+component FilePane inherits VerticalLayout {
+    in property <FileView> view;
+    property <bool> looks: Files.preview && view.previews;
+    HorizontalLayout {
+        height: 32px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        Text { text: root.view.path; color: Theme.muted; font-family: Theme.mono; font-size: Theme.caption; vertical-alignment: center; overflow: elide; }
+        if root.view.moved: Text { text: " Updated from disk"; color: Theme.muted; font-size: Theme.caption; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        if root.view.errors + root.view.warnings > 0: VerticalLayout { alignment: center; HorizontalLayout {
+            if root.view.errors > 0: Small { icon: Icons.warning; ink: Theme.danger; text: root.view.errors; clicked => { Files.do(root.view.pane, "problems"); } }
+            if root.view.warnings > 0: Small { icon: Icons.warning; ink: Theme.caution; text: root.view.warnings; clicked => { Files.do(root.view.pane, "problems"); } }
+        } }
+        if root.view.previews: VerticalLayout { alignment: center; Small { text: "Code"; on: !Files.preview; clicked => { if (Files.preview) { Files.do(root.view.pane, "preview"); } } } }
+        if root.view.previews: VerticalLayout { alignment: center; Small { text: "Preview"; on: Files.preview; clicked => { if (!Files.preview) { Files.do(root.view.pane, "preview"); } } } }
+        if !root.view.previews && root.view.label != "": HorizontalLayout { padding-left: 6px; padding-right: 6px; Text { text: root.view.label; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; } }
+        if root.view.kind == FileKind.code: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 12px; icon: Icons.sliders; tint: Theme.muted; label: "Editor options"; clicked => { Work.list-menu("editor-options", root.view.pane); App.show(Over.work-before, { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 28px }); } } }
+        if root.view.kind == FileKind.code: VerticalLayout { alignment: center; Small {
+            enabled: (root.view.dirty || root.view.gone) && !root.view.saving;
+            busy: root.view.saving;
+            icon: root.view.saved && !root.view.saving ? Icons.check : @image-url("");
+            ink: !self.enabled ? Theme.faint : self.has-hover ? Theme.text : Theme.muted;
+            text: root.view.saving ? "Saving" : root.view.saved ? "Saved" : "Save";
+            clicked => { Files.do(root.view.pane, "save"); }
+        } }
+    }
+    if root.view.unsaveable != "": HorizontalLayout { padding-left: 12px; padding-bottom: 6px; Text { text: "Couldn't save: " + root.view.unsaveable; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; } }
+    if root.view.conflict: Notice {
+        text: "This file changed on disk while you had unsaved changes.";
+        VerticalLayout { alignment: center; Small { ink: Theme.caution; text: "Load disk version"; clicked => { Files.do(root.view.pane, "load"); } } }
+        VerticalLayout { alignment: center; Small { ink: Theme.caution; text: "Keep mine"; clicked => { Files.do(root.view.pane, "keep"); } } }
+    }
+    if root.view.gone && !root.view.conflict && root.view.kind == FileKind.code: Notice {
+        text: "This file was deleted on disk. Saving writes it again.";
+        VerticalLayout { alignment: center; Small { ink: Theme.caution; text: "Save again"; clicked => { Files.do(root.view.pane, "save"); } } }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if root.view.kind == FileKind.loading: Spinner { size: 16px; }
+        if root.view.kind == FileKind.problem || root.view.kind == FileKind.media: VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            HorizontalLayout { alignment: center; Text { width: 288px; text: root.view.problem; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; horizontal-alignment: center; } }
+            if root.view.kind == FileKind.media: HorizontalLayout { alignment: center; Button { text: "Open in its default app"; clicked => { Files.do(root.view.pane, "outside"); } } }
+        }
+        if root.view.kind == FileKind.code && !root.looks: Code { view: root.view; }
+        if root.view.kind == FileKind.picture || (root.looks && root.view.blocks.length == 0): PictureView { source: root.view.picture; about: root.view.about; name: root.view.path; }
+        if root.looks && root.view.blocks.length > 0: Flickable {
+            mouse-drag-pan-enabled: false;
+            content-height: max(self.height, page.preferred-height);
+            page := VerticalLayout {
+                alignment: start;
+                padding-top: 24px;
+                padding-bottom: 48px;
+                padding-left: max(32px, (root.width - 768px) / 2);
+                padding-right: self.padding-left;
+                spacing: 14px;
+                for block in root.view.blocks: BlockView { block: block; }
+            }
+        }
+    }
+    if Files.problems && root.view.kind == FileKind.code: Rectangle {
+        height: clamp(root.view.problems.length * 24px + 34px, 64px, 240px);
+        Rectangle { y: 0; height: 1px; background: Theme.edge; }
+        VerticalLayout {
+            HorizontalLayout {
+                height: 28px;
+                padding-left: 12px;
+                padding-right: 6px;
+                spacing: 6px;
+                Text { text: "Problems"; color: Theme.text; font-size: Theme.caption; font-weight: 500; vertical-alignment: center; }
+                Text { text: root.view.problems.length; color: Theme.muted; font-size: Theme.caption; vertical-alignment: center; horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Small { text: "Hide"; clicked => { Files.do(root.view.pane, "problems"); } } }
+            }
+            if root.view.problems.length == 0: HorizontalLayout { alignment: start; padding-left: 12px; Text { text: "No problems in this file."; color: Theme.muted; font-size: Theme.label; } }
+            if root.view.problems.length > 0: ListView {
+                for problem in root.view.problems: Rectangle {
+                    height: 24px;
+                    background: go.has-hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Icon { size: 12px; source: Icons.warning; tint: problem.serious == 2 ? Theme.danger : problem.serious == 1 ? Theme.caution : Theme.faint; } }
+                        Text { text: problem.text; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        Text { text: problem.place; color: Theme.muted; font-family: Theme.mono; font-size: Theme.caption; vertical-alignment: center; }
+                    }
+                    go := TouchArea { clicked => { Files.go-to(root.view.pane, problem.line); } }
+                }
+            }
+        }
+    }
+}
+
+component DiffCell inherits Rectangle {
+    in property <string> number;
+    in property <styled-text> text;
+    in property <int> side;
+    in property <bool> notes;
+    in property <bool> over;
+    callback note();
+    background: side == 1 ? Theme.success.with-alpha(0.12) : side == 2 ? Theme.danger.with-alpha(0.12) : side == 3 ? Theme.hover.with-alpha(0.036) : transparent;
+    clip: true;
+    Text { x: 0; width: 34px; height: 100%; text: root.number; color: Theme.faint; font-family: Theme.mono; font-size: Theme.label; horizontal-alignment: right; vertical-alignment: center; }
+    StyledText { x: 48px; width: self.preferred-width; height: self.preferred-height; text: root.text; default-color: Theme.code-text; default-font-family: Theme.mono; default-font-size: Theme.label; }
+    if root.notes && root.side != 3 && root.number != "" && root.over: plus := TouchArea {
+        x: 38px; y: 2px; width: 16px; height: 16px;
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: "Leave a note for the agent on line " + root.number;
+        accessible-action-default => { root.note(); }
+        clicked => { root.note(); }
+        Rectangle { border-radius: 4px; background: Theme.primary; Icon { source: Icons.add; size: 11px; tint: Theme.on-primary; } }
+    }
+}
+
+component DiffPane inherits VerticalLayout {
+    in property <FileView> view;
+    Rectangle {
+        height: 40px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            spacing: 2px;
+            Text { text: root.view.single ? root.view.name : "All changes"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; }
+            if root.view.single && root.width > 480px: HorizontalLayout { padding-left: 6px; Text { text: root.view.folder; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; } }
+            HorizontalLayout {
+                padding-left: 12px;
+                spacing: 4px;
+                if root.view.added > 0: Text { text: "+" + root.view.added; color: Theme.success; font-size: Theme.label; vertical-alignment: center; }
+                if root.view.removed > 0: Text { text: "−" + root.view.removed; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.view.single: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 15px; icon: Icons.up; tint: Theme.muted; label: "Previous file"; enabled: root.view.before; clicked => { Files.do(root.view.pane, "previous-file"); } } }
+            if root.view.single: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 15px; icon: Icons.down; tint: Theme.muted; label: "Next file"; enabled: root.view.after; clicked => { Files.do(root.view.pane, "next-file"); } } }
+            if root.view.single: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.outside; tint: Theme.muted; label: "Open the file"; enabled: root.view.whole-file; clicked => { Files.do(root.view.pane, "open-file"); } } }
+            if root.view.single && root.width > 416px: VerticalLayout { alignment: center; Quiet { text: "View all"; clicked => { Files.diff-open(root.view.pane, ""); } } }
+            if root.width > 416px: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.pilcrow; tint: Files.hide-space ? Theme.text : Theme.muted; label: Files.hide-space ? "Show whitespace changes" : "Hide whitespace changes"; clicked => { Files.do(root.view.pane, "hide-space"); } } }
+            VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 14px; icon: Files.split ? Icons.stacked : Icons.columns; tint: Theme.muted; label: Files.split ? "Stacked" : "Side by side"; clicked => { Files.do(root.view.pane, "split"); } } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+    ruler := Text { visible: false; height: 0; text: "00000000000000000000"; font-family: Theme.mono; font-size: Theme.label; }
+    Rectangle {
+        property <length> half: (self.width - 1px) / 2;
+        property <float> fits: (Files.split ? self.half - 60px : self.width) / max(1px, ruler.preferred-width / 20);
+        vertical-stretch: 1;
+        init => { Files.seen(root.view.pane, 0, 0, self.fits, 0, 0); }
+        changed fits => { Files.seen(root.view.pane, 0, 0, self.fits, 0, 0); }
+        if root.view.problem != "": Text { x: 16px; y: 12px; width: parent.width - 32px; text: root.view.problem; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+        list := ListView {
+            property <length> widest: max(self.width, root.view.widest * ruler.preferred-width / 20 + 110px);
+            for line[at] in root.view.lines: Rectangle {
+                width: Files.split ? list.width : list.widest;
+                height: line.kind == DiffKind.file ? 36px : line.kind == DiffKind.hunk ? 26px : line.kind == DiffKind.line || line.kind == DiffKind.pair ? 19.2px : line.kind == DiffKind.note ? note.preferred-height + 16px : line.kind == DiffKind.writing ? 110px : line.kind == DiffKind.finding ? finding.preferred-height + 16px : 40px;
+                note := Text { visible: line.kind == DiffKind.note; x: 40px; y: 16px; width: min(500px, list.width - 90px); text: line.name; color: Theme.text; font-size: Theme.body; wrap: word-wrap; }
+                finding := StyledText { visible: line.kind == DiffKind.finding; x: 40px; y: 16px; width: min(600px, list.width - 60px); text: line.text; default-color: Theme.text; default-font-size: Theme.body; default-font-family: Theme.sans; }
+                if line.kind == DiffKind.file: TouchArea {
+                    accessible-role: button;
+                    accessible-label: line.path;
+                    accessible-action-default => { self.clicked(); }
+                    clicked => { Files.diff-fold(root.view.pane, line.path); }
+                    Rectangle { visible: at > 0; y: 0; height: 1px; background: Theme.edge; }
+                    HorizontalLayout {
+                        width: list.width;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Icon { source: line.shut ? Icons.right : Icons.down; size: 13px; tint: Theme.faint; } }
+                        Text { text: line.name; color: Theme.text; font-size: Theme.body; vertical-alignment: center; }
+                        Text { text: line.folder; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        if line.added > 0: Text { text: "+" + line.added; color: Theme.success; font-size: Theme.label; vertical-alignment: center; }
+                        if line.removed > 0: Text { text: "−" + line.removed; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; }
+                    }
+                }
+                if line.kind == DiffKind.hunk: Rectangle {
+                    if at > 0: Rectangle { y: 0; height: 1px; background: Theme.edge; }
+                    Text { x: 12px; width: list.width - 24px; text: line.name; color: Theme.faint; font-family: Theme.mono; font-size: Theme.caption; vertical-alignment: center; overflow: elide; }
+                }
+                if line.kind == DiffKind.line: Rectangle {
+                    hover := TouchArea {
+                        // The + is on the number's right; anywhere there counts.
+                        clicked => { if (self.mouse-x > 74px && self.mouse-x < 98px) { Files.diff-note(root.view.pane, at); } }
+                    }
+                    Text { x: 0; width: 34px; height: 100%; text: line.old; color: Theme.faint; font-family: Theme.mono; font-size: Theme.label; horizontal-alignment: right; vertical-alignment: center; }
+                    DiffCell { x: 40px; width: parent.width - 40px; number: line.new; text: line.text; side: 0; notes: false; }
+                    Rectangle { background: line.side == 1 ? Theme.success.with-alpha(0.12) : line.side == 2 ? Theme.danger.with-alpha(0.12) : transparent; }
+                    if hover.has-hover: Rectangle {
+                        x: 78px; y: 2px; width: 16px; height: 16px; border-radius: 4px; background: Theme.primary;
+                        accessible-role: button;
+                        accessible-label: "Leave a note for the agent";
+                        accessible-action-default => { Files.diff-note(root.view.pane, at); }
+                        Icon { source: Icons.add; size: 11px; tint: Theme.on-primary; }
+                    }
+                }
+                if line.kind == DiffKind.pair: Rectangle {
+                    left := TouchArea { x: 0; width: parent.width / 2; }
+                    right := TouchArea { x: parent.width / 2; width: parent.width / 2; }
+                    DiffCell { x: 0; width: parent.width / 2; number: line.old; text: line.text; side: line.side; notes: line.side == 2; over: left.has-hover; note => { Files.diff-note(root.view.pane, at); } }
+                    Rectangle { x: parent.width / 2 - 1px; width: 1px; background: Theme.edge; }
+                    DiffCell { x: parent.width / 2; width: parent.width / 2; number: line.new; text: line.text2; side: line.other; notes: true; over: right.has-hover; note => { Files.diff-note(root.view.pane, at); } }
+                }
+                if line.kind == DiffKind.note || line.kind == DiffKind.finding: Rectangle {
+                    x: 8px; y: 8px; width: min(line.kind == DiffKind.note ? 576px : 672px, list.width - 16px); height: parent.height - 16px;
+                    border-radius: 12px; border-width: 1px; border-color: Theme.edge-strong;
+                    Icon { x: 12px; y: 9px; size: 13px; source: line.kind == DiffKind.note ? Icons.note : Icons.warning; tint: line.kind == DiffKind.note ? Theme.muted : line.rank == 0 ? Theme.danger : line.rank == 1 ? Theme.caution : Theme.muted; }
+                    if line.kind == DiffKind.note: TouchArea { width: parent.width - 36px; x: 0; clicked => { Files.diff-note(root.view.pane, at); } }
+                    if line.kind == DiffKind.note: IconButton { x: parent.width - 30px; y: 4px; size: 24px; icon-size: 13px; icon: Icons.close; label: "Remove this note"; clicked => { Files.diff-drop-note(root.view.pane, line.id); } }
+                }
+                if line.kind == DiffKind.writing: Rectangle {
+                    x: 8px; y: 8px; width: min(576px, list.width - 16px); height: 94px;
+                    border-radius: 12px; border-width: 1px; border-color: Theme.edge-strong; background: Theme.raised;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        said := Area { init => { self.text = line.name; self.take-keyboard(); } bare: true; sends: true; tall: 44px; placeholder: "Tell the agent what to change here"; escaped => { Files.diff-note(root.view.pane, -1); } sent => { if (self.text != "") { Files.diff-save-note(root.view.pane, line.id, self.text); } } }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 6px;
+                            Quiet { text: "Cancel"; clicked => { Files.diff-note(root.view.pane, -1); } }
+                            Button { tall: 28px; primary: true; enabled: said.text != ""; text: line.id != "" ? "Save" : "Add to message"; clicked => { Files.diff-save-note(root.view.pane, line.id, said.text); } }
+                        }
+                    }
+                }
+                if line.kind == DiffKind.more: HorizontalLayout { alignment: start; padding-left: 8px; VerticalLayout { alignment: center; Quiet { text: line.name; clicked => { Files.diff-open(root.view.pane, "more"); } } } }
+                if line.kind == DiffKind.say: Text { x: 16px; width: list.width - 32px; text: line.name; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                if line.kind == DiffKind.loading: Spinner { x: 16px; size: 14px; }
+            }
+        }
+    }
+}
+
+export component FileArea inherits Rectangle {
+    in property <FileView> view;
+    clip: true;
+    if root.view.kind != FileKind.diff: FilePane { view: root.view; }
+    if root.view.kind == FileKind.diff: DiffPane { view: root.view; }
+}

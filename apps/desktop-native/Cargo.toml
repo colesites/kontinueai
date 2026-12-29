@@ -1,0 +1,129 @@
+[workspace]
+members = ["ui", "engine", "host", "host/macros"]
+
+[package]
+name = "kontinue-desktop"
+version = "0.3.0-alpha.1"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "Kontinue AI for macOS, Windows and Linux: a native app"
+
+[features]
+# Lets a release build be worked from a file, to measure it. Never in what ships.
+drive = []
+
+[dependencies]
+kontinue-ui = { path = "ui" }
+# Agents, git, terminals and reviews: one copy of the code with the Tauri app.
+engine = { package = "kontinue-engine", path = "engine" }
+# Stands in for the parts of Tauri the engine calls. No Tauri, no web view.
+tauri = { package = "kontinue-host", path = "host" }
+# The window behind Slint's, for the overlay title bar and dragging.
+slint = { version = "1.19.1", features = ["unstable-winit-030", "unstable-fontique-012"] }
+skrifa = "0.50"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "charset", "http2"] }
+convex = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+cpal = "0.18"
+rusqlite = { version = "0.37", features = ["bundled"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rand = "0.9"
+base64 = "0.22"
+semver = "1"
+minisign-verify = "0.3"
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+url = "2"
+open = "5"
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+regex = "1"
+alacritty_terminal = { version = "0.26", default-features = false }
+syntect = { version = "5.3", default-features = false, features = ["parsing"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }
+qrcode = { version = "0.14", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+dirs = "6"
+notify-rust = "4"
+pulldown-cmark = { version = "0.13", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+iana-time-zone = "0.1"
+anyhow = "1"
+thiserror = "2"
+
+[dev-dependencies]
+# A window without a screen, for the tests.
+i-slint-backend-testing = "=1.19.1"
+
+# Draws with Metal. The usual renderer uses OpenGL, which macOS takes over a second to load.
+[target.'cfg(target_os = "macos")'.dependencies]
+slint = { version = "1.19.1", features = ["renderer-skia"] }
+# Asking for the microphone.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSValue"] }
+block2 = "0.6"
+# A picture of a page, its light or dark, and which one has the keyboard.
+objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSApplication", "NSBitmapImageRep", "NSColorSpace", "NSGraphics", "NSImage", "NSImageRep", "NSResponder", "NSView", "NSWindow"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit", "objc2-core-foundation"] }
+
+# The system's own web view, for the browser and Design. Nothing is shipped with it.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+wry = { version = "0.57", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# A picture of a page; the same version wry uses.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell"] }
+
+# The interface compiles to a lot of code; describing it all to a debugger
+# takes longer than compiling it.
+# Grammars are slow without this.
+[profile.dev.package.syntect]
+opt-level = 2
+[profile.dev.package.fancy-regex]
+opt-level = 2
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+# Pictures of pages are compared pixel by pixel.
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+
+[profile.dev.package.kontinue-ui]
+debug = false
+
+# For trying the app on the development servers: they, the data folder and the
+# checks of a debug build, at close to the speed of a real one.
+[profile.quick]
+inherits = "dev"
+opt-level = 1
+debug = false
+[profile.quick.package."*"]
+opt-level = 2
+[profile.quick.package.kontinue-ui]
+opt-level = "s"
+codegen-units = 16
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# The screens are glue that Slint writes, about 70 MB of it when it is made for
+# speed. What is fast or slow happens in the crates it calls.
+[profile.release.package.kontinue-ui]
+opt-level = "s"
+codegen-units = 16

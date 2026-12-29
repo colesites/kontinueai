@@ -1,0 +1,81 @@
+// A project on its way to another computer of yours, and those that arrive.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Icon, IconButton, Button, Buttons, Dialog, Spinner } from "parts.slint";
+
+export enum Moving { looking, ready, sending, sent, failed }
+
+/// A project another computer sent, waiting to be set up here.
+export struct Arrival { id: string, title: string, about: string, busy: bool }
+
+export global Moves {
+    in property <Moving> standing;
+    in property <string> name;
+    in property <string> branch;
+    in property <string> files;
+    in property <string> threads;
+    /// What won't come along, or why it can't be moved.
+    in property <string> careful;
+    in property <string> problem;
+    in property <[Arrival]> arrivals;
+    callback send();
+    callback set-up(id: string);
+    callback dismiss(id: string);
+}
+
+component Line inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    height: 36px;
+    spacing: 16px;
+    Text { text: root.label; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+    Text { text: root.value; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
+}
+
+export component MoveDialog inherits Dialog {
+    title: Moves.standing == Moving.sent ? Moves.name + " is on its way" : "Move " + Moves.name;
+    about: Moves.standing == Moving.sent ? "Open Kontinue on the other computer. It is waiting at the bottom of the sidebar there." : "To another computer that is signed in to your account. Everything stays here too.";
+    wide: 440px;
+    takes-keys: true;
+    close => { App.over = Over.none; }
+    if Moves.standing != Moving.sent: VerticalLayout {
+        padding: 20px; padding-top: 10px; padding-bottom: 14px; spacing: 8px;
+        if Moves.standing == Moving.looking: HorizontalLayout { height: 108px; spacing: 10px; alignment: center; Spinner { size: 14px; } Text { text: "Checking the project"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; } }
+        if Moves.standing == Moving.ready || Moves.standing == Moving.sending: VerticalLayout {
+            Line { label: "Branch"; value: Moves.branch; }
+            Rectangle { height: 1px; background: Theme.edge; }
+            Line { label: "Uncommitted files"; value: Moves.files; }
+            Rectangle { height: 1px; background: Theme.edge; }
+            Line { label: "Threads"; value: Moves.threads; }
+        }
+        if Moves.careful != "" && Moves.standing != Moving.looking: Text { text: Moves.careful; color: Theme.warning; font-size: Theme.label; wrap: word-wrap; }
+        if Moves.problem != "": Text { text: Moves.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+    }
+    if Moves.standing == Moving.sent: Rectangle { height: 16px; }
+    Buttons {
+        if Moves.standing != Moving.sent: Button { text: "Cancel"; clicked => { App.over = Over.none; } }
+        if Moves.standing != Moving.sent: Button { text: Moves.standing == Moving.sending ? "Sending" : "Move"; primary: true; enabled: Moves.standing == Moving.ready; clicked => { Moves.send(); } }
+        if Moves.standing == Moving.sent: Button { text: "Done"; primary: true; clicked => { App.over = Over.none; } }
+    }
+}
+
+/// At the bottom of the sidebar, until each is set up or put away.
+export component Arrivals inherits VerticalLayout {
+    for one in Moves.arrivals: VerticalLayout {
+        padding-bottom: 8px;
+        Rectangle {
+            border-radius: Theme.large; border-width: 1px; border-color: Theme.edge-strong; background: Theme.card;
+            accessible-role: groupbox;
+            accessible-label: one.title;
+            VerticalLayout {
+                padding: 13px; padding-right: 10px; padding-bottom: 11px; spacing: 5px;
+                HorizontalLayout {
+                    Text { text: one.title; color: Theme.text; font-size: Theme.body; font-weight: 600; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+                    VerticalLayout { alignment: start; IconButton { size: 22px; icon-size: 12px; icon: Icons.close; label: "Not here. It is taken back"; clicked => { Moves.dismiss(one.id); } } }
+                }
+                Text { text: one.about; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+                HorizontalLayout { padding-top: 5px; alignment: start; Button { tall: 28px; primary: true; enabled: !one.busy; text: one.busy ? "Setting it up" : "Set up here"; clicked => { Moves.set-up(one.id); } } }
+            }
+        }
+    }
+}

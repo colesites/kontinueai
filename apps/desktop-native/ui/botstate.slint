@@ -1,0 +1,39 @@
+// The dialog that makes or changes a bot. Rust keeps it (src/ui/bots.rs).
+
+export struct BotIdea { name: string, face: int, hint: string, chosen: bool }
+/// When it starts by itself.
+export struct BotTime { name: string, prompt: string, repeat: string, day: string, time: string, bad: bool }
+export struct BotHook { name: string, on: bool }
+/// Something on GitHub it starts for.
+export struct BotWatch { said: string, about: string, on: bool }
+
+export global Bots {
+    /// "" for a new one.
+    in property <string> id;
+    in property <string> title;
+    in-out property <string> name;
+    in-out property <string> job;
+    in-out property <int> face;
+    in property <string> project;
+    in property <string> mode;
+    in property <string> model;
+    in property <string> logo;
+    in property <[BotIdea]> ideas;
+    in property <[BotTime]> times;
+    in property <[BotHook]> hooks;
+    in property <[BotWatch]> watches;
+    /// It has a name, and every schedule something to do.
+    in property <bool> ready;
+    callback open(id: string);
+    callback take-idea(at: int);
+    callback typed();
+    callback type-time(at: int, name: string, prompt: string, time: string);
+    callback add-time();
+    callback drop-time(at: int);
+    callback flip-hook(at: int);
+    callback flip-watch(at: int);
+    callback save();
+    callback remove();
+    /// Starts one of its schedules now.
+    callback run(schedule: string);
+}

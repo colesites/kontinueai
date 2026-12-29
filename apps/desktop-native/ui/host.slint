@@ -1,0 +1,43 @@
+// The token for GitLab or Bitbucket. GitHub signs in through its own tool.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Button, Buttons, Dialog, Field, Quiet } from "parts.slint";
+
+export global Hosts {
+    /// "gitlab" or "bitbucket"
+    in-out property <string> kind;
+    in-out property <string> address;
+    in property <bool> saved;
+    in property <bool> busy;
+    in property <string> problem;
+    callback save(email: string, token: string);
+    callback remove();
+    callback help();
+}
+
+component Label inherits Text { color: Theme.text; font-size: Theme.label; font-weight: 500; }
+
+export component HostDialog inherits Dialog {
+    property <bool> bitbucket: Hosts.kind == "bitbucket";
+    title: root.bitbucket ? "Connect Bitbucket" : "Connect GitLab";
+    about: root.bitbucket ? "For pull requests of projects on Bitbucket. The token stays in this computer's keychain." : "For merge requests of projects on GitLab. The token stays in this computer's keychain.";
+    wide: 440px;
+    close => { App.over = Over.none; }
+    init => { first.text = root.bitbucket ? "" : Hosts.address; if (root.bitbucket) { first.take-keyboard(); } else { token.take-keyboard(); } }
+    property <bool> ready: first.text != "" && token.text != "" && !Hosts.busy;
+    function save() { if (root.ready) { if (!root.bitbucket) { Hosts.address = first.text; } Hosts.save(root.bitbucket ? first.text : "", token.text); } }
+    VerticalLayout {
+        padding: 20px; padding-top: 14px; padding-bottom: 14px; spacing: 6px;
+        Label { text: root.bitbucket ? "Email of your Atlassian account" : "Address"; }
+        first := Field { tall: 36px; placeholder: root.bitbucket ? "you@company.com" : "gitlab.com"; accepted => { token.take-keyboard(); } escaped => { App.over = Over.none; } }
+        Rectangle { height: 6px; }
+        Label { text: root.bitbucket ? "API token" : "Personal access token"; }
+        token := Field { tall: 36px; secret: true; placeholder: Hosts.saved ? "Paste a new one to replace the saved one" : root.bitbucket ? "Paste it here" : "With the scope api"; accepted => { root.save(); } escaped => { App.over = Over.none; } }
+        if Hosts.problem != "": Text { text: Hosts.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+        HorizontalLayout { padding-top: 4px; alignment: start; Quiet { height: 28px; text: "Create a token"; clicked => { Hosts.help(); } } if Hosts.saved: Quiet { height: 28px; text: "Remove the saved one"; clicked => { Hosts.remove(); } } }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { App.over = Over.none; } }
+        Button { text: Hosts.busy ? "Saving" : "Save"; primary: true; enabled: root.ready; clicked => { root.save(); } }
+    }
+}

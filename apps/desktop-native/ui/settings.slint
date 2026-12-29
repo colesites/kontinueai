@@ -1,0 +1,896 @@
+// Settings. Every page is cards of rows; this draws them.
+import { Theme, Icons } from "theme.slint";
+import { App, Over, Page } from "state.slint";
+import { Work } from "workstate.slint";
+import { Icon, IconButton, Button, BoxField, Area, Field, Segmented, Switch, Select, Press, Quiet, WindowDrag, Spinner, Logo } from "parts.slint";
+import { Tag, BoxLine } from "page.slint";
+import { Sets, SetRow, SetCard, SetKind, SetSwitch, SetButton, SetNav } from "setstate.slint";
+import { ThemeCards, Shortcuts } from "screens.slint";
+import { PluginSettings, ConnectorsTab } from "plugins.slint";
+
+global Inks {
+    pure public function of(tone: int) -> color { tone == 1 ? Theme.caution : tone == 2 ? Theme.success : tone == 3 ? Theme.danger : tone == 4 ? Theme.faint : Theme.muted }
+}
+
+/// A small button without a box, in a card's heading.
+component Link inherits Press {
+    in property <SetButton> item;
+    label: item.text;
+    height: 24px;
+    horizontal-stretch: 0;
+    opacity: self.enabled ? 1 : 0.5;
+    HorizontalLayout {
+        spacing: 4px;
+        if item.has-icon && !item.outside: VerticalLayout { alignment: center; Icon { source: item.icon; size: 12px; tint: root.hover ? Theme.text : Theme.muted; } }
+        Text { text: item.text; color: root.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+        if item.outside: VerticalLayout { alignment: center; Icon { source: item.icon; size: 11px; tint: root.hover ? Theme.text : Theme.muted; } }
+    }
+}
+
+/// A field that says what was typed once you leave it.
+component Typed inherits Rectangle {
+    in property <SetRow> item;
+    in property <string> given: item.value;
+    in property <string> what: "left";
+    in property <bool> hidden;
+    changed given => { if (!field.focused) { field.text = root.given; } }
+    height: 32px;
+    field := BoxField {
+        width: 100%;
+        init => { self.text = root.given; }
+        mono: item.mono;
+        secret: root.hidden;
+        placeholder: item.hint;
+        edited(words) => { Sets.act(item.id, "typed", words); }
+        left => { if (self.text != root.given) { Sets.act(item.id, root.what, self.text); } }
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <SetRow> item;
+    in property <bool> big;
+    width: item.bare ? 16px : big ? 40px : 32px;
+    height: self.width;
+    border-radius: Theme.medium;
+    border-width: item.bare ? 0px : 1px;
+    border-color: Theme.edge;
+    background: item.bare ? transparent : Theme.pane;
+    Logo { provider: item.logo; size: item.bare ? 16px : root.big ? 20px : 16px; }
+    if item.has-accent: Rectangle { x: parent.width - 6px; y: parent.height - 6px; width: 8px; height: 8px; border-radius: 4px; background: item.accent; }
+}
+
+component Presses inherits HorizontalLayout {
+    in property <SetRow> item;
+    spacing: 8px;
+    for one in item.buttons: VerticalLayout {
+        alignment: center;
+        Button {
+            label: one.hint != "" ? one.hint : one.text;
+            text: one.text;
+            icon: one.icon;
+            outside: one.outside;
+            primary: one.primary;
+            danger: one.danger;
+            enabled: !one.off;
+            clicked => { Sets.act(item.id, "press", one.id); }
+        }
+    }
+}
+
+component RowView inherits Rectangle {
+    in property <SetRow> item;
+    function menu(at: Point) { Work.list-menu("set", item.id); App.show(Over.work-before, at); }
+    if item.opens || item.folds: over := TouchArea {
+        accessible-role: button;
+        accessible-label: item.label;
+        accessible-action-default => { self.clicked(); }
+        clicked => { Sets.act(item.id, item.folds ? "fold" : "open", ""); }
+        Rectangle { background: over.has-hover ? Theme.hover : transparent; border-radius: Theme.large; }
+    }
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 20px;
+        padding-right: item.opens ? 12px : 20px;
+        spacing: 12px;
+        if item.folds: VerticalLayout { alignment: center; Icon { source: item.open ? Icons.down : Icons.right; size: 13px; tint: Theme.muted; } }
+        if item.has-accent && item.logo == "": VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: item.accent; } }
+        if item.has-icon && item.framed: VerticalLayout { alignment: center; Rectangle { width: 32px; height: 32px; border-radius: Theme.medium; border-width: 1px; border-color: Theme.edge; background: Theme.pane; Icon { source: item.icon; size: 15px; tint: Theme.muted; } } }
+        if item.has-icon && !item.framed: VerticalLayout { alignment: center; Rectangle { width: 18px; height: 18px; Icon { source: item.icon; size: 14px; tint: Theme.muted; } } }
+        if item.logo != "" && !item.bare: VerticalLayout { alignment: center; Tile { item: item; } }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            HorizontalLayout {
+                height: 19.5px;
+                spacing: 8px;
+                if item.logo != "" && item.bare: VerticalLayout { alignment: center; Logo { provider: item.logo; size: 16px; } }
+                Text { text: item.label; color: Theme.text; font-size: item.mono-label ? Theme.label : Theme.body; font-family: item.mono-label ? Theme.mono : Theme.sans; font-weight: item.mono-label ? 400 : 500; overflow: elide; vertical-alignment: center; }
+                if item.note != "": Text { text: item.note; color: item.mono-note ? Theme.muted : Theme.faint; font-size: Theme.label; font-family: item.mono-note ? Theme.mono : Theme.sans; overflow: elide; vertical-alignment: center; }
+                if item.tag != "": VerticalLayout { alignment: center; Tag { text: item.tag; tone: item.tag-tone; } }
+                if item.tag2 != "": VerticalLayout { alignment: center; Tag { text: item.tag2; tone: 3; } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if item.about != "" && item.short: Text { height: 18px; text: item.about; color: Inks.of(item.about-tone); font-size: Theme.label; font-family: item.mono-about ? Theme.mono : Theme.sans; overflow: elide; vertical-alignment: center; }
+            if item.about != "" && !item.short: Text { max-width: 620px; text: item.about; color: Inks.of(item.about-tone); font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+        }
+        // The words stop at 620px; what is left over goes here, not to the controls.
+        Rectangle { horizontal-stretch: 0.01; min-width: 0px; }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            HorizontalLayout {
+                spacing: 8px;
+                if item.busy: VerticalLayout { alignment: center; Spinner { size: 13px; } }
+                if item.has-dot: VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: item.dot == 0 ? Theme.faint : Inks.of(item.dot); } }
+                if item.said != "": Text { text: item.said; color: Inks.of(item.said-tone); font-size: Theme.label; font-family: item.mono-said ? Theme.mono : Theme.sans; vertical-alignment: center; }
+                if item.select != "" && !item.quiet: picker := Select { width: item.select-wide; text: item.select; clicked => { root.menu({ x: picker.absolute-position.x + picker.width, y: picker.absolute-position.y + 36px }); } }
+                if item.select != "" && item.quiet && item.at == 0: calm := Quiet { icon: item.icon; text: item.select; opens: true; clicked => { root.menu({ x: calm.absolute-position.x + calm.width, y: calm.absolute-position.y + 32px }); } }
+                if item.select != "" && item.quiet && item.at == 1: model := Quiet { logo: item.value; text: item.select; note: item.hint; strong: true; opens: true; clicked => { Work.menu-for = "set:" + item.id; App.show(Over.work-models, { x: model.absolute-position.x + model.width, y: model.absolute-position.y }); } }
+                if item.toggle-label == "" && item.buttons.length > 0: Presses { item: item; }
+                if item.options.length > 0: Segmented { options: item.options; value: item.at; picked(at) => { Sets.act(item.id, "choose", at); } }
+                if item.field: Typed { width: item.wide; item: item; hidden: item.secret; }
+                if item.toggle-label != "": Text { text: item.toggle-label; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                if item.toggle != SetSwitch.none: VerticalLayout { alignment: center; Switch { label: item.label; enabled: item.toggle == SetSwitch.on || item.toggle == SetSwitch.off; opacity: self.enabled ? 1 : 0.5; on: item.toggle == SetSwitch.on || item.toggle == SetSwitch.stuck-on; clicked => { Sets.act(item.id, "flip", ""); } } }
+                if item.toggle-label != "" && item.buttons.length > 0: Presses { item: item; }
+                if item.extra == "more": VerticalLayout { alignment: center; dots := IconButton { size: 28px; icon-size: 15px; icon: Icons.more; label: "More for " + item.label; clicked => { root.menu({ x: dots.absolute-position.x + dots.width, y: dots.absolute-position.y + 32px }); } } }
+                if item.opens: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 15px; icon: Icons.right; label: "Open " + item.label; clicked => { Sets.act(item.id, "open", ""); } } }
+            }
+        }
+    }
+}
+
+component MeterView inherits HorizontalLayout {
+    in property <SetRow> item;
+    padding: 12px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 24px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 10;
+        preferred-width: 0px;
+        min-width: 0px;
+        Text { height: 20px; text: item.label; color: Theme.text; font-size: Theme.body; font-weight: item.kind == SetKind.bar || item.bare ? 400 : 500; overflow: elide; vertical-alignment: center; }
+        if item.about != "": Text { height: 18px; text: item.about; color: Theme.muted; font-size: Theme.label; overflow: elide; vertical-alignment: center; }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 16;
+        preferred-width: 0px;
+        min-width: 0px;
+        track := Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.hover;
+            Rectangle { x: 0; width: parent.width * clamp(item.share, 0, 1); height: 100%; border-radius: 3px; background: item.kind == SetKind.bar ? Theme.text.with-alpha(0.8) : item.share >= 1 ? Theme.danger : item.share >= 0.8 ? Theme.caution : Theme.text.with-alpha(0.8); }
+        }
+    }
+    Text { width: 72px; text: item.said; color: Theme.muted; font-size: Theme.label; horizontal-alignment: right; vertical-alignment: center; }
+}
+
+component SharesView inherits VerticalLayout {
+    in property <SetRow> item;
+    padding: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 12px;
+    Text { text: item.about; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+    line := Rectangle {
+        height: 8px;
+        border-radius: 4px;
+        clip: true;
+        background: Theme.hover;
+        for part in item.parts: Rectangle { x: line.width * part.from; width: max(3px, line.width * part.share - 1px); height: 100%; background: part.ink; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 16px;
+        for part in item.parts: HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: part.ink; } }
+            Text { text: part.name; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            Text { text: part.said; color: Theme.muted; font-size: Theme.caption; font-family: Theme.mono; vertical-alignment: center; }
+        }
+        if item.busy: HorizontalLayout { spacing: 6px; VerticalLayout { alignment: center; Spinner { size: 11px; } } Text { text: item.said; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+    }
+}
+
+/// What is inside a folder that is open above.
+component PartView inherits HorizontalLayout {
+    in property <SetRow> item;
+    padding-left: item.bare ? 60px : 48px;
+    padding-right: 20px;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: center;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        Text { text: item.label; color: item.bare ? Theme.muted : Theme.text; font-size: Theme.label; font-family: item.mono-label ? Theme.mono : Theme.sans; overflow: elide; }
+        if item.about != "": Text { text: item.about; color: Theme.muted; font-size: Theme.caption; overflow: elide; }
+    }
+    if item.share >= 0: VerticalLayout { alignment: center; Rectangle { width: 96px; height: 4px; border-radius: 2px; background: Theme.hover; Rectangle { x: 0; width: parent.width * clamp(item.share, 0, 1); height: 100%; border-radius: 2px; background: item.ink; } } }
+    Text { width: 64px; text: item.said; color: Theme.muted; font-size: Theme.caption; font-family: Theme.mono; horizontal-alignment: right; vertical-alignment: center; }
+    VerticalLayout { alignment: center; Rectangle { width: 24px; height: 24px; if !item.bare: IconButton { size: 24px; icon-size: 12px; icon: Icons.folder-open; label: "Show in the file manager"; enabled: item.toggle != SetSwitch.stuck-off; clicked => { Sets.act(item.id, "press", "reveal"); } } } }
+}
+
+component MemoryView inherits HorizontalLayout {
+    in property <SetRow> item;
+    property <bool> editing;
+    padding: 10px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 12px;
+    if !root.editing: TouchArea {
+        horizontal-stretch: 1;
+        mouse-cursor: text;
+        accessible-role: button;
+        accessible-label: "Change: " + item.label;
+        accessible-action-default => { root.editing = true; }
+        clicked => { root.editing = true; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text { text: item.label; color: Theme.text; font-size: Theme.body; wrap: word-wrap; }
+            Text { text: item.note; color: Theme.muted; font-size: Theme.caption; }
+        }
+    }
+    if root.editing: words := BoxField {
+        property <bool> done;
+        function finish(keep: bool) {
+            if (self.done) { return; }
+            self.done = true;
+            if (keep && self.text != item.label) { Sets.act(item.id, "left", self.text); }
+            root.editing = false;
+        }
+        horizontal-stretch: 1;
+        text-size: Theme.body;
+        init => { self.text = item.label; self.take-keyboard(); }
+        accepted => { self.finish(true); }
+        left => { self.finish(true); }
+        escaped => { self.finish(false); }
+    }
+    VerticalLayout { alignment: center; IconButton { size: 28px; icon: Icons.close; icon-size: 13px; tint: Theme.faint; label: "Forget"; clicked => { Sets.act(item.id, "press", "forget"); } } }
+}
+
+component VariableView inherits VerticalLayout {
+    in property <SetRow> item;
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        if item.open: BoxField { init => { self.text = item.value; self.take-keyboard(); } horizontal-stretch: 2; preferred-width: 0px; mono: true; placeholder: "NAME"; edited(words) => { Sets.act(item.id, "name", words); } }
+        if !item.open: Rectangle {
+            horizontal-stretch: 2;
+            preferred-width: 0px;
+            border-radius: Theme.medium;
+            border-width: 1px;
+            border-color: Theme.edge-strong;
+            Text { x: 12px; width: parent.width - 24px; text: item.value; color: Theme.text; font-size: Theme.label; font-family: Theme.mono; overflow: elide; }
+        }
+        BoxField {
+            init => { self.text = item.extra; }
+            horizontal-stretch: 3;
+            preferred-width: 0px;
+            mono: true;
+            secret: item.secret;
+            placeholder: item.hint;
+            edited(words) => { Sets.act(item.id, "typed", words); }
+            left => { Sets.act(item.id, "left", self.text); }
+            accepted => { Sets.act(item.id, "left", self.text); }
+        }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; tint: item.secret ? Theme.text : Theme.faint; icon: item.secret ? Icons.locked : Icons.unlocked; label: item.secret ? "In your keychain. Click to keep it as plain text" : "Plain text. Click to keep it in your keychain"; clicked => { Sets.act(item.id, "press", "lock"); } } }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; tint: Theme.faint; icon: Icons.close; label: "Remove"; clicked => { Sets.act(item.id, "press", "remove"); } } }
+    }
+    if item.about != "": HorizontalLayout { padding-left: 20px; padding-bottom: 10px; Text { text: item.about; color: Theme.danger; font-size: Theme.label; } }
+}
+
+/// Up to three secrets at once; what you typed never comes back here.
+component KeyView inherits VerticalLayout {
+    in property <SetRow> item;
+    function save() { Sets.act(item.id, "save", address.text + "\n" + system.text + "\n" + key.text); }
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-bottom: 16px;
+    spacing: 8px;
+    address := BoxField { visible: item.open; tall: item.open ? 32px : 0px; init => { self.text = item.value; } mono: true; placeholder: "Address"; }
+    system := BoxField { visible: item.open; tall: item.open ? 32px : 0px; mono: true; secret: true; placeholder: item.extra; }
+    key := BoxField { init => { self.take-keyboard(); } mono: true; secret: true; placeholder: item.hint; accepted => { root.save(); } escaped => { Sets.act(item.id, "press", "cancel"); } }
+    if item.about != "": Text { text: item.about; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 6px;
+        Button { text: "Cancel"; clicked => { Sets.act(item.id, "press", "cancel"); } }
+        Button { primary: true; text: "Save"; enabled: !item.busy; clicked => { root.save(); } }
+    }
+}
+
+/// An agent's own command, and what it prints.
+component TaskView inherits VerticalLayout {
+    in property <SetRow> item;
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-bottom: 14px;
+    Rectangle {
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge;
+        background: Theme.pane;
+        VerticalLayout {
+            HorizontalLayout {
+                height: 40px;
+                padding-left: 12px;
+                padding-right: 6px;
+                spacing: 10px;
+                VerticalLayout { alignment: center; if item.busy: Spinner { size: 14px; } if !item.busy: Icon { source: item.dot == 2 ? Icons.check : Icons.close; size: 14px; tint: item.dot == 2 ? Theme.success : Theme.danger; } }
+                Text { text: item.label; color: Theme.text; font-size: Theme.body; vertical-alignment: center; }
+                Text { text: item.said; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                for one in item.buttons: VerticalLayout { alignment: center; Button { tall: 28px; text: one.text; icon: one.icon; clicked => { Sets.act(item.id, "press", one.id); } } }
+            }
+            if item.open && item.value != "": Rectangle { height: 1px; background: Theme.edge; }
+            if item.open && item.value != "": page := Flickable {
+                height: min(176px, text.preferred-height + 20px);
+                content-height: text.preferred-height + 20px;
+                property <length> tall: text.preferred-height;
+                changed tall => { self.content-y = min(0px, self.height - self.content-height); }
+                text := TextInput { x: 12px; y: 10px; width: page.width - 24px; height: self.preferred-height; read-only: true; text: item.value; color: Theme.muted; font-size: Theme.caption; font-family: Theme.mono; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
+component ScanView inherits HorizontalLayout {
+    in property <SetRow> item;
+    padding: 20px;
+    spacing: 24px;
+    alignment: start;
+    Rectangle { width: 156px; height: 156px; border-radius: 16px; background: white; Image { width: 132px; height: 132px; source: item.picture; image-rendering: pixelated; accessible-role: image; accessible-label: "A code to scan"; } }
+    VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        max-width: 540px;
+        Text { text: item.label; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+        Text { text: item.about; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+        HorizontalLayout { alignment: start; Presses { item: item; } }
+    }
+}
+
+/// How the week went: a bar for each day, or a square for each hour.
+component WeekView inherits VerticalLayout {
+    in property <SetRow> item;
+    property <int> day: -1;
+    property <int> hour: -1;
+    property <[string]> days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    property <[string]> short: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    padding: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    Text { height: 16px; text: root.day < 0 ? (item.at == 0 ? "Share of the week's usage" : "Usage by the hour") : root.hour < 0 ? root.days[root.day] + ": " + round(item.numbers[root.day] * 100) + "% of the week" : root.days[root.day] + ", " + (Math.mod(root.hour + 11, 12) + 1) + (root.hour < 12 ? " AM" : " PM") + ": " + round(item.numbers[7 + root.day * 24 + root.hour] * 100) + "% of the week"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    Rectangle { height: 12px; }
+    if item.at == 0: HorizontalLayout {
+        height: 112px;
+        for share[index] in 7: cell := TouchArea {
+            horizontal-stretch: 1;
+            changed has-hover => { root.day = self.has-hover ? index : -1; root.hour = -1; }
+            Rectangle {
+                property <float> tall: item.numbers[index] / max(item.share, 0.0001);
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height;
+                width: 24px;
+                height: item.numbers[index] > 0 ? max(3px, self.tall * 112px) : 0px;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                background: Theme.text.with-alpha(root.day >= 0 && root.day != index ? 0.4 : 0.8);
+            }
+        }
+    }
+    if item.at == 0: Rectangle { height: 1px; background: Theme.edge-strong; }
+    if item.at == 0: HorizontalLayout {
+        padding-top: 8px;
+        for name[index] in root.short: Text { horizontal-stretch: 1; text: name; color: item.dot == index ? Theme.text : Theme.muted; font-size: Theme.caption; font-weight: item.dot == index ? 500 : 400; horizontal-alignment: center; }
+    }
+    if item.at == 1: VerticalLayout {
+        spacing: 2px;
+        for name[line] in root.short: HorizontalLayout {
+            height: 16px;
+            spacing: 2px;
+            Text { width: 36px; text: name; color: Theme.muted; font-size: Theme.caption; vertical-alignment: center; }
+            for cell[at] in 24: square := TouchArea {
+                horizontal-stretch: 1;
+                changed has-hover => { root.day = self.has-hover ? line : -1; root.hour = self.has-hover ? at : -1; }
+                Rectangle { border-radius: 3px; background: Theme.hover; Rectangle { border-radius: 3px; background: Theme.text; opacity: item.numbers[7 + line * 24 + at] <= 0 ? 0 : 0.15 + 0.85 * item.numbers[7 + line * 24 + at] / max(item.top, 0.0001); } }
+            }
+        }
+        HorizontalLayout { padding-left: 38px; padding-top: 4px; for name in ["12 AM", "6 AM", "12 PM", "6 PM"]: Text { horizontal-stretch: 1; preferred-width: 0px; text: name; color: Theme.muted; font-size: Theme.caption; } }
+    }
+}
+
+component PersonView inherits HorizontalLayout {
+    in property <SetRow> item;
+    padding: 14px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 14px;
+    Rectangle { width: 40px; height: 40px; border-radius: 20px; clip: true; background: Theme.selected; if item.picture.width == 0: Text { text: item.value; color: Theme.text; font-size: Theme.lead; font-weight: 500; } if item.picture.width > 0: Image { width: 100%; height: 100%; source: item.picture; image-fit: cover; } }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text { text: item.label; color: Theme.text; font-size: Theme.lead; font-weight: 600; overflow: elide; }
+        Text { text: item.about; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+    }
+    if item.tag != "": VerticalLayout { alignment: center; Tag { text: item.tag; } }
+}
+
+/// The two ways an agent can open, side by side.
+component Way inherits Press {
+    in property <SetRow> item;
+    in property <int> index;
+    property <bool> on: item.at == index;
+    label: index == 0 ? "Chat" : "Terminal";
+    checkable: true;
+    checked: on;
+    around: 16px;
+    height: 254px;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    clicked => { Sets.act(item.id, "choose", index); }
+    Rectangle { border-radius: 16px; border-width: 1px; border-color: root.on ? Theme.text : root.hover ? Theme.edge-strong : Theme.edge; }
+    window := Rectangle {
+        x: 11px;
+        y: 11px;
+        width: parent.width - 22px;
+        height: 176px;
+        border-radius: Theme.medium;
+        border-width: 1px;
+        border-color: Theme.edge;
+        background: Theme.pane;
+        Rectangle { x: 0; y: 28px; width: 100%; height: 1px; background: Theme.edge; }
+        Rectangle {
+            x: 6px;
+            y: 5px;
+            width: tab.preferred-width;
+            height: 20px;
+            border-radius: 6px;
+            background: Theme.selected;
+            tab := HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 6px;
+                VerticalLayout { alignment: center; Logo { provider: "anthropic"; size: 10px; } }
+                Text { text: root.index == 0 ? "Explain login" : "Claude Code"; color: Theme.text; font-size: 10px; font-weight: 500; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Icon { source: Icons.close; size: 9px; tint: Theme.faint; } }
+            }
+        }
+        Icon { x: 6px + tab.preferred-width + 9px; y: 9px; source: Icons.add; size: 11px; tint: Theme.faint; }
+        if root.index == 0: Rectangle {
+            y: 29px;
+            height: 146px;
+            Rectangle { x: parent.width - self.width - 10px; y: 10px; width: asked.preferred-width + 16px; height: 23px; border-radius: Theme.medium; background: Theme.bubble; asked := Text { text: "Map out how login works"; color: Theme.text; font-size: 10px; font-weight: 500; } }
+            Icon { x: 10px; y: 42px; source: Icons.eye; size: 10px; tint: Theme.muted; }
+            Text { x: 26px; y: 40px; text: "Read auth.ts"; color: Theme.muted; font-size: 10px; }
+            Text { x: 10px; y: 59px; width: parent.width - 20px; text: "The browser posts to /login. The server checks the password, creates a session and sends you to the app."; color: Theme.text; font-size: 10px; font-weight: 500; line-height-factor: 1.25; wrap: word-wrap; }
+            Rectangle {
+                x: 10px;
+                y: 110px;
+                width: parent.width - 20px;
+                height: 26px;
+                border-radius: Theme.medium;
+                border-width: 1px;
+                border-color: Theme.edge;
+                background: Theme.raised;
+                Text { x: 8px; text: "Ask anything"; color: Theme.faint; font-size: 10px; }
+                Rectangle { x: parent.width - 20px; width: 16px; height: 16px; border-radius: 8px; background: Theme.text; Icon { source: Icons.send; size: 10px; tint: Theme.pane; } }
+            }
+        }
+        if root.index == 1: Rectangle {
+            y: 29px;
+            height: 146px;
+            property <length> size: 10px;
+            Text { x: 10px; y: 11px; text: "> Map out how login works"; color: Theme.muted; font-size: 10px; font-family: Theme.mono; }
+            Rectangle { x: 10px; y: 34px; width: 6px; height: 6px; border-radius: 3px; background: Theme.success; }
+            Text { x: 21px; y: 30px; text: "Read(src/auth.ts)"; color: Theme.text; font-size: 10px; font-family: Theme.mono; }
+            Text { x: 21px; y: 49px; text: "Read 84 lines"; color: Theme.muted; font-size: 10px; font-family: Theme.mono; }
+            Rectangle { x: 10px; y: 72px; width: 6px; height: 6px; border-radius: 3px; background: Theme.text; }
+            Text { x: 21px; y: 68px; width: parent.width - 32px; text: "The browser posts to /login. The server checks the password and creates a session."; color: Theme.text; font-size: 10px; font-family: Theme.mono; line-height-factor: 1.2; wrap: word-wrap; }
+            Rectangle { x: 10px; y: 113px; width: parent.width - 20px; height: 1px; background: Theme.edge; }
+            Text { x: 10px; y: 122px; text: ">"; color: Theme.text; font-size: 10px; font-family: Theme.mono; }
+            Rectangle { x: 22px; y: 122px; width: 6px; height: 12px; background: Theme.text; }
+        }
+    }
+    Rectangle {
+        x: 14px;
+        y: 200px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        border-width: root.on ? 0px : 1px;
+        border-color: Theme.edge-strong;
+        background: root.on ? Theme.text : transparent;
+        if root.on: Icon { source: Icons.check; size: 10px; tint: Theme.pane; }
+    }
+    Text { x: 38px; y: 199px; text: root.index == 0 ? "Chat" : "Terminal"; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+    Text { x: 38px; y: 221px; text: root.index == 0 ? "Rich messages, diffs and images." : "Each agent's own interface."; color: Theme.muted; font-size: Theme.label; }
+}
+
+component OpensView inherits HorizontalLayout {
+    in property <SetRow> item;
+    padding: 16px;
+    spacing: 12px;
+    Way { item: item; index: 0; }
+    Way { item: item; index: 1; }
+}
+
+/// The heading of an agent's own page.
+/// This app, its version, and the way to the next one.
+component UpdateView inherits VerticalLayout {
+    in property <SetRow> item;
+    HorizontalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        padding-right: 20px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; Image { source: Icons.app; width: 48px; height: 48px; image-fit: contain; image-rendering: smooth; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 3px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Text { text: item.label; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Tag { text: item.note; } }
+            }
+            Text { text: item.about; color: Inks.of(item.about-tone); font-size: Theme.label; wrap: word-wrap; }
+        }
+        if item.busy && item.share == 0: VerticalLayout { alignment: center; Spinner { size: 14px; } }
+        Presses { item: item; }
+    }
+    if item.share > 0: HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-bottom: 16px;
+        Rectangle {
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.selected;
+            clip: true;
+            Rectangle { x: 0; width: parent.width * min(1, item.share); border-radius: 2px; background: Theme.primary; animate width { duration: 200ms; } }
+        }
+    }
+}
+
+component HeadView inherits HorizontalLayout {
+    in property <SetRow> item;
+    spacing: 14px;
+    VerticalLayout { alignment: center; Tile { item: item; big: true; } }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            Text { text: item.label; color: Theme.text; font-size: 22px; font-family: Theme.title; font-weight: 600; letter-spacing: -0.6px; overflow: elide; }
+            Text { height: 26px; text: item.note; color: Theme.faint; font-size: Theme.label; vertical-alignment: bottom; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            Text { text: item.about; color: Inks.of(item.about-tone); font-size: Theme.label; }
+            Text { text: item.extra; color: Theme.faint; font-size: Theme.label; font-family: Theme.mono; overflow: elide; }
+        }
+    }
+    Presses { item: item; }
+    if item.toggle != SetSwitch.none: VerticalLayout { alignment: center; Switch { label: "Use " + item.label; on: item.toggle == SetSwitch.on; clicked => { Sets.act(item.id, "flip", ""); } } }
+}
+
+component HistoryView inherits VerticalLayout {
+    in property <SetRow> item;
+    padding: 12px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 8px;
+    one := Press {
+        height: 20px;
+        label: item.label + " " + item.note;
+        clicked => { Sets.act(item.id, "fold", ""); }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Icon { source: item.open ? Icons.down : Icons.right; size: 13px; tint: Theme.text; } }
+            Text { text: item.label; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+            Text { text: item.note; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+        }
+    }
+    if item.open: HorizontalLayout { padding-left: 20px; Text { text: item.value; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; } }
+}
+
+/// What an agent used, for the ones that keep no limit of their own.
+component SpentView inherits VerticalLayout {
+    in property <SetRow> item;
+    padding: 14px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 10px;
+    HorizontalLayout {
+        height: 19.5px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; Logo { provider: item.logo; size: 16px; } }
+        Text { text: item.label; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    }
+    if item.parts.length == 0: Text { height: 18px; text: item.hint; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    for part in item.parts: HorizontalLayout {
+        height: 18px;
+        spacing: 12px;
+        Text { text: part.name; color: Theme.text; font-size: Theme.label; vertical-alignment: center; }
+        Text { text: part.said; color: Theme.muted; font-size: Theme.label; horizontal-alignment: right; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    }
+    Text { text: item.about; color: Theme.faint; font-size: Theme.label; wrap: word-wrap; }
+    for one in item.buttons: HorizontalLayout { height: 18px; alignment: start; Link { item: one; clicked => { Sets.act(item.id, "press", one.id); } } }
+}
+
+component Line inherits VerticalLayout {
+    in property <SetRow> item;
+    if item.kind == SetKind.spent: SpentView { item: item; }
+    if item.kind == SetKind.update: UpdateView { item: item; }
+    if item.kind == SetKind.row: RowView { item: item; }
+    if item.kind == SetKind.words: HorizontalLayout {
+        padding: 14px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        if item.busy: VerticalLayout { alignment: center; Spinner { size: 13px; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            if item.label != "": Text { text: item.label; color: Theme.text; font-size: Theme.body; font-weight: 500; wrap: word-wrap; }
+            if item.about != "": Text { text: item.about; color: Inks.of(item.about-tone); font-size: item.label != "" || item.about-tone != 0 ? Theme.label : Theme.body; wrap: word-wrap; }
+        }
+    }
+    if item.kind == SetKind.area: VerticalLayout {
+        padding: 14px;
+        padding-left: 20px;
+        padding-right: 20px;
+        Text { height: 19.5px; text: item.label; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+        Rectangle { height: 8px; }
+        area := Area { tall: 80.5px; beside: 15px; over: 11px; property <string> given: item.value; changed given => { if (!self.focused) { self.text = self.given; } } init => { self.text = item.value; } placeholder: item.hint; edited(words) => { Sets.act(item.id, "typed", words); } }
+        Rectangle { height: item.about == "" ? 5.5px : 14px; }
+        if item.about != "": Text { text: item.about; color: Theme.muted; font-size: Theme.caption; line-height-factor: Theme.snug; wrap: word-wrap; }
+    }
+    if item.kind == SetKind.group: HorizontalLayout {
+        padding-top: 14px;
+        padding-bottom: 4px;
+        padding-left: 20px;
+        padding-right: 20px;
+        if item.logo != "": HorizontalLayout { padding-right: 10px; VerticalLayout { alignment: center; Logo { provider: item.logo; size: 16px; } } }
+        Text { text: item.label; color: item.logo != "" ? Theme.text : Theme.muted; font-size: item.logo != "" ? Theme.body : Theme.caption; font-weight: 500; vertical-alignment: center; }
+        if item.note != "": Text { text: "  " + item.note; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        if item.said != "": Text { text: item.said; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        for one in item.buttons: Link { item: one; clicked => { Sets.act(item.id, "press", one.id); } }
+    }
+    if item.kind == SetKind.add: HorizontalLayout {
+        padding: 12px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        words := BoxField { init => { if (item.open) { self.take-keyboard(); } } horizontal-stretch: 1; mono: item.mono; placeholder: item.hint; edited(text) => { if (item.at == 1) { Sets.act(item.id, "typed", text); } } accepted => { add.clicked(); } }
+        if item.extra != "": more := BoxField { width: 176px; placeholder: item.extra; edited(text) => { Sets.act(item.id, "extra", text); } accepted => { add.clicked(); } }
+        add := Button { visible: item.at == 0; width: item.at == 0 ? self.preferred-width : 0px; text: "Add"; icon: Icons.add; enabled: words.text != "" && !item.busy; clicked => { if (words.text != "") { Sets.act(item.id, "add", words.text); words.text = ""; } } }
+    }
+    if item.kind == SetKind.meter || item.kind == SetKind.bar: MeterView { item: item; }
+    if item.kind == SetKind.shares: SharesView { item: item; }
+    if item.kind == SetKind.part: PartView { item: item; }
+    if item.kind == SetKind.memory: MemoryView { item: item; }
+    if item.kind == SetKind.variable: VariableView { item: item; }
+    if item.kind == SetKind.key: KeyView { item: item; }
+    if item.kind == SetKind.task: TaskView { item: item; }
+    if item.kind == SetKind.scan: ScanView { item: item; }
+    if item.kind == SetKind.week: WeekView { item: item; }
+    if item.kind == SetKind.person: PersonView { item: item; }
+    if item.kind == SetKind.themes: ThemeCards { }
+    if item.kind == SetKind.opens: OpensView { item: item; }
+    if item.kind == SetKind.history: HistoryView { item: item; }
+}
+
+component CardView inherits VerticalLayout {
+    in property <SetCard> card;
+    padding-bottom: card.wide-gap ? 32px : 40px;
+    spacing: 12px;
+    if card.title != "" || card.actions.length > 0: HorizontalLayout {
+        height: 24px;
+        spacing: 16px;
+        Text { text: card.title; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; }
+        if card.count != "": Text { text: card.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        for one in card.actions: Link { item: one; enabled: !one.off; clicked => { Sets.act("card", "press", one.id); } }
+    }
+    if card.plain: VerticalLayout { for row in card.rows: VerticalLayout {
+        if row.kind == SetKind.words: Text { height: 19.5px; text: row.about; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+        if row.kind == SetKind.head: HeadView { item: row; }
+        if row.kind == SetKind.plugins: PluginSettings { }
+        if row.kind == SetKind.servers: ConnectorsTab { }
+    } }
+    if !card.plain: Rectangle {
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge;
+        background: Theme.card;
+        VerticalLayout {
+            padding: 1px;
+            for row[at] in card.rows: VerticalLayout {
+                // What belongs to the row above has no line of its own.
+                if at > 0 && row.kind != SetKind.part && row.kind != SetKind.task && row.kind != SetKind.key && (!row.bare || (row.kind == SetKind.row && row.logo != "")): Rectangle { height: 0px; BoxLine { y: 0px; } }
+                Line { item: row; }
+            }
+        }
+    }
+}
+
+component NavRow inherits Press {
+    in property <SetNav> item;
+    in property <string> note;
+    property <bool> on: App.section == item.id;
+    label: item.label;
+    height: 34px;
+    checkable: true;
+    checked: on;
+    clicked => { Sets.go(item.id); }
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.on ? Theme.selected : root.hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { source: item.icon; size: 15px; tint: root.on || root.hover ? Theme.text : Theme.muted; } }
+            Text { text: item.label; color: root.on || root.hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            if root.note != "": Text { text: root.note; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+component Crumb inherits Press {
+    in property <string> text;
+    label: text;
+    horizontal-stretch: 0;
+    Text { text: root.text; color: root.hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+}
+
+export component SettingsPage inherits Rectangle {
+    background: Theme.chrome;
+    property <string> section: App.section;
+    init => { Sets.shown(App.section); }
+    changed section => { Sets.shown(App.section); }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { if (Sets.parent != "") { Sets.up(); } else { Sets.leave(); } return accept; }
+            if (event.text == "/") { find.take-keyboard(); return accept; }
+            reject
+        }
+    }
+    WindowDrag { y: 0; height: 40px; }
+    HorizontalLayout {
+        y: 40px;
+        height: parent.height - 40px;
+        Rectangle {
+            width: 256px;
+            Rectangle { x: 0; width: 1px; background: Theme.edge; }
+            VerticalLayout {
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+                    back := Press {
+                        height: 32px;
+                        label: "Back to the app";
+                        clicked => { Sets.leave(); }
+                        Rectangle {
+                            border-radius: Theme.medium;
+                            background: back.hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                spacing: 10px;
+                                VerticalLayout { alignment: center; Icon { source: Icons.back; size: 15px; tint: back.hover ? Theme.text : Theme.muted; } }
+                                Text { text: "Back to app"; color: back.hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 32px;
+                        border-radius: Theme.medium;
+                        border-width: 1px;
+                        border-color: find.focused ? Theme.ring : Theme.edge-strong;
+                        HorizontalLayout {
+                            padding-left: 13px;
+                            spacing: 10px;
+                            VerticalLayout { alignment: center; Icon { source: Icons.search; size: 14px; tint: Theme.muted; } }
+                            find := Field { bare: true; tall: 30px; placeholder: "Search settings"; text <=> Sets.words; edited => { Sets.search(); } accepted => { Sets.first(); } escaped => { if (Sets.words != "") { Sets.words = ""; Sets.search(); } else { Sets.leave(); } } }
+                        }
+                    }
+                }
+                list := Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: max(self.height, groups.preferred-height);
+                    mouse-drag-pan-enabled: false;
+                    groups := VerticalLayout {
+                        alignment: start;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        for group in Sets.groups: VerticalLayout {
+                            padding-bottom: 16px;
+                            if group.label != "": HorizontalLayout { height: 28px; padding-left: 12px; Text { text: group.label; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; } }
+                            for item in group.items: NavRow { item: item; }
+                        }
+                        if Sets.groups.length == 0: HorizontalLayout { padding: 8px; padding-left: 12px; Text { text: "No matching settings."; color: Theme.muted; font-size: Theme.label; } }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.edge; }
+                VerticalLayout {
+                    padding: 8px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    for item in Sets.foot: NavRow { item: item; }
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.edge;
+            border-top-left-radius: 12px;
+            Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; background: Theme.chrome; }
+            Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; background: Theme.pane; }
+            VerticalLayout {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 1px;
+                height: parent.height - 2px;
+                HorizontalLayout {
+                    height: 48px;
+                    padding-left: 20px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Text { text: "Settings"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+                    VerticalLayout { alignment: center; Icon { source: Icons.right; size: 13px; tint: Theme.faint; } }
+                    if Sets.parent != "": Crumb { text: Sets.parent; clicked => { Sets.up(); } }
+                    if Sets.parent != "": VerticalLayout { alignment: center; Icon { source: Icons.right; size: 13px; tint: Theme.faint; } }
+                    Text { text: Sets.title; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    if Sets.restores: VerticalLayout { alignment: center; Link { item: { id: "restore", text: "Restore defaults", icon: Icons.reset, has-icon: true }; clicked => { Sets.restore(); } } }
+                    VerticalLayout { alignment: center; IconButton { size: 32px; icon-size: 16px; tint: Theme.muted; icon: Icons.close; label: "Close settings"; clicked => { Sets.leave(); } } }
+                }
+                view := Flickable {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    max-width: 100000px;
+                    property <int> turned: Sets.turned;
+                    changed turned => { self.content-y = 0px; }
+                    content-width: self.width;
+                    content-height: max(self.height, column.preferred-height);
+                    mouse-drag-pan-enabled: false;
+                    column := VerticalLayout {
+                        x: (view.width - 7px - self.width) / 2;
+                        width: min(Sets.broad ? 896px : 780px, view.width - 64px);
+                        padding-top: 24px;
+                        padding-bottom: 40px;
+                        alignment: start;
+                        if Sets.parent == "": Text { height: 33px; vertical-alignment: center; text: Sets.title; color: Theme.text; font-size: 22px; font-family: Theme.title; font-weight: 600; letter-spacing: -0.6px; }
+                        if Sets.parent == "": Rectangle { height: Sets.broad ? 30px : 32px; }
+                        for card in Sets.cards: CardView { card: card; }
+                        if App.section == "shortcuts": Shortcuts { }
+                    }
+                }
+            }
+        }
+    }
+}

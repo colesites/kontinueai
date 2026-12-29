@@ -1,0 +1,228 @@
+// What your threads reported, in the sidebar's place: read it, answer it, and
+// open the thread beside it. Rust fills it (src/ui/places.rs).
+import { Theme, Icons, Faces } from "theme.slint";
+import { App, Over, Page } from "state.slint";
+import { Work } from "workstate.slint";
+import { Places, NoticeRow, NeedsRow } from "placestate.slint";
+import { Icon, IconButton, Logo, Press, Field, WindowDrag } from "parts.slint";
+import { BackForward } from "sidebar.slint";
+
+component Chip inherits Press {
+    in property <string> text;
+    in property <int> count;
+    in property <bool> on;
+    label: text;
+    height: 24px;
+    around: 12px;
+    checkable: true;
+    checked: on;
+    horizontal-stretch: 0;
+    Rectangle {
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: root.on ? transparent : Theme.edge-strong;
+        background: root.on ? Theme.primary : root.hover ? Theme.hover : transparent;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 5px;
+        Text { text: root.text; color: root.on ? Theme.on-primary : root.hover ? Theme.text : Theme.muted; font-size: Theme.label; font-weight: 500; vertical-alignment: center; }
+        if root.count > 0: Text { text: root.count; color: root.on ? Theme.on-primary : Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+    }
+}
+
+component Answer inherits Press {
+    in property <string> text;
+    in property <bool> primary;
+    label: text;
+    height: 26px;
+    around: 7px;
+    Rectangle { border-radius: 7px; background: root.primary ? Theme.primary : root.hover ? Theme.selected : Theme.hover; }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        Text { text: root.text; color: root.primary ? Theme.on-primary : Theme.text; font-size: Theme.label; font-weight: 500; overflow: elide; vertical-alignment: center; horizontal-alignment: center; }
+    }
+}
+
+/// A thread that waits for you. It stays at the top until you answered.
+component Asks inherits Rectangle {
+    in property <NeedsRow> item;
+    height: body.preferred-height;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.caution.with-alpha(0.35);
+    background: Theme.caution.with-alpha(over.has-hover ? 0.10 : 0.06);
+    over := TouchArea { mouse-cursor: pointer; clicked => { Places.open-thread(item.chat); } }
+    body := VerticalLayout {
+        x: 0;
+        width: parent.width;
+        padding: 11px;
+        spacing: 5px;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Rectangle { width: 16px; height: 16px; Logo { provider: item.logo; size: 15px; } } }
+            Text { text: item.title; color: Theme.text; font-size: Theme.body; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        Text { text: item.words; color: Theme.text; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+        if item.long: HorizontalLayout { alignment: start; padding-top: 3px; Answer { text: "Answer in the thread"; clicked => { Places.open-thread(item.chat); } } }
+        if !item.long && item.choices.length > 0: VerticalLayout { padding-top: 3px; spacing: 4px; for choice[at] in item.choices: Answer { text: choice; clicked => { Places.choose(item.chat, item.ask, at); } } }
+        if !item.long && item.choices.length == 0: HorizontalLayout {
+            padding-top: 3px;
+            spacing: 6px;
+            Answer { horizontal-stretch: 1; text: "Deny"; clicked => { Places.decide(item.chat, item.ask, false); } }
+            Answer { horizontal-stretch: 1; primary: true; text: "Allow"; clicked => { Places.decide(item.chat, item.ask, true); } }
+        }
+        HorizontalLayout {
+            height: 16px;
+            spacing: 5px;
+            VerticalLayout { alignment: center; Icon { source: Icons.help; size: 12px; tint: Theme.caution; } }
+            Text { text: "Needs you"; color: Theme.caution; font-size: Theme.caption; font-weight: 500; vertical-alignment: center; }
+            Text { text: item.project; color: Theme.faint; font-size: Theme.caption; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <NoticeRow> item;
+    property <bool> here: item.chat != "" && item.chat == Work.chat;
+    property <color> ink: item.kind == 0 ? Theme.success : item.kind == 1 ? Theme.danger : Theme.caution;
+    height: body.preferred-height;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: root.here ? Theme.edge-strong : transparent;
+    background: root.here ? Theme.selected : over.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    over := TouchArea {
+        mouse-cursor: item.opens ? pointer : default;
+        accessible-role: button;
+        accessible-label: item.title + ", " + item.body;
+        accessible-action-default => { self.clicked(); }
+        clicked => { Places.open-notice(item.id, item.opens ? item.chat : ""); }
+    }
+    body := VerticalLayout {
+        x: 0;
+        width: parent.width;
+        padding: 11px;
+        spacing: 5px;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Rectangle { width: 16px; height: 16px; opacity: item.read ? 0.65 : 1; Logo { provider: item.logo; size: 15px; } } }
+            Text { text: item.title; color: item.read ? Theme.muted : Theme.text; font-size: Theme.body; font-weight: item.read ? 500 : 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: item.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            if !item.read: VerticalLayout { alignment: center; Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.live; } }
+        }
+        if item.said != "": Text { max-height: 35px; text: item.said; color: item.read ? Theme.faint : Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+        HorizontalLayout {
+            height: 16px;
+            spacing: 5px;
+            VerticalLayout { alignment: center; Icon { source: item.kind == 0 ? Icons.good : item.kind == 1 ? Icons.warn : item.kind == 2 ? Icons.usage : Icons.help; size: 12px; tint: root.ink; } }
+            Text { text: item.body; color: root.ink; font-size: Theme.caption; font-weight: 500; vertical-alignment: center; overflow: elide; max-width: 180px; }
+            Text { text: item.project; color: Theme.faint; font-size: Theme.caption; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+    }
+    // The pointer is over the card, or over this, which lies above it.
+    property <bool> near;
+    if over.has-hover || root.near: drop := IconButton {
+        changed hover => { root.near = self.hover; }
+        x: parent.width - 30px;
+        y: parent.height - 30px;
+        size: 22px;
+        icon-size: 12px;
+        icon: Icons.close;
+        tint: Theme.muted;
+        label: "Remove";
+        clicked => { Places.drop-notice(item.id); }
+    }
+}
+
+export component Activity inherits Rectangle {
+    width: 320px;
+    background: Theme.chrome;
+    property <bool> finds;
+    WindowDrag { y: 0; height: 40px; }
+    HorizontalLayout { x: parent.width - self.width - 8px; y: 0; width: self.preferred-width; height: 40px; BackForward { } }
+    Rectangle { x: 0; y: 40px; width: 1px; height: parent.height - 40px; background: Theme.edge; }
+    Timer { interval: 15s; running: true; triggered => { Places.refresh(); } }
+    VerticalLayout {
+        y: 40px;
+        height: parent.height - 40px;
+        padding-left: 9px;
+        padding-right: 8px;
+        HorizontalLayout {
+            height: 40px;
+            padding-left: 10px;
+            spacing: 2px;
+            Text { text: "Activity"; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; }
+            if Places.unread-count > 0: Text { text: " " + Places.unread-count; color: Theme.faint; font-size: Theme.body; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; IconButton { icon-size: 15px; icon: Icons.all-read; label: "Mark all read"; enabled: Places.unread-count > 0; clicked => { Places.read-all(); } } }
+            VerticalLayout { alignment: center; IconButton { icon-size: 15px; icon: Icons.search; label: "Search activity"; selected: root.finds; clicked => { root.finds = !root.finds; if (!root.finds) { Places.notice-words = ""; Places.notice-tabbed(); } } } }
+            VerticalLayout { alignment: center; IconButton { icon-size: 15px; icon: Icons.more; label: "More"; clicked => { Work.list-menu("activity-more", ""); App.show(Over.work-before, { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 32px }); } } }
+            VerticalLayout { alignment: center; IconButton { icon-size: 15px; icon: Icons.close; label: "Back to your threads"; clicked => { Places.activity = false; } } }
+        }
+        if root.finds: Rectangle {
+            height: 38px;
+            Rectangle {
+                y: 0;
+                height: 32px;
+                border-radius: Theme.medium;
+                background: Theme.hover;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    spacing: 8px;
+                    VerticalLayout { alignment: center; Icon { source: Icons.search; size: 13px; tint: Theme.muted; } }
+                    Field { init => { self.take-keyboard(); } bare: true; tall: 32px; placeholder: "Search activity"; text <=> Places.notice-words; edited => { Places.notice-tabbed(); } escaped => { root.finds = false; Places.notice-words = ""; Places.notice-tabbed(); } }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 2px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            Chip { text: "Unread"; count: Places.unread-count; on: Places.notice-tab == 1; clicked => { Places.notice-tab = Places.notice-tab == 1 ? 0 : 1; Places.notice-tabbed(); } }
+            Chip { text: "Needs you"; count: Places.needs.length; on: Places.notice-tab == 2; clicked => { Places.notice-tab = Places.notice-tab == 2 ? 0 : 2; Places.notice-tabbed(); } }
+            Rectangle { horizontal-stretch: 1; }
+            which := Press {
+                label: "Project";
+                height: 24px;
+                horizontal-stretch: 0;
+                max-width: 120px;
+                clicked => { Work.list-menu("activity-project", ""); App.show(Over.work-before, { x: which.absolute-position.x + which.width, y: which.absolute-position.y + 28px }); }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text { text: Places.notice-project == "" ? "All projects" : Places.notice-project; color: which.hover || Places.notice-project != "" ? Theme.text : Theme.muted; font-size: Theme.label; overflow: elide; vertical-alignment: center; }
+                    VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; tint: Theme.faint; } }
+                }
+            }
+        }
+        list := Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, rows.preferred-height);
+            mouse-drag-pan-enabled: false;
+            rows := VerticalLayout {
+                alignment: start;
+                padding-bottom: 12px;
+                spacing: 2px;
+                for row in Places.needs: VerticalLayout { padding-bottom: 6px; Asks { item: row; } }
+                for row in Places.notices: VerticalLayout {
+                    if row.day != "": HorizontalLayout { height: 26px; padding-left: 11px; Text { text: row.day; color: Theme.faint; font-size: Theme.caption; font-weight: 500; vertical-alignment: center; } }
+                    Card { item: row; }
+                }
+                if Places.needs.length + Places.notices.length == 0: VerticalLayout {
+                    padding: 24px;
+                    padding-top: 72px;
+                    spacing: 6px;
+                    HorizontalLayout { alignment: center; Icon { source: Icons.bell; size: 20px; tint: Theme.faint; } }
+                    Text { text: Places.notice-words != "" || Places.notice-project != "" ? "Nothing matches" : Places.notice-tab == 2 ? "Nobody is waiting for you" : Places.notice-tab == 1 ? "You're all caught up" : "Nothing yet"; color: Theme.text; font-size: Theme.body; font-weight: 500; horizontal-alignment: center; }
+                    if Places.notice-words == "" && Places.notice-project == "" && Places.notice-tab == 0: Text { text: "When a thread finishes, fails or needs an answer, it shows here."; color: Theme.muted; font-size: Theme.label; horizontal-alignment: center; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+}

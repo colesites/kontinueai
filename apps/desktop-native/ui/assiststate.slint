@@ -1,0 +1,91 @@
+// The Assistant screen: one conversation, and its settings.
+// Rust fills it (src/ui/assistant.rs).
+import { Block } from "state.slint";
+
+/// Who wrote it, or what it is.
+export enum AssistKind { yours, reply, brief, alert, action }
+
+/// One message of the conversation.
+export struct AssistTurn {
+    id: string,
+    kind: AssistKind,
+    /// The day it begins: "Today". Empty when the message before it is from the same day.
+    day: string,
+    title: string,
+    text: string,
+    blocks: [Block],
+    source: string,
+    when: string,
+    url: string,
+    /// What an action does.
+    will: string,
+    status: string,
+    /// What came of it, or what went wrong.
+    result: string,
+    /// What a reply is doing right now.
+    working: string,
+    /// The message it answers.
+    about: string,
+    busy: bool,
+}
+
+export struct AssistChip {
+    id: string,
+    label: string,
+    on: bool,
+}
+
+export global Assist {
+    in-out property <int> tab;
+    in property <bool> loading;
+    in property <bool> can-use;
+    in property <bool> can-watch;
+    in property <bool> enabled;
+    in property <string> summary;
+    in property <string> notice;
+    in property <string> trouble;
+    /// "Reads Gmail and GitHub", or how to begin.
+    in property <string> reads;
+
+    // The conversation.
+    in property <[AssistTurn]> turns;
+    in property <bool> earlier;
+    /// A reply is being written.
+    in property <bool> writing;
+    in-out property <string> draft;
+    /// The message you answer, in a few words.
+    in property <string> about;
+    /// Counts what you send, so that the end comes into view.
+    in-out property <int> sent;
+    in-out property <int> focus;
+
+    // Settings draft.
+    in-out property <bool> draft-enabled;
+    in-out property <bool> draft-brief-enabled;
+    in-out property <string> draft-brief-time;
+    in property <string> draft-timezone;
+    in property <[AssistChip]> draft-days;
+    in-out property <bool> draft-watch-enabled;
+    in property <string> draft-watch;
+    in-out property <string> draft-notes;
+    in property <[AssistChip]> draft-sources;
+    in-out property <bool> draft-push;
+    in-out property <bool> draft-email;
+    in property <bool> saving;
+    in property <string> save-error;
+
+    callback tabbed(at: int);
+    callback send(text: string);
+    callback stop();
+    callback answer(id: string);
+    callback again(id: string);
+    callback show-earlier();
+    callback approve(id: string);
+    callback dismiss(id: string);
+    callback open-link(url: string);
+    callback toggle-day(day: int);
+    callback toggle-source(provider: string);
+    callback save();
+    callback see-plans();
+    callback connect-apps();
+}

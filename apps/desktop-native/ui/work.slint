@@ -1,0 +1,991 @@
+// The Workspaces page: panes of tabs, each with its thread and composer.
+import { DesignView } from "design.slint";
+import { NewTab } from "newtab.slint";
+import { Shell, Pill, Plus, Send, FileCard, Idea } from "composer.slint";
+import { Theme, Icons, FileIcons } from "theme.slint";
+import { App, Over, Page } from "state.slint";
+import { Files } from "filestate.slint";
+import { FileArea } from "code.slint";
+import { Terminals } from "termstate.slint";
+import { TermPane, BottomTerminal } from "terminal.slint";
+import { Phones } from "phonestate.slint";
+import { PhoneArea } from "phone.slint";
+import { Work, Pane, WorkTab, TabKind, Mood, Asked, Answer, PanelTab } from "workstate.slint";
+import { BotIntro } from "bots.slint";
+import { Speech, Talk, Placed, DictateButton, TalkBar, SpeechProblem } from "speech.slint";
+import { Pick, Picker, TokenChip } from "pick.slint";
+import { Icon, IconButton, Logo, Quiet, Button, WindowDrag, Spinner, Field, WordsMenu, Glass, Veil, ToEnd, SendButton, Press } from "parts.slint";
+import { WorkTurnView, TodoMark, MoodDot } from "thread.slint";
+import { PullCard } from "around.slint";
+import { Web } from "web.slint";
+import { PageArea } from "browser.slint";
+import { Drag, Tip } from "tip.slint";
+import { MenuKeys } from "keystate.slint";
+import { Links, Linked } from "words.slint";
+
+component Tab inherits Rectangle {
+    in property <WorkTab> tab;
+    in property <string> pane;
+    in property <bool> focused;
+    in property <int> index;
+    /// How many tabs there are.
+    in property <int> count;
+    property <image> picture: tab.kind == TabKind.draft ? Icons.new : tab.kind == TabKind.file ? FileIcons.of(tab.icon) : tab.kind == TabKind.diff ? Icons.diff : tab.kind == TabKind.browser ? Icons.web : tab.kind == TabKind.design ? Icons.design : tab.kind == TabKind.phone ? Icons.phone : tab.kind == TabKind.terminal ? Icons.terminal : Icons.chat;
+    // A tab dragged along the row goes before this one, or after it.
+    property <length> into: Drag.at.x - root.absolute-position.x;
+    property <bool> aimed: Drag.tab != "" && Drag.pane == root.pane && Drag.side == 0 && Drag.at.y < root.absolute-position.y + 34px;
+    property <int> half: !aimed || into < -2px || (into > root.width + 2px && index < count - 1) ? 0 : into < root.width / 2 ? 1 : 2;
+    changed half => { if (half == 1) { Drag.slot = index; } else if (half == 2) { Drag.slot = index + 1; } }
+    if root.half != 0: Rectangle { x: root.half == 1 ? (index == 0 ? 0px : -3px) : index == count - 1 ? root.width - 2px : root.width + 1px; y: 3px; width: 2px; height: root.height - 6px; border-radius: 1px; background: Theme.live; }
+    opacity: Drag.tab == tab.id ? 0.45 : 1;
+    property <bool> elided: name.preferred-width > name.width + 1px;
+    property <bool> pointed: touch.has-hover && root.elided && Drag.tab == "";
+    changed pointed => { if (pointed) { Tip.over(tab.title, "", root.absolute-position, root.width, root.height, 0); } else { Tip.out(tab.title, root.absolute-position); } }
+    property <color> ink: (tab.active && root.focused) || touch.has-hover ? Theme.text : Theme.muted;
+    width: min(210px, row.preferred-width);
+    height: 28px;
+    border-radius: Theme.round;
+    background: tab.active ? Theme.selected : (touch.has-hover ? Theme.hover : transparent);
+    accessible-role: AccessibleRole.tab;
+    accessible-label: tab.title;
+    accessible-item-selected: tab.active;
+    accessible-action-default => { Work.pick-tab(root.pane, tab.id); }
+    touch := TouchArea {
+        mouse-cursor: Drag.tab != "" ? grabbing : default;
+        clicked => { Work.pick-tab(root.pane, tab.id); }
+        double-clicked => { Work.keep-tab(tab.id); }
+        moved => { Drag.moved(tab.id, tab.title, tab.logo, root.picture, root.pane, root.count < 2, { x: self.absolute-position.x + self.pressed-x, y: self.absolute-position.y + self.pressed-y }, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { Drag.let-go(); }
+            if (event.kind != PointerEventKind.down) { return; }
+            if (event.button == PointerEventButton.middle && tab.closable) { Work.close-tab(root.pane, tab.id); }
+            if (event.button == PointerEventButton.right) { Work.list-menu("tab", tab.id); App.show(Over.work, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); }
+        }
+        row := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: tab.closable ? 24px : 10px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    if tab.logo != "": Logo { provider: tab.logo; size: 14px; }
+                    if tab.logo == "": Icon { size: 13px; tint: root.ink; source: root.picture; }
+                    if tab.mood != Mood.none: MoodDot { x: 10px; y: 10px; mood: tab.mood; }
+                }
+            }
+            name := Text { text: tab.title; color: root.ink; font-size: Theme.label; font-italic: tab.preview; vertical-alignment: center; overflow: elide; }
+        }
+    }
+    close := IconButton {
+        visible: tab.closable && (tab.unsaved ? touch.has-hover || self.hover : tab.active || touch.has-hover || self.hover);
+        x: parent.width - 22px;
+        y: 5px;
+        size: 18px;
+        icon-size: 12px;
+        icon: Icons.close;
+        label: "Close " + tab.title;
+        tip: tab.active && root.focused ? "Close" : "Close tab";
+        tip-keys: tab.active && root.focused ? MenuKeys.hint("kode.closeTab", MenuKeys.version) : "";
+        clicked => { Work.close-tab(root.pane, tab.id); }
+    }
+    if tab.unsaved && !close.visible: Rectangle { x: parent.width - 16.5px; y: 10.5px; width: 7px; height: 7px; border-radius: 3.5px; background: Theme.text; }
+}
+
+component Tabs inherits Rectangle {
+    in property <Pane> pane;
+    height: 40px;
+    WindowDrag { }
+    HorizontalLayout {
+        // The window's own buttons are here when the sidebar is away.
+        padding-left: pane.x == 0 && pane.y == 0 && !App.sidebar ? (Theme.overlay && !App.full-screen ? 156px : 90px) : 6px;
+        padding-right: 5px;
+        Flickable {
+            horizontal-stretch: 1;
+            max-width: strip.preferred-width;
+            content-width: max(self.width, strip.preferred-width);
+            content-height: self.height;
+            mouse-drag-pan-enabled: false;
+            strip := HorizontalLayout {
+                alignment: start;
+                spacing: 4px;
+                for tab[at] in pane.tabs: VerticalLayout { alignment: center; Tab { tab: tab; pane: pane.id; focused: pane.focused; index: at; count: pane.tabs.length; } }
+            }
+        }
+        VerticalLayout {
+            padding-left: 6px;
+            alignment: center;
+            IconButton { size: 24px; icon-size: 15px; icon: Icons.add; label: "Open a tab"; clicked => { NewTab.pane = pane.id; App.show(Over.add-tab, { x: self.absolute-position.x, y: self.absolute-position.y + 30px }); } }
+        }
+        Rectangle { horizontal-stretch: 1; min-width: 16px; }
+        HorizontalLayout {
+            spacing: 4px;
+            // A narrow pane keeps its room for the tabs, which can be dragged to split it.
+            if root.width > 400px: VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.split-right; label: "Split right"; clicked => { Work.split(pane.id, false); } } }
+            if root.width > 400px: VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.split-down; label: "Split down"; clicked => { Work.split(pane.id, true); } } }
+            if pane.corner: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 15px; icon: Icons.panel-bottom; label: Work.terminal ? "Hide terminal" : "Show terminal"; tint: Work.terminal ? Theme.text : Theme.faint; clicked => { Terminals.toggle(!Work.terminal); } } }
+            if pane.corner && !Work.panel: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 15px; icon: Icons.panel-right; label: "Show panel"; clicked => { Work.panel = true; } } }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+}
+
+/// Used of the model's context, as a ring.
+component Meter inherits Rectangle {
+    in property <float> share;
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 14px;
+        height: 14px;
+        viewbox-width: 14;
+        viewbox-height: 14;
+        stroke: Theme.edge-strong;
+        stroke-width: 1.6px;
+        MoveTo { x: 7; y: 0.8; }
+        ArcTo { x: 7; y: 13.2; radius-x: 6.2; radius-y: 6.2; sweep: true; }
+        ArcTo { x: 7; y: 0.8; radius-x: 6.2; radius-y: 6.2; sweep: true; }
+    }
+    if root.share > 0.005: Path {
+        property <angle> turn: 360deg * clamp(root.share, 0.0, 0.999);
+        width: 14px;
+        height: 14px;
+        viewbox-width: 14;
+        viewbox-height: 14;
+        stroke: Theme.muted;
+        stroke-width: 1.6px;
+        MoveTo { x: 7; y: 0.8; }
+        ArcTo { x: 7 + 6.2 * sin(parent.turn); y: 7 - 6.2 * cos(parent.turn); radius-x: 6.2; radius-y: 6.2; sweep: true; large-arc: parent.turn > 180deg; }
+    }
+}
+
+/// One numbered answer.
+component Option inherits Rectangle {
+    in property <Answer> answer;
+    in property <int> at;
+    callback clicked();
+    height: lines.preferred-height;
+    border-radius: Theme.round;
+    background: answer.chosen ? Theme.selected : (touch.has-hover ? Theme.hover : transparent);
+    accessible-role: button;
+    accessible-label: answer.label;
+    accessible-checkable: true;
+    accessible-checked: answer.chosen;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    lines := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 12px;
+        VerticalLayout {
+            width: 12px;
+            alignment: start;
+            if answer.chosen: Rectangle { height: 20px; Icon { source: Icons.check; size: 12px; tint: Theme.text; } }
+            if !answer.chosen: Text { height: 20px; text: root.at + 1; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; horizontal-alignment: center; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text { text: answer.label; color: Theme.text; font-size: Theme.body; wrap: word-wrap; }
+            if answer.note != "": Text { text: answer.note; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+        }
+    }
+}
+
+/// What the agent waits for: your yes, or your choice.
+component Question inherits Rectangle {
+    in property <Asked> asked;
+    in property <string> pane;
+    property <bool> open;
+    property <bool> denying;
+    Glass { }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        Text { text: asked.title; color: Theme.text; font-size: Theme.body; font-weight: 500; wrap: word-wrap; }
+        if asked.line != "": more := TouchArea {
+            height: 18px;
+            enabled: asked.more;
+            accessible-role: button;
+            accessible-label: asked.line;
+            accessible-expanded: root.open;
+            accessible-action-default => { root.open = !root.open; }
+            clicked => { root.open = !root.open; }
+            HorizontalLayout {
+                spacing: 8px;
+                if asked.more: VerticalLayout { alignment: center; Icon { source: root.open ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; } }
+                Text { text: asked.line; color: more.has-hover && asked.more ? Theme.text : Theme.muted; font-family: Theme.mono; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            }
+        }
+        if root.open: Rectangle {
+            height: min(208px, whole.preferred-height + 16px);
+            border-radius: Theme.large;
+            border-width: 1px;
+            border-color: Theme.edge;
+            clip: true;
+            Flickable {
+                content-width: max(self.width, whole.preferred-width + 24px);
+                content-height: whole.preferred-height + 16px;
+                whole := StyledText { x: 12px; y: 8px; text: asked.detail; default-color: Theme.text; default-font-family: Theme.mono; default-font-size: Theme.label; }
+            }
+        }
+        if asked.options.length > 0: VerticalLayout {
+            padding-left: -10px;
+            padding-right: -10px;
+            for option[at] in asked.options: Option { answer: option; at: at; clicked => { Work.answer(root.pane, asked.id, at); } }
+        }
+        if asked.hint != "": HorizontalLayout {
+            spacing: 6px;
+            words := Field { placeholder: asked.hint; horizontal-stretch: 1; accepted => { if (words.text != "") { Work.say(root.pane, asked.id, words.text); } } }
+            if words.text != "" && !asked.many: VerticalLayout { alignment: center; Button { tall: 28px; primary: true; text: "Send"; clicked => { Work.say(root.pane, asked.id, words.text); } } }
+            if asked.many: VerticalLayout { alignment: center; Button { tall: 28px; primary: true; text: "Continue"; clicked => { Work.say(root.pane, asked.id, words.text); } } }
+        }
+        if asked.many && asked.hint == "": HorizontalLayout { alignment: start; Button { tall: 28px; primary: true; text: "Continue"; clicked => { Work.say(root.pane, asked.id, ""); } } }
+        if asked.approve && !root.denying: HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            Button { tall: 28px; primary: true; text: "Allow"; clicked => { Work.answer(root.pane, asked.id, -2); } }
+            if asked.edit: Button { tall: 28px; text: "Allow every edit in this thread"; clicked => { Work.answer(root.pane, asked.id, -4); } }
+            if asked.always != "": Button { tall: 28px; text: "Always allow " + asked.always; clicked => { Work.answer(root.pane, asked.id, -3); } }
+            Button { tall: 28px; text: "Deny"; clicked => { root.denying = true; } }
+        }
+        if asked.approve && root.denying: HorizontalLayout {
+            spacing: 6px;
+            instead := Field { init => { self.take-keyboard(); } placeholder: "What should it do instead? (optional)"; horizontal-stretch: 1; escaped => { root.denying = false; } accepted => { Work.answer(root.pane, asked.id, -1); if (instead.text != "") { Work.send(root.pane, instead.text); } } }
+            VerticalLayout { alignment: center; Button { tall: 28px; text: "Back"; clicked => { root.denying = false; } } }
+            VerticalLayout { alignment: center; Button { tall: 28px; primary: true; text: "Deny"; clicked => { instead.accepted(); } } }
+        }
+    }
+}
+
+/// A usage limit stopped the thread: when it lifts, and what you can do.
+component LimitCard inherits Rectangle {
+    in property <Pane> pane;
+    // Beside each other they need this much room.
+    property <bool> narrow: self.width < 470px || pane.accounts.length > 1;
+    vertical-stretch: 0;
+    Glass { around: 16px; }
+    Icon { x: 14px; y: 13px; source: pane.limit-lifted ? Icons.check : Icons.clock; size: 14px; tint: pane.limit-lifted ? Theme.text : Theme.caution; }
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 12px;
+        // The icon isn't in a row with the words: they would ask for the height of a much narrower box.
+        VerticalLayout { padding-left: 24px; Text { text: pane.limit-text; color: Theme.text; font-size: Theme.body; wrap: word-wrap; } }
+        if pane.limit-lifted: HorizontalLayout { alignment: start; Button { tall: 28px; primary: true; text: "Continue"; clicked => { Work.after-limit(pane.id, "go"); } } }
+        if !pane.limit-lifted && root.narrow: VerticalLayout {
+            spacing: 6px;
+            for account in pane.accounts: Button { tall: 28px; primary: true; text: "Switch to " + account.name; clicked => { Work.after-limit(pane.id, account.id); } }
+            if pane.limit-known: Button { tall: 28px; primary: true; text: "Send when it resets"; clicked => { Work.after-limit(pane.id, "reset"); } }
+            Button { tall: 28px; text: "Use another model"; clicked => { Work.after-limit(pane.id, "again"); } }
+            Button { tall: 28px; text: "Send later"; clicked => { Work.list-menu("later", pane.id); App.show(Over.work-above, { x: self.absolute-position.x - 80px, y: self.absolute-position.y - 8px }); } }
+        }
+        if !pane.limit-lifted && !root.narrow: HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            for account in pane.accounts: Button { tall: 28px; primary: true; text: "Switch to " + account.name; clicked => { Work.after-limit(pane.id, account.id); } }
+            if pane.limit-known: Button { tall: 28px; primary: true; text: "Send when it resets"; clicked => { Work.after-limit(pane.id, "reset"); } }
+            Button { tall: 28px; text: "Use another model"; clicked => { Work.after-limit(pane.id, "again"); } }
+            Button { tall: 28px; text: "Send later"; clicked => { Work.list-menu("later", pane.id); App.show(Over.work-above, { x: self.absolute-position.x - 80px, y: self.absolute-position.y - 8px }); } }
+        }
+    }
+}
+component Note inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> action;
+    in property <string> about;
+    callback act();
+    height: 24px;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; Icon { source: root.icon; size: 12px; } }
+        Text { text: root.text; color: Theme.muted; font-size: Theme.caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        if root.action != "": press := TouchArea {
+            width: label.preferred-width + 16px;
+            accessible-role: button;
+            accessible-label: root.action;
+            accessible-description: root.about;
+            accessible-action-default => { root.act(); }
+            clicked => { root.act(); }
+            Rectangle { border-radius: Theme.medium; background: press.has-hover ? Theme.hover : transparent; }
+            label := Text { text: root.action; color: press.has-hover ? Theme.text : Theme.muted; font-size: Theme.caption; font-weight: 500; vertical-alignment: center; }
+        }
+        @children
+    }
+}
+
+/// What it has done, what it is on and what is left, while it works.
+component PlanCard inherits Rectangle {
+    in property <Pane> pane;
+    property <bool> open: Work.plan-open;
+    property <int> count: pane.plan.length;
+    property <bool> all: pane.plan-done == count;
+    property <length> tall: min(root.count, 5) * 26px;
+    Glass { }
+    VerticalLayout {
+        head := TouchArea {
+            height: 38px;
+            accessible-role: button;
+            accessible-label: "To-do, " + pane.plan-count;
+            accessible-expanded: root.open;
+            accessible-action-default => { Work.plan-open = !root.open; }
+            clicked => { Work.plan-open = !root.open; }
+            HorizontalLayout {
+                padding-left: 15px;
+                padding-right: 11px;
+                spacing: 9px;
+                VerticalLayout {
+                    alignment: center;
+                    if pane.busy && !root.all: Spinner { size: 14px; tint: Theme.live; }
+                    if !pane.busy || root.all: Icon { source: root.all ? Icons.good : Icons.steps; size: 14px; tint: root.all ? Theme.success : Theme.muted; }
+                }
+                Text { text: root.open || root.all ? "To-do" : pane.plan-now; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                Text { text: pane.plan-count; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Icon { source: root.open ? Icons.down : Icons.up; size: 13px; tint: Theme.faint; } }
+            }
+        }
+        // How far it is.
+        HorizontalLayout {
+            padding-left: 15px;
+            padding-right: 15px;
+            Rectangle {
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.hover;
+                Rectangle { x: 0; width: root.count > 0 ? parent.width * pane.plan-done / root.count : 0px; border-radius: 1px; background: root.all ? Theme.success : Theme.live; animate width { duration: Theme.slow; easing: ease-out; } }
+            }
+        }
+        Rectangle {
+            height: root.open ? root.tall + 14px : 0px;
+            clip: true;
+            animate height { duration: Theme.quick; easing: ease-out; }
+            list := Flickable {
+                y: 7px;
+                height: root.tall;
+                // The step it is on stays in sight.
+                property <length> spot: -26px * max(0, min(pane.plan-at - 2, root.count - 5));
+                content-height: root.count * 26px;
+                content-y: self.spot;
+                changed spot => { self.content-y = self.spot; }
+                mouse-drag-pan-enabled: false;
+                for todo[at] in pane.plan: HorizontalLayout {
+                    x: 15px;
+                    y: at * 26px;
+                    width: list.width - 30px;
+                    height: 26px;
+                    spacing: 9px;
+                    VerticalLayout { alignment: center; TodoMark { state: todo.state; active: pane.busy; } }
+                    Text { text: todo.title; font-size: Theme.body; color: todo.state == 1 ? Theme.text : (todo.state == 0 ? Theme.muted : Theme.faint); vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                }
+            }
+        }
+    }
+}
+
+component BarItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> opens;
+    callback clicked(at: Point);
+    height: 28px;
+    max-width: 220px;
+    border-radius: Theme.round;
+    background: touch.has-hover && touch.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(touch.absolute-position); }
+    touch := TouchArea { clicked => { root.clicked(self.absolute-position); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; Icon { source: root.icon; size: 13px; tint: touch.has-hover ? Theme.text : Theme.muted; } }
+        Text { text: root.text; color: touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+        if root.opens: VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; tint: Theme.muted; } }
+    }
+}
+
+component WorkComposer inherits Rectangle {
+    in property <Pane> pane;
+    in property <bool> fresh;
+    property <string> taken: pane.chat + " " + pane.draft-at;
+    property <bool> can-send: input.text != "" || pane.files.length + pane.notes.length + pane.chips.length > 0;
+    property <Placed> lined;
+    property <bool> linked: Links.any(input.text) && input.preedit-text == "";
+    property <Point> cursor;
+    property <bool> talking: Speech.owner == pane.id && Speech.talk != Talk.idle;
+    property <bool> trouble: Speech.owner == pane.id && Speech.problem != "";
+    property <int> news: Speech.news;
+    // New words, and maybe the message goes out with them.
+    changed news => {
+        if (Speech.owner == pane.id) {
+            root.take(Speech.write(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset));
+            if (Speech.sends && Speech.talk == Talk.idle) { root.send(); }
+        }
+    }
+    function dictate() { Speech.toggle(pane.id, input.anchor-position-byte-offset, input.cursor-position-byte-offset); input.focus(); }
+    function take(new: Placed) {
+        if (new.text != input.text) { input.text = new.text; input.set-selection-offsets(new.anchor, new.cursor); Work.typed(pane.id, new.text); }
+    }
+    property <int> asked-to-talk: Speech.asked;
+    changed asked-to-talk => { if (pane.focused) { root.dictate(); } }
+    property <bool> choosing: Pick.owner == pane.id;
+    property <length> chips-tall: pane.chips.length + pane.notes.length > 0 ? 32px : 0px;
+    property <length> files-tall: pane.files.length > 0 ? 62px : 0px;
+    property <length> top: 15px + chips-tall + files-tall + (trouble ? 24px : 0px);
+    /// Words to begin with.
+    public function put(text: string) { root.take({ text: text, anchor: 9999999, cursor: 9999999 }); input.focus(); }
+    function look() { Pick.look(pane.id, input.text, input.anchor-position-byte-offset == input.cursor-position-byte-offset ? input.cursor-position-byte-offset : -1); }
+    /// Chooses from the list above.
+    function choose(at: int) { root.take(Pick.choose(pane.id, input.text, at)); input.focus(); }
+    function stash() { if (input.text != "") { Pick.stash(input.text); root.take({ text: "", anchor: 0, cursor: 0 }); } }
+    property <int> put-aside: Pick.put-aside;
+    changed put-aside => { if (pane.focused && input.has-focus) { root.stash(); } }
+    property <int> commands: Pick.asked;
+    // Commands go at the start; what is written already stays.
+    changed commands => {
+        if (pane.focused) {
+            root.take({ text: input.text != "" ? "/ " + input.text : "/", anchor: 1, cursor: 1 });
+            input.focus();
+            root.look();
+        }
+    }
+    function write() { input.text = Work.words(pane.id); input.set-selection-offsets(9999999, 9999999); if (pane.focused) { input.focus(); } }
+    changed taken => { root.write(); }
+    init => { root.write(); }
+    function send() {
+        if (root.talking) { Speech.send(); return; }
+        if (!root.can-send) { return; }
+        Work.send(pane.id, input.text);
+        input.text = "";
+        Work.sent-from = pane.id;
+        Work.sent += 1;
+    }
+    function menu(name: string, at: Point) { Work.list-menu(name, pane.id); App.show(Over.work-above, at); }
+    height: top + area.height + 54px;
+    Shell { lit: input.has-focus; pressed => { input.focus(); } }
+    area := Flickable {
+        x: 20px;
+        y: root.top;
+        width: parent.width - 40px;
+        height: clamp(input.preferred-height, root.fresh ? 58px : 24px, 260px);
+        content-height: max(self.height, input.preferred-height);
+        mouse-drag-pan-enabled: false;
+        if root.linked: Linked { width: 100%; height: input.height; text: input.text; typing: input.has-focus; cursor: root.cursor; }
+        input := TextInput {
+            width: 100%;
+            height: max(area.height, self.preferred-height);
+            single-line: false;
+            wrap: word-wrap;
+            color: root.linked ? transparent : Theme.text;
+            font-size: Theme.lead;
+            font-family: Theme.reading;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            accessible-role: text-input;
+            accessible-label: "Message";
+            accessible-value: self.text;
+            edited => { Work.typed(pane.id, self.text); Speech.edited(pane.id, self.text); root.look(); }
+            changed has-focus => { if (self.has-focus) { Work.focus-pane(pane.id); } }
+            cursor-position-changed(at) => {
+                root.cursor = at;
+                if (at.y + area.content-y < 0) { area.content-y = -at.y; }
+                if (at.y + 24px + area.content-y > area.height) { area.content-y = area.height - at.y - 24px; }
+                if (self.has-focus) { root.look(); }
+            }
+            key-pressed(event) => {
+                if (root.choosing) {
+                    if (event.text == Key.DownArrow) { Pick.step(1); return accept; }
+                    if (event.text == Key.UpArrow) { Pick.step(-1); return accept; }
+                    if (event.text == Key.Return || event.text == Key.Tab) { root.choose(Pick.active); return accept; }
+                    if (event.text == Key.Escape) { root.take(Pick.shut(self.text, self.cursor-position-byte-offset)); return accept; }
+                }
+                if (event.text == Key.Backspace && pane.chips.length > 0 && self.cursor-position-byte-offset == 0 && self.anchor-position-byte-offset == 0) { Pick.unchip(pane.id); return accept; }
+                if (event.text == "s" && event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
+                    root.stash();
+                    return accept;
+                }
+                if (event.text == Key.Backtab) { Work.next-mode(pane.id); return accept; }
+                if (event.text == Key.Return && !event.modifiers.shift && !event.modifiers.alt && (pane.enter-sends || event.modifiers.control)) { root.send(); return accept; }
+                if (event.text == "v" && event.modifiers.control && !event.modifiers.alt && App.paste()) { return accept; }
+                if (event.text == Key.Escape && root.talking) { root.dictate(); return accept; }
+                if (event.text == Key.Escape && pane.busy) { Work.stop(pane.id); return accept; }
+                if (event.text == Key.Return && !event.modifiers.control && !event.modifiers.alt) {
+                    root.lined = Pick.new-line(self.text, self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+                    if (root.lined.anchor >= 0) { root.take(root.lined); return accept; }
+                }
+                reject
+            }
+        }
+    }
+    Rectangle {
+        x: area.x;
+        y: area.y;
+        width: area.width;
+        height: area.height;
+        WordsMenu {
+            selected: input.has-selection;
+            cut => { input.focus(); input.cut(); }
+            copy => { input.copy(); }
+            paste => { input.focus(); if (!App.paste()) { input.paste(); } }
+            select-all => { input.focus(); input.select-all(); }
+        }
+    }
+    if input.text == "" && input.preedit-text == "": Text {
+        x: 20px;
+        y: root.top;
+        width: parent.width - 40px;
+        overflow: elide;
+        text: pane.busy ? "Type to queue the next message" : (root.fresh ? "Ask anything, @ to mention files, / for commands" : "Ask for a change, @ to mention files, / for commands");
+        color: Theme.faint;
+        font-size: Theme.lead;
+        font-family: Theme.reading;
+    }
+    if root.trouble: SpeechProblem { x: 20px; y: root.top - 26px; width: parent.width - 40px; height: 20px; }
+    if root.choosing: Picker {
+        x: 0;
+        y: -self.height - 8px;
+        most: root.width;
+        chosen(at) => { root.choose(at); }
+    }
+    if root.chips-tall > 0: HorizontalLayout {
+        x: 14px;
+        y: 14px;
+        height: 24px;
+        spacing: 6px;
+        alignment: start;
+        for chip in pane.chips: TokenChip { chip: chip; removed => { Pick.unchip(pane.id); } }
+        for note in pane.notes: Rectangle {
+            border-radius: Theme.medium;
+            background: Theme.selected;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 6px;
+                VerticalLayout { alignment: center; Icon { source: Icons.note; size: 12px; tint: Theme.muted; } }
+                Text { text: note.title; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; max-width: 220px; }
+                VerticalLayout { alignment: center; IconButton { size: 16px; icon-size: 11px; icon: Icons.close; label: "Remove this note"; clicked => { Work.drop-note(note.id); } } }
+            }
+        }
+    }
+    if pane.files.length > 0: HorizontalLayout {
+        x: 14px;
+        y: 14px + root.chips-tall;
+        height: 52px;
+        spacing: 8px;
+        alignment: start;
+        for file[at] in pane.files: FileCard { name: file; look: pane.looks[at]; removed => { Work.detach(pane.id, at); } }
+    }
+    if root.talking: TalkBar { x: 14px; y: parent.height - 41px; width: parent.width - 26px; height: 30px; stop => { root.dictate(); } send => { root.send(); } }
+    HorizontalLayout {
+        visible: !root.talking;
+        x: 11px;
+        y: parent.height - 42px;
+        width: parent.width - 21px;
+        height: 32px;
+        spacing: 3px;
+        VerticalLayout { alignment: center; Plus { clicked => { root.menu("add", { x: self.absolute-position.x, y: self.absolute-position.y - 8px }); } } }
+        VerticalLayout {
+            alignment: center;
+            model := Pill {
+                property <int> asked: Work.ask-model;
+                changed asked => { if (pane.focused) { self.clicked(); } }
+                label: "Model: " + pane.model + " " + pane.effort;
+                tip: "Model and reasoning"; tip-keys: Theme.overlay ? "⌘⇧M" : "Ctrl+Shift+M";
+                logo: pane.logo;
+                strong: true;
+                opens: root.width > 416px;
+                most: root.width > 560px ? 180px : 104px;
+                text: root.width > 288px ? (pane.model != "" ? pane.model : "Choose a model") : "";
+                note: root.width > 480px ? pane.effort : "";
+                clicked => { Work.menu-for = pane.id; App.show(Over.work-models, { x: self.absolute-position.x + 580px, y: self.absolute-position.y }); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Pill {
+                icon: pane.mode == "plan" ? Icons.steps : pane.mode == "full_access" ? Icons.bolt : pane.mode == "auto_edits" ? Icons.edit : pane.mode == "auto" ? Icons.usage : Icons.locked;
+                label: "Permissions: " + pane.mode-name;
+                tip: "What it may do without asking"; tip-keys: "⇧⇥";
+                text: root.width > 520px ? pane.mode-name : "";
+                opens: root.width > 520px;
+                clicked => { root.menu("mode", { x: self.absolute-position.x, y: self.absolute-position.y - 8px }); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+        if pane.context != "": VerticalLayout {
+            alignment: center;
+            fill := Press {
+                label: "Context used: " + pane.context; tip: "Context used"; tip-keys: pane.context; height: 30px; around: 15px;
+                clicked => { root.menu("context", { x: self.absolute-position.x - 100px, y: self.absolute-position.y - 8px }); }
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px; spacing: 7px;
+                    if root.width > 440px: Text { text: pane.context; color: fill.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                    VerticalLayout { alignment: center; Meter { share: pane.context-share; } }
+                }
+            }
+        }
+        if root.width > 288px: VerticalLayout { alignment: center; DictateButton { size: 30px; icon-size: 15px; around: 15px; clicked => { root.dictate(); } } }
+        Rectangle { width: 3px; }
+        if pane.busy && root.can-send: VerticalLayout { alignment: center; Send { label: "Queue message"; ready: true; clicked => { root.send(); } } }
+        VerticalLayout { alignment: center; Send { busy: pane.busy; ready: root.can-send; clicked => { if (pane.busy) { Work.stop(pane.id); } else { root.send(); } } } }
+    }
+}
+
+/// One for each thing you asked, at the edge of a thread: shows it, and goes there.
+component AskedMark inherits Rectangle {
+    in property <string> text;
+    in property <bool> here;
+    callback clicked();
+    width: 24px;
+    height: 12px;
+    accessible-role: button;
+    accessible-label: "Go to: " + text;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Rectangle { x: 7px; width: touch.has-hover ? 14px : root.here ? 12px : 8px; height: 2px; border-radius: 1px; background: touch.has-hover || root.here ? Theme.text : Theme.edge-strong; animate width { duration: Theme.quick; } }
+    if touch.has-hover: Rectangle {
+        x: 28px;
+        width: min(300px, words.preferred-width + 20px);
+        height: 28px;
+        border-radius: Theme.round;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        background: Theme.popover;
+        words := Text { x: 10px; width: parent.width - 20px; height: 100%; text: root.text; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+    }
+}
+
+/// The messages, staying at the newest until you scroll up.
+component Conversation inherits Rectangle {
+    in property <Pane> pane;
+    in property <length> column;
+    /// How much of it the message box and what stands above that cover.
+    in property <length> under;
+    /// From where in that the words fade.
+    in property <length> veiled;
+    property <bool> follow: true;
+    property <length> grown-from;
+    property <length> was-wide;
+    property <length> was-end;
+    property <bool> adding;
+    property <string> chat: pane.chat;
+    property <length> end: min(0px, thread.height - thread.content-height);
+    property <int> sent: Work.sent;
+    /// The newest words are in view.
+    property <bool> at-end: root.follow || thread.content-y <= root.end + 40px;
+    /// The message at the top of what you see.
+    property <int> here;
+    property <int> going-to;
+    property <int> goes;
+    changed chat => { root.follow = true; root.here = 0; thread.content-y = root.end; }
+    changed sent => { if (Work.sent-from == pane.id) { root.follow = true; thread.content-y = root.end; } }
+    changed end => {
+        if (root.follow) { thread.content-y = root.end; }
+        else if (root.adding) { root.adding = false; thread.content-y = root.end + root.grown-from; }
+        // The lines broke anew: about the same words stay in view.
+        else if (root.column != root.was-wide && root.was-end < 0px) { thread.content-y = clamp(thread.content-y * (root.end / root.was-end), root.end, 0px); }
+        root.was-wide = root.column;
+        root.was-end = root.end;
+    }
+    vertical-stretch: 1;
+    clip: true;
+    thread := Flickable {
+        content-width: self.width;
+        content-height: max(self.height, turns.preferred-height);
+        mouse-drag-pan-enabled: false;
+        flicked => { root.follow = self.content-y <= root.end + 40px; }
+        turns := VerticalLayout {
+            x: (root.width - root.column) / 2;
+            width: root.column;
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 24px;
+            padding-bottom: root.under + 28px;
+            spacing: 4px;
+            alignment: start;
+            if pane.earlier: HorizontalLayout {
+                alignment: center;
+                padding-bottom: 12px;
+                Button { text: "Show earlier messages"; clicked => { root.follow = false; root.grown-from = thread.content-y - root.end; root.adding = true; Work.earlier(pane.id); } }
+            }
+            for turn[at] in pane.turns: WorkTurnView {
+                turn: turn;
+                chat: pane.chat;
+                busy: pane.busy;
+                last: at == pane.turns.length - 1 && pane.live.length == 0;
+                property <bool> passed: self.y + thread.content-y <= thread.height / 3;
+                changed passed => { root.here = self.passed ? max(root.here, at) : min(root.here, at - 1); }
+                init => { if (self.passed) { root.here = max(root.here, at); } }
+                property <int> goes: root.goes;
+                changed goes => { if (root.going-to == at) { thread.content-y = max(root.end, 20px - self.y); root.follow = thread.content-y <= root.end + 40px; } }
+            }
+            for turn in pane.live: WorkTurnView { turn: turn; chat: pane.chat; busy: true; }
+            if pane.problem != "": Text { text: pane.problem; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; }
+        }
+    }
+    if pane.turns.length == 0 && pane.live.length == 0: HorizontalLayout {
+        height: parent.height - root.under;
+        y: 0;
+        alignment: center;
+        spacing: 9px;
+        if pane.loading: VerticalLayout { alignment: center; Spinner { size: 16px; } }
+        if !pane.loading: Text { text: "Nothing here yet"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+    }
+    Veil { y: root.height - root.under + root.veiled; height: root.under - root.veiled; }
+    // Short threads need no map.
+    if Work.navigator && pane.turns.length > 5: map := VerticalLayout {
+        x: 0;
+        y: max(12px, (root.height - root.under - self.preferred-height) / 2);
+        width: 24px;
+        for turn[at] in pane.turns: Rectangle {
+            height: turn.yours ? 12px : 0px;
+            if turn.yours: AskedMark { text: turn.text; here: root.at-end ? at >= pane.turns.length - 2 : root.here == at || root.here == at + 1; clicked => { root.going-to = at; root.goes += 1; } }
+        }
+    }
+    if !root.follow && thread.content-y > root.end + 40px: ToEnd { x: (parent.width - self.width) / 2; y: root.height - root.under - self.height - 10px; clicked => { root.follow = true; thread.content-y = root.end; } }
+}
+
+/// Everything along the bottom of a thread, from the agent's questions to the message box.
+component Dock inherits Rectangle {
+    in property <Pane> pane;
+    /// Where the message box has its middle, from the top.
+    out property <length> box: composer.y + composer.height * 0.4;
+    height: all.preferred-height;
+    all := VerticalLayout {
+        padding-bottom: 8px;
+        spacing: 8px;
+        for asked in pane.asked: Question { asked: asked; pane: pane.id; }
+        if pane.plan.length > 0: PlanCard { pane: pane; }
+        for pull in pane.pulls: PullCard { pull: pull; pane: pane.id; busy: pane.busy; }
+        if pane.limit: LimitCard { pane: pane; }
+        if pane.scheduled.length + pane.joining.length + pane.queued.length > 0: Rectangle {
+            Glass { around: 16px; }
+            VerticalLayout {
+                padding: 5px;
+                spacing: 2px;
+                for one in pane.scheduled: Note {
+                    icon: Icons.clock;
+                    text: one.when + " " + one.said;
+                    action: "Send now";
+                    act => { Work.send-later(one.id, true); }
+                    VerticalLayout { alignment: center; IconButton { size: 20px; icon-size: 12px; icon: Icons.close; label: "Cancel scheduled prompt"; clicked => { Work.send-later(one.id, false); } } }
+                }
+                for one in pane.joining: Note { icon: Icons.spinner; text: "Joining at the next step   " + (one != "" ? one : "(notes)"); }
+                if pane.queued.length > 0: Note {
+                    icon: Icons.clock;
+                    text: (pane.queued.length == 1 ? "1 message queued" : pane.queued.length + " messages queued") + (pane.busy ? ", sends when Kode finishes" : ", waits for you");
+                    action: "Send now";
+                    about: pane.busy ? "Add this to the work that's running, without stopping it" : "Send this and go on";
+                    act => { Work.send-now(pane.id); }
+                }
+                for message[at] in pane.queued: Rectangle {
+                    height: 30px;
+                    border-radius: 11px;
+                    background: Theme.hover;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 5px;
+                        spacing: 8px;
+                        Text { text: message; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                        VerticalLayout { alignment: center; IconButton { size: 20px; icon-size: 12px; icon: Icons.close; label: "Remove from the queue"; clicked => { Work.unqueue(pane.id, at); } } }
+                    }
+                }
+            }
+        }
+        composer := WorkComposer { pane: pane; }
+        HorizontalLayout {
+            height: 24px;
+            padding-top: -3px;
+            padding-left: 8px;
+            spacing: 4px;
+            alignment: start;
+            BarItem { icon: Icons.system; text: Work.computer; }
+            if pane.project != "": BarItem { icon: pane.worktree ? Icons.worktree : Icons.folder; text: pane.project; clicked => { Work.open-panel(PanelTab.files); } }
+            if pane.branch != "": BarItem { icon: Icons.branch; text: pane.branch; opens: true; clicked(at) => { Work.list-menu("branch", pane.folder); App.show(Over.work-above, { x: at.x, y: at.y - 6px }); } }
+            if Work.stashed > 0 && root.width > 440px: BarItem { icon: Icons.archive; text: Work.stashed == 1 ? "1 draft put aside" : Work.stashed + " drafts put aside"; clicked(at) => { Work.list-menu("stashed", pane.id); App.show(Over.work-above, { x: at.x, y: at.y - 6px }); } }
+        }
+    }
+}
+
+component PaneView inherits Rectangle {
+    in property <Pane> pane;
+    property <bool> fresh: pane.kind == TabKind.draft && pane.live.length == 0 && pane.turns.length == 0;
+    property <bool> file: (pane.kind == TabKind.file || pane.kind == TabKind.diff) && pane.view >= 0;
+    property <bool> talk: !root.fresh && pane.kind != TabKind.file && pane.kind != TabKind.diff && pane.kind != TabKind.terminal && pane.kind != TabKind.browser && pane.kind != TabKind.design && pane.kind != TabKind.phone;
+    property <length> column: min(768px, root.width - 48px);
+    clip: true;
+    TouchArea { clicked => { Work.focus-pane(pane.id); } }
+    VerticalLayout {
+        Tabs { pane: pane; }
+        if pane.kind == TabKind.browser && pane.page >= 0: PageArea { vertical-stretch: 1; page: Web.pages[pane.page]; }
+        if pane.kind == TabKind.design: DesignView { vertical-stretch: 1; }
+        if pane.kind == TabKind.phone && pane.phone >= 0: PhoneArea { vertical-stretch: 1; view: Phones.views[pane.phone]; }
+        if pane.kind == TabKind.terminal && pane.term >= 0: TermPane { vertical-stretch: 1; view: Terminals.views[pane.term]; }
+        if root.file: FileArea { vertical-stretch: 1; view: Files.views[pane.view]; }
+        if root.fresh: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            padding-bottom: 64px;
+            FlexboxLayout {
+                alignment: center;
+                spacing: 6px;
+                Text { text: pane.project != "" ? "What should we build in" : "What should we work on?"; color: Theme.text; font-size: 24px; font-family: Theme.title; letter-spacing: -0.6px; }
+                if pane.project != "": where := TouchArea {
+                    width: place.preferred-width;
+                    height: place.preferred-height;
+                    accessible-role: button;
+                    accessible-label: "Choose another project";
+                    accessible-action-default => { self.clicked(); }
+                    clicked => { Work.list-menu("project", pane.id); App.show(Over.work, { x: self.absolute-position.x, y: self.absolute-position.y + 36px }); }
+                    place := HorizontalLayout {
+                        spacing: 3px;
+                        Text { text: pane.project; color: Theme.text; font-size: 24px; font-family: Theme.title; font-weight: 600; letter-spacing: -0.4px; }
+                        Text { text: "?"; color: Theme.text; font-size: 24px; font-family: Theme.title; }
+                        VerticalLayout { alignment: center; Icon { source: Icons.down; size: 15px; tint: where.has-hover ? Theme.text : Theme.faint; } }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 6px;
+                padding-bottom: 28px;
+                other := TouchArea {
+                    width: other-text.preferred-width;
+                    height: 20px;
+                    accessible-role: button;
+                    accessible-label: other-text.text;
+                    accessible-action-default => { self.clicked(); }
+                    clicked => { if (pane.project != "") { Work.start("-"); } else { Work.add-project(); } }
+                    other-text := Text { text: pane.project != "" ? "or start without a project" : "or open a folder to work on code"; color: other.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; }
+                }
+            }
+            HorizontalLayout { alignment: center; box := WorkComposer { width: root.column; pane: pane; fresh: true; } }
+            FlexboxLayout {
+                alignment: center;
+                padding-top: 6px;
+                spacing: 4px;
+                if pane.project != "": BarItem { icon: Icons.folder; text: pane.project; opens: true; clicked(at) => { Work.list-menu("project", pane.id); App.show(Over.work, { x: at.x, y: at.y + 32px }); } }
+                if pane.folder != "": BarItem { icon: pane.worktree ? Icons.worktree : Icons.system; text: pane.worktree ? "New worktree" : "Current checkout"; opens: true; clicked(at) => { Work.list-menu("where", pane.id); App.show(Over.work, { x: at.x, y: at.y + 32px }); } }
+                if pane.branch != "": BarItem { icon: Icons.branch; text: pane.branch; opens: true; clicked(at) => { Work.list-menu("branch", pane.folder); App.show(Over.work, { x: at.x, y: at.y + 32px }); } }
+            }
+            FlexboxLayout {
+                alignment: center;
+                padding-top: 26px;
+                spacing: 8px;
+                if pane.project != "": Idea { icon: Icons.search; text: "Explain this project"; clicked => { box.put("Read this project and explain how it is put together: what it does, its main parts, and where to start."); } }
+                if pane.project != "": Idea { icon: Icons.bug; text: "Find and fix a bug"; clicked => { box.put("Find the cause of this bug and fix it: "); } }
+                if pane.project != "": Idea { icon: Icons.good; text: "Review my changes"; clicked => { box.put("Review what I have changed and not committed yet. Say what could break, and fix what is clearly wrong."); } }
+                Idea { icon: Icons.import; text: "Import a session"; clicked => { App.over = Over.import; } }
+            }
+        }
+        if root.talk && pane.bot.id != "": BotIntro { vertical-stretch: 1; pane: pane; }
+        // The message box and its cards float over the conversation.
+        if root.talk && pane.bot.id == "": floor := Rectangle {
+            vertical-stretch: 1;
+            Conversation { pane: pane; column: root.column; under: dock.height; veiled: dock.box; }
+            dock := Dock { x: (parent.width - self.width) / 2; y: parent.height - self.height; width: root.column; pane: pane; }
+        }
+        if root.talk && pane.bot.id != "": HorizontalLayout { vertical-stretch: 0; alignment: center; Dock { width: root.column; pane: pane; } }
+    }
+}
+
+/// Says where in this pane a dragged tab would land, and shows it.
+component DropSpot inherits Rectangle {
+    in property <Pane> pane;
+    property <length> into: Drag.at.x - root.absolute-position.x;
+    property <length> down: Drag.at.y - root.absolute-position.y;
+    property <bool> inside: into >= 0 && down >= 0 && into < root.width && down < root.height;
+    property <float> across: into / max(1px, root.width);
+    property <float> deep: (down - 40px) / max(1px, root.height - 40px);
+    property <float> edge: min(min(across, 1 - across), min(deep, 1 - deep));
+    // On its row of tabs, or in the middle, it joins them. The only tab of a pane has nothing to split from.
+    property <int> side: down < 40px || edge > 0.27 || (Drag.from == pane.id && Drag.alone) ? 0 : edge == across ? 1 : edge == 1 - across ? 2 : edge == deep ? 3 : 4;
+    function say() { if (inside) { Drag.pane = pane.id; Drag.side = side; if (down >= 40px) { Drag.slot = -1; } } else if (Drag.pane == pane.id) { Drag.pane = ""; } }
+    property <bool> on-row: down < 40px;
+    init => { say(); }
+    changed inside => { say(); }
+    changed side => { say(); }
+    changed on-row => { say(); }
+    if root.inside && !root.on-row && !(root.side == 0 && Drag.from == pane.id): Rectangle {
+        property <bool> upright: root.side == 1 || root.side == 2;
+        x: (root.side == 2 ? root.width / 2 : 0px) + 5px;
+        y: 40px + (root.side == 4 ? (root.height - 40px) / 2 : 0px) + 5px;
+        width: root.width * (self.upright ? 0.5 : 1) - 10px;
+        height: (root.height - 40px) * (root.side == 3 || root.side == 4 ? 0.5 : 1) - 10px;
+        animate x, y, width, height { duration: Theme.still ? 0ms : 130ms; easing: ease-out; }
+        border-radius: Theme.large;
+        border-width: 1.5px;
+        border-color: Theme.live.with-alpha(0.75);
+        background: Theme.live.with-alpha(0.16);
+        backdrop-blur: 4px;
+        Rectangle {
+            x: 10px; y: parent.height - self.height - 10px; width: said.preferred-width + 16px; height: 24px; border-radius: 7px;
+            background: Theme.tip; border-width: 1px; border-color: Theme.edge-strong;
+            said := Text { x: 8px; height: 100%; text: root.side == 0 ? "Move here" : "New split"; color: Theme.text; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+export component WorkPage inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    min-width: 360px;
+    background: Theme.chrome;
+    Rectangle {
+        border-bottom-left-radius: 12px;
+        background: Theme.edge;
+        Rectangle { x: 1px; y: 0; width: parent.width - 1px; height: parent.height - 1px; border-bottom-left-radius: 11px; background: Theme.chrome; }
+        Rectangle { x: 1px; y: 0; width: parent.width - 1px; height: parent.height - 1px; border-bottom-left-radius: 11px; background: Theme.pane; }
+    }
+    property <length> low: Work.terminal ? max(120px, min(Terminals.height, root.height - 160px)) : 0px;
+    if Work.terminal: BottomTerminal { x: 1px; y: root.height - 1px - root.low; width: root.width - 1px; height: root.low; }
+    space := Rectangle {
+        x: 1px;
+        y: 0;
+        width: root.width - 1px;
+        height: root.height - 1px - root.low;
+        property <length> across: self.width;
+        property <length> down: self.height;
+        changed across => { Work.space(self.across, self.down); }
+        changed down => { Work.space(self.across, self.down); }
+        init => { Work.space(self.width, self.height); }
+        for pane in Work.panes: PaneView {
+            x: pane.x * space.width;
+            y: pane.y * space.height;
+            width: pane.w * space.width;
+            height: pane.h * space.height;
+            pane: pane;
+            if pane.x > 0: Rectangle {
+                x: 0;
+                width: 1px;
+                background: Theme.edge;
+                TouchArea {
+                    x: -3px;
+                    width: 7px;
+                    mouse-cursor: col-resize;
+                    moved => { Work.resize-pane(pane.id, (self.mouse-x - self.pressed-x) / space.width, 0); }
+                }
+            }
+            if pane.y > 0: Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.edge;
+                TouchArea {
+                    y: -3px;
+                    height: 7px;
+                    mouse-cursor: row-resize;
+                    moved => { Work.resize-pane(pane.id, 0, (self.mouse-y - self.pressed-y) / space.height); }
+                }
+            }
+        }
+        if Drag.tab != "": Rectangle {
+            for pane in Work.panes: DropSpot { pane: pane; x: pane.x * space.width; y: pane.y * space.height; width: pane.w * space.width; height: pane.h * space.height; }
+        }
+    }
+}

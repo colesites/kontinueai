@@ -1,0 +1,90 @@
+// A page in a tab of a pane, with its address and tools.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { Web, WebPage, WebSlot, WebServer } from "web.slint";
+import { Icon, IconButton, Button, Press, Field, Spinner } from "parts.slint";
+
+component Place inherits Press {
+    in property <string> page;
+    in property <WebServer> item;
+    in property <image> icon;
+    label: item.name + " " + item.port;
+    height: 40px;
+    clicked => { Web.go(root.page, item.port); }
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 10px; spacing: 10px;
+            VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; tint: Theme.muted; } }
+            VerticalLayout {
+                alignment: center; spacing: 1px; horizontal-stretch: 1;
+                Text { text: item.name; color: Theme.text; font-size: Theme.body; overflow: elide; min-width: 0px; }
+                if item.where != "": Text { text: item.where; color: Theme.faint; font-size: Theme.caption; overflow: elide; min-width: 0px; }
+            }
+        }
+    }
+}
+
+component Tool inherits IconButton { size: 26px; icon-size: 14px; tint: Theme.muted; tip-side: 1; }
+
+export component PageArea inherits Rectangle {
+    in property <WebPage> page;
+    function menu(name: string, at: Point) { Work.list-menu(name, page.id); App.show(Over.work-before, at); }
+    init => { Web.look(); }
+    VerticalLayout {
+        if !page.blank: Rectangle {
+            height: 40px;
+            HorizontalLayout {
+                padding-left: 6px; padding-right: 6px; spacing: 2px;
+                VerticalLayout { alignment: center; Tool { icon: Icons.back; label: "Back"; enabled: page.can-back; clicked => { Web.step(page.id, true); } } }
+                VerticalLayout { alignment: center; Tool { icon: Icons.forward; label: "Forward"; enabled: page.can-forward; clicked => { Web.step(page.id, false); } } }
+                VerticalLayout { alignment: center; Tool { icon-size: 13px; icon: page.loading ? Icons.close : Icons.reload; label: page.loading ? "Stop" : "Reload"; clicked => { if (page.loading) { Web.stop(page.id); } else { Web.reload(page.id); } } } }
+                VerticalLayout {
+                    alignment: center; horizontal-stretch: 1; padding-left: 4px; padding-right: 4px;
+                    line := Field { tall: 28px; text-size: Theme.label; placeholder: "Search or enter an address"; text: page.address; accepted => { Web.go(page.id, self.text); } escaped => { self.text = page.address; } }
+                }
+                property <string> now: page.address;
+                changed now => { if (!line.focused) { line.text = now; } }
+                VerticalLayout { alignment: center; Tool { icon: Icons.point-at; selected: page.pointing; label: "Point at something and tell the agent"; clicked => { Web.point(page.id); } } }
+                VerticalLayout { alignment: center; sizes := Tool { icon: page.wide == 0 ? Icons.devices : page.wide < 500 ? Icons.phone : page.wide < 1000 ? Icons.tablet : Icons.monitor; selected: page.wide != 0; label: "Page width"; clicked => { root.menu("web-size", { x: sizes.absolute-position.x + sizes.width, y: sizes.absolute-position.y + sizes.height + 6px }); } } }
+                VerticalLayout { alignment: center; more := Tool { icon: Icons.more; label: "More"; clicked => { root.menu("web-more", { x: more.absolute-position.x + more.width, y: more.absolute-position.y + more.height + 6px }); } } }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+            if page.loading: Rectangle { x: 0; y: parent.height - 2px; width: parent.width * 0.4; height: 2px; background: Theme.live; }
+        }
+        if page.driven != "": Rectangle {
+            height: 28px; background: Theme.hover;
+            HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 7px; VerticalLayout { alignment: center; Spinner { size: 11px; } } Text { text: page.driven; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; } }
+        }
+        if !page.blank: room := Rectangle {
+            vertical-stretch: 1;
+            background: page.wide == 0 ? Theme.pane : Theme.hover;
+            // A phone's width stands in the middle.
+            property <length> fits: page.wide == 0 ? self.width : min(self.width, page.wide * 1px);
+            if page.problem == "": WebSlot { page: page.id; stilled: page.stilled; still: page.still; x: (room.width - self.width) / 2; width: room.fits; height: room.height; }
+            if page.problem != "": VerticalLayout {
+                alignment: center; spacing: 12px; padding: 32px;
+                Text { text: page.problem; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
+                HorizontalLayout { alignment: center; Button { tall: 28px; text: "Try again"; clicked => { Web.reload(page.id); } } }
+            }
+        }
+        if page.blank: Rectangle {
+            vertical-stretch: 1;
+            Flickable {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                content-height: max(self.height, all.preferred-height); content-width: self.width; mouse-drag-pan-enabled: false;
+                all := VerticalLayout {
+                    x: (parent.width - self.width) / 2; width: min(520px, parent.width);
+                    padding: 16px; padding-top: 72px; spacing: 4px; alignment: start;
+                    first := Field { icon: Icons.web; placeholder: "Search or enter an address"; init => { self.take-keyboard(); } accepted => { Web.go(page.id, self.text); } }
+                    if Web.servers.length > 0: Text { text: "Running on this computer"; color: Theme.faint; font-size: Theme.label; height: 34px; vertical-alignment: bottom; }
+                    for one in Web.servers: Place { page: page.id; icon: Icons.server; item: one; }
+                    if Web.visited.length > 0: Text { text: "Recent"; color: Theme.faint; font-size: Theme.label; height: 34px; vertical-alignment: bottom; }
+                    for one in Web.visited: Place { page: page.id; icon: Icons.web; item: one; }
+                }
+            }
+        }
+    }
+}

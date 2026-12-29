@@ -1,0 +1,115 @@
+// Talking instead of typing, and replies read aloud. Rust does both
+// (src/ui/speech.rs).
+import { Theme, Icons, Motion } from "theme.slint";
+import { MenuKeys } from "keystate.slint";
+import { Icon, IconButton, Press, Spinner, SendButton } from "parts.slint";
+
+export enum Talk { idle, starting, listening, finishing }
+
+/// A message with the words in it, and what is selected.
+export struct Placed { text: string, anchor: int, cursor: int }
+
+export global Speech {
+    /// The composer it writes in: a pane's id, or "chat".
+    in property <string> owner;
+    in property <Talk> talk;
+    /// The words appear while you talk, not only after.
+    in property <bool> live: true;
+    in property <string> time;
+    /// How loud it was, the newest last, from 0 to 1.
+    in property <[float]> wave;
+    in property <string> problem;
+    /// Changes when there are new words, or when the message is to be sent.
+    in property <int> news;
+    in property <bool> sends;
+    /// Changes when the keyboard asks for it.
+    in property <int> asked;
+    callback toggle(owner: string, anchor: int, cursor: int);
+    /// Stops, and has the message sent once the last words are in.
+    callback send();
+    callback write(text: string, anchor: int, cursor: int) -> Placed;
+    /// The message changed in another way.
+    callback edited(owner: string, text: string);
+    callback dismiss();
+
+    /// The reply being read.
+    in property <string> reading;
+    callback read(id: string, text: string);
+}
+
+export component DictateButton inherits IconButton {
+    icon: Icons.mic;
+    icon-size: 14px;
+    tint: Theme.muted;
+    label: "Dictate";
+}
+
+/// In place of the buttons under a message while you talk: how loud you are,
+/// for how long, and the two ways to end it.
+export component TalkBar inherits Rectangle {
+    callback stop();
+    callback send();
+    property <bool> on: Speech.talk == Talk.listening;
+    accessible-role: groupbox;
+    accessible-label: on ? "Listening" : said.text;
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            width: 14px;
+            if root.on: HorizontalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.stop; opacity: Theme.still ? 1 : 0.6 + 0.4 * sin(Motion.now() / 1400 * 360deg); } }
+            if !root.on: Spinner { size: 14px; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+            if root.on: wave := Rectangle {
+                for loud[at] in Speech.wave: Rectangle {
+                    x: wave.width - (Speech.wave.length - at) * 4px;
+                    width: 2px;
+                    height: 2px + loud * 20px;
+                    border-radius: 1px;
+                    background: loud > 0.02 ? Theme.text : Theme.faint;
+                    // The oldest fade out on the left.
+                    opacity: clamp(self.x / 72px, 0, 1);
+                }
+            }
+            said := Text { visible: !root.on; x: 0; height: 100%; text: Speech.talk == Talk.starting ? "Starting the microphone" : Speech.live ? "Writing the last words" : "Writing it out"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+        }
+        if root.on && !Speech.live && root.width > 440px: Text { text: "The words appear when you stop"; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        Text { visible: root.on; text: Speech.time; color: Theme.muted; font-size: Theme.label; font-family: Theme.mono; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            halt := Press {
+                width: 28px;
+                height: 28px;
+                around: 14px;
+                label: "Stop dictation (Esc)";
+                enabled: Speech.talk != Talk.finishing;
+                clicked => { root.stop(); }
+                Rectangle { border-radius: 14px; background: Theme.stop.with-alpha(halt.hover ? 30% : 18%); opacity: halt.enabled ? 1 : 0.4; Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Theme.stop; } }
+            }
+        }
+        VerticalLayout { alignment: center; SendButton { ready: Speech.talk != Talk.finishing; clicked => { root.send(); } } }
+    }
+}
+
+/// Why it didn't work, above the message.
+export component SpeechProblem inherits HorizontalLayout {
+    spacing: 8px;
+    Text { text: Speech.problem; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+    IconButton { size: 18px; icon-size: 12px; icon: Icons.close; tint: Theme.muted; label: "Dismiss"; clicked => { Speech.dismiss(); } }
+}
+
+export component ReadButton inherits IconButton {
+    in property <string> about;
+    in property <string> text;
+    property <bool> on: Speech.reading == root.about;
+    size: 24px;
+    icon-size: root.on ? 11px : 13px;
+    icon: root.on ? Icons.stop : Icons.speak;
+    label: root.on ? "Stop reading" : "Read aloud";
+    clicked => { Speech.read(root.about, root.text); }
+}

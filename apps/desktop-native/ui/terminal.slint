@@ -1,0 +1,230 @@
+// A terminal in a tab, and the ones along the bottom of the window.
+
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { Terminals, TermView } from "termstate.slint";
+import { IconButton, Field } from "parts.slint";
+import { Slider } from "code.slint";
+
+export component TermPane inherits Rectangle {
+    in property <TermView> view;
+    property <string> id: view.id;
+    property <length> size: Terminals.size * 1px;
+    property <length> letter: max(1px, ruler.preferred-width / 20);
+    // Whole dots, or lines would blur and boxes show gaps.
+    property <length> tall: max(1px, floor(ceil(ruler.preferred-height / 1phx) * 1.25) * 1phx);
+    property <int> columns: floor((root.width - 38px) / root.letter);
+    property <int> rows: floor((root.height - 12px) / root.tall);
+    property <int> room: root.columns * 10000 + root.rows;
+    property <int> asked: Terminals.focus;
+    property <color> ground: Theme.dark ? #000000 : #ffffff;
+    property <color> mark: Theme.dark ? #ececef : #1a1a1d;
+    clip: true;
+    function fit() { if (root.columns > 1 && root.rows > 0 && root.id != "") { Terminals.fit(root.id, root.columns, root.rows, root.letter / 1phx, root.tall / 1phx); } }
+    function take() { if (Terminals.front == root.id && App.over == Over.none) { input.focus(); } }
+    init => { fit(); take(); }
+    changed room => { fit(); }
+    changed id => { fit(); take(); }
+    changed asked => { take(); }
+
+    ruler := Text { visible: false; text: "00000000000000000000"; font-family: Theme.mono; font-size: root.size; }
+
+    page := Rectangle {
+        x: 12px;
+        y: 4px;
+        width: root.width - 24px;
+        height: root.height - 12px;
+        for row[y] in root.view.rows: Rectangle {
+            x: 0;
+            y: y * root.tall;
+            height: root.tall;
+            for run in row.runs: Rectangle {
+                x: run.x * root.letter;
+                y: 0;
+                width: run.wide * root.letter;
+                height: root.tall;
+                background: run.paper;
+                Text {
+                    x: 0;
+                    y: 0;
+                    height: 100%;
+                    text: run.text;
+                    color: run.ink;
+                    opacity: run.dim ? 0.5 : 1;
+                    font-family: Theme.mono;
+                    font-size: root.size;
+                    font-weight: run.bold ? 700 : 400;
+                    font-italic: run.italic;
+                    vertical-alignment: center;
+                }
+                if run.under: Rectangle { y: parent.height - 2px; height: 1px; background: run.ink; }
+                if run.through: Rectangle { y: parent.height / 2; height: 1px; background: run.ink; }
+            }
+        }
+        for box in root.view.picked: Rectangle {
+            x: box.x * root.letter;
+            y: box.y * root.tall;
+            width: box.wide * root.letter;
+            height: root.tall;
+            background: Theme.dark ? #62aeff4d : #4a90e240;
+        }
+        if root.view.shape > 0: cursor := Rectangle {
+            property <bool> on: true;
+            property <int> place: root.view.cx + root.view.cy * 10000;
+            changed place => { cursor.on = true; }
+            x: root.view.cx * root.letter;
+            y: root.view.cy * root.tall;
+            width: root.view.cw * root.letter;
+            height: root.tall;
+            Timer { interval: 500ms; running: root.view.blinks && input.has-focus; triggered => { cursor.on = !cursor.on; } }
+            if !input.has-focus: Rectangle { border-width: 1px; border-color: root.mark; }
+            if input.has-focus && (cursor.on || !root.view.blinks): Rectangle {
+                y: root.view.shape == 2 ? parent.height - 1px : 0;
+                height: root.view.shape == 2 ? 1px : parent.height;
+                x: 0;
+                width: root.view.shape == 3 ? 1px : parent.width;
+                background: root.mark;
+                if root.view.shape == 1: Text { x: 0; y: 0; height: 100%; text: root.view.under; color: root.ground; font-family: Theme.mono; font-size: root.size; vertical-alignment: center; }
+            }
+        }
+    }
+
+    // Takes what you type, in any script, right where the cursor is.
+    input := TextInput {
+        x: page.x + root.view.cx * root.letter;
+        y: page.y + root.view.cy * root.tall;
+        width: max(2px, self.preferred-width);
+        height: root.tall;
+        color: Theme.text;
+        font-family: Theme.mono;
+        font-size: root.size;
+        text-cursor-width: 0px;
+        accessible-role: text-input;
+        accessible-label: "Terminal";
+        edited => { if (self.text != "") { Terminals.typed(root.view.id, self.text); self.text = ""; } }
+        key-pressed(event) => {
+            if (Terminals.key(root.view.id, event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta)) { return accept; }
+            reject
+        }
+        changed has-focus => { Terminals.focused(root.view.id, self.has-focus); }
+    }
+
+    touch := TouchArea {
+        x: page.x;
+        y: page.y;
+        width: page.width;
+        height: page.height;
+        mouse-cursor: text;
+        property <int> held: 3;
+        function tell(what: int, button: int, event: PointerEvent) {
+            Terminals.mouse(root.view.id, what, button, self.mouse-x / root.letter, self.mouse-y / root.tall, event.modifiers.shift, event.modifiers.alt, event.modifiers.control, event.modifiers.meta);
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                input.focus();
+                self.held = event.button == PointerEventButton.left ? 0 : event.button == PointerEventButton.middle ? 1 : 2;
+                tell(0, self.held, event);
+            }
+            if (event.kind == PointerEventKind.move) { tell(1, self.held, event); }
+            if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { tell(2, self.held, event); self.held = 3; }
+        }
+        scroll-event(event) => { Terminals.wheel(root.view.id, event.delta-y / root.tall, self.mouse-x / root.letter, self.mouse-y / root.tall); accept }
+    }
+
+    if root.view.kept > 0: Slider {
+        x: root.width - 10px;
+        width: 10px;
+        at: (root.view.kept - root.view.up) / max(1, root.view.kept);
+        share: root.view.shown / (root.view.shown + root.view.kept);
+        visible: root.view.kept > 0 && (touch.has-hover || self.active);
+        moved(to) => { Terminals.scroll-to(root.view.id, to); }
+    }
+    if root.view.problem != "": Text { x: 12px; y: 12px; width: parent.width - 24px; text: root.view.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+}
+
+export component BottomTerminal inherits Rectangle {
+    property <string> naming;
+    accessible-role: groupbox;
+    accessible-label: "Terminal";
+    clip: true;
+    Rectangle { x: 0; y: 0; height: 1px; background: Theme.edge; }
+    VerticalLayout {
+        padding-top: 1px;
+        HorizontalLayout {
+            height: 36px;
+            padding-left: 8px;
+            padding-right: 6px;
+            spacing: 4px;
+            Flickable {
+                max-width: strip.preferred-width;
+                horizontal-stretch: 1;
+                content-width: max(self.width, strip.preferred-width);
+                content-height: self.height;
+                mouse-drag-pan-enabled: false;
+                strip := HorizontalLayout {
+                    alignment: start;
+                    spacing: 2px;
+                    for tab in Terminals.tabs: VerticalLayout {
+                        alignment: center;
+                        one := Rectangle {
+                            height: 24px;
+                            max-width: 160px;
+                            border-radius: Theme.small;
+                            background: tab.active ? Theme.selected : over.has-hover || shut.hover ? Theme.hover : transparent;
+                            accessible-role: AccessibleRole.tab;
+                            accessible-label: tab.title;
+                            accessible-item-selected: tab.active;
+                            accessible-action-default => { Terminals.pick(tab.id); }
+                            over := TouchArea {
+                                clicked => { Terminals.pick(tab.id); }
+                                double-clicked => { root.naming = tab.id; }
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 24px;
+                                    if root.naming != tab.id: Text { text: tab.title; color: tab.active || over.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+                                    if root.naming == tab.id: Field {
+                                        init => { self.text = tab.title; self.take-keyboard(); }
+                                        width: 112px;
+                                        bare: true;
+                                        tall: 22px;
+                                        accepted => { Terminals.rename(tab.id, self.text); root.naming = ""; }
+                                        escaped => { root.naming = ""; }
+                                    }
+                                }
+                            }
+                            shut := IconButton {
+                                visible: tab.active || over.has-hover || self.hover;
+                                x: parent.width - 20px;
+                                y: 4px;
+                                size: 16px;
+                                icon-size: 11px;
+                                icon: Icons.close;
+                                label: "Close " + tab.title;
+                                clicked => { Terminals.close(tab.id); }
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.add; label: "New terminal"; clicked => { Terminals.add(); } } }
+            Rectangle { horizontal-stretch: 1; min-width: 8px; }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.panel-bottom-close; label: "Hide terminal"; clicked => { Terminals.toggle(false); } } }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if Terminals.bottom >= 0: TermPane { view: Terminals.views[Terminals.bottom]; }
+        }
+    }
+    grip := TouchArea {
+        x: 0;
+        y: 0;
+        height: 6px;
+        mouse-cursor: row-resize;
+        accessible-role: slider;
+        accessible-label: "Resize the terminal";
+        moved => { Terminals.height = max(120px, Terminals.height + self.pressed-y - self.mouse-y); }
+        double-clicked => { Terminals.height = 260px; Terminals.save-height(); }
+        pointer-event(event) => { if (event.kind == PointerEventKind.up) { Terminals.save-height(); } }
+    }
+}

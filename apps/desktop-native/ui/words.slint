@@ -1,0 +1,73 @@
+import { Theme } from "theme.slint";
+import { App } from "state.slint";
+import { WordsMenu } from "parts.slint";
+
+/// Words with links in them.
+export global Links {
+    pure callback any(text: string) -> bool;
+    /// The words exactly as they are, with the links as links.
+    pure callback show(text: string) -> styled-text;
+}
+
+/// Drawn under a text field in place of its own words while there is a link in
+/// them, since a field has one colour only. The field stays clear on top, and
+/// so does its cursor where that has the colour of the words.
+export component Linked inherits Rectangle {
+    in property <string> text;
+    in property <bool> typing;
+    in property <Point> cursor;
+    StyledText {
+        x: 0;
+        y: 0;
+        width: 100%;
+        text: Links.show(root.text);
+        default-color: Theme.text;
+        default-font-size: Theme.lead;
+        default-font-family: Theme.reading;
+        link-color: Theme.link;
+    }
+    if root.typing && !Theme.overlay: Rectangle { x: root.cursor.x; y: root.cursor.y; width: 1px; height: 20px; background: Theme.text; }
+}
+
+/// A message of yours: its words can be selected, and its links open.
+export component Said inherits Rectangle {
+    in property <string> text;
+    in property <string> face: Theme.reading;
+    property <bool> linked: Links.any(text);
+    property <length> tall: linked ? shown.preferred-height : plain.preferred-height;
+    preferred-height: tall;
+    height: tall;
+    WordsMenu {
+        writes: false;
+        selected: root.linked ? shown.has-selection : plain.has-selection;
+        copy => { if (root.linked) { shown.copy(); } else { plain.copy(); } }
+        select-all => { if (root.linked) { shown.select-all(); } else { plain.focus(); plain.select-all(); } }
+        shown := StyledText {
+            visible: root.linked;
+            width: 100%;
+            text: root.linked ? Links.show(root.text) : @markdown("");
+            default-color: Theme.text;
+            default-font-size: Theme.lead;
+            default-font-family: root.face;
+            link-color: Theme.link;
+            selectable: true;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            link-clicked(url) => { App.open-link(url); }
+        }
+        plain := TextInput {
+            visible: !root.linked;
+            width: 100%;
+            height: self.preferred-height;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            text: root.linked ? "" : root.text;
+            color: Theme.text;
+            font-size: Theme.lead;
+            font-family: root.face;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+        }
+    }
+}

@@ -1,0 +1,689 @@
+// The small pieces every screen is made of.
+import { Theme, Icons, Logos, Motion } from "theme.slint";
+import { App } from "state.slint";
+import { Tip } from "tip.slint";
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.muted;
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    colorize: tint;
+}
+
+/// Logos are drawn in ink, like the current app does; Claude keeps its colour.
+export component Logo inherits Image {
+    in property <string> provider;
+    in property <length> size: 14px;
+    width: size;
+    height: size;
+    source: Logos.of(provider);
+    image-fit: contain;
+    colorize: provider == "anthropic" || provider == "claude" || provider == "antigravity" ? transparent : Theme.text;
+}
+
+component Ring inherits Rectangle {
+    in property <bool> on;
+    in property <length> around: Theme.medium;
+    border-width: on ? 2px : 0px;
+    border-color: Theme.ring;
+    border-radius: around;
+}
+
+/// What every button does: keyboard, screen readers, focus ring.
+export component Press {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <length> around: Theme.medium;
+    in property <bool> checkable;
+    in property <bool> checked;
+    out property <bool> hover: touch.has-hover;
+    out property <bool> down: touch.pressed;
+    /// Says what it does when you point at it; with its keys.
+    in property <string> tip;
+    in property <string> tip-keys;
+    in property <int> tip-side;
+    callback clicked();
+    changed tip => { if (root.hover) { Tip.hide(); } }
+    changed hover => { if (root.tip == "") { return; } if (root.hover) { Tip.over(root.tip, root.tip-keys, root.absolute-position, root.width, root.height, root.tip-side); } else { Tip.out(root.tip, root.absolute-position); } }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-checkable: checkable;
+    accessible-checked: checked;
+    accessible-action-default => { root.clicked(); }
+    out property <bool> focused <=> held.has-focus;
+    /// Shows where the keyboard is by itself.
+    in property <bool> lights;
+    held := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { Tip.hide(); root.clicked(); }
+        @children
+    }
+    Ring { on: held.has-focus && !root.lights; around: root.around; }
+}
+
+export component IconButton inherits Press {
+    in property <image> icon;
+    in property <bool> selected;
+    in property <color> tint: Theme.faint;
+    in property <length> size: 28px;
+    in property <length> icon-size: 14px;
+    width: size;
+    height: size;
+    tip: root.label;
+    around: size < 26px ? Theme.small : Theme.medium;
+    Rectangle {
+        border-radius: root.around;
+        background: root.selected ? Theme.selected : (root.hover && root.enabled ? Theme.hover : transparent);
+        animate background { duration: Theme.quick; }
+        Icon { source: root.icon; size: root.icon-size; tint: root.selected || (root.hover && root.enabled) ? Theme.text : root.tint; opacity: root.enabled ? 1 : 0.35; }
+    }
+}
+
+/// The settings pages' pill, and the main action of a dialog.
+export component Button inherits Press {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <image> icon;
+    /// The icon says the button leads out of the app: small and after the words.
+    in property <bool> outside;
+    in property <length> icon-size: 12px;
+    in property <length> tall: 32px;
+    label: text;
+    property <color> ink: danger ? Theme.danger : (primary ? Theme.on-primary : (root.hover ? Theme.text : Theme.muted));
+    min-height: tall;
+    max-height: tall;
+    horizontal-stretch: 0;
+    Rectangle {
+        opacity: root.enabled ? (root.down ? 0.82 : 1) : 0.45;
+        border-radius: Theme.medium;
+        background: root.primary ? (root.hover ? Theme.primary.with-alpha(0.86) : Theme.primary) : (root.hover ? Theme.selected : Theme.hover);
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-right: 13px;
+            spacing: 6px;
+            alignment: center;
+            if root.icon.width > 0 && !root.outside: VerticalLayout { alignment: center; Icon { source: root.icon; size: root.icon-size; tint: root.ink; } }
+            Text { text: root.text; color: root.ink; font-size: Theme.label; font-weight: 500; vertical-alignment: center; }
+            if root.outside: VerticalLayout { alignment: center; Icon { opacity: 0.6; source: root.icon; size: 11px; tint: root.ink; } }
+        }
+    }
+}
+
+/// The quiet buttons along the bottom of the composer.
+export component Quiet inherits Press {
+    in property <string> text;
+    /// After it, quieter.
+    in property <string> note;
+    in property <image> icon;
+    in property <string> logo;
+    in property <bool> on;
+    in property <bool> strong;
+    in property <bool> opens;
+    in property <length> tall: 28px;
+    label: text;
+    property <color> ink: on || strong || root.hover ? Theme.text : Theme.muted;
+    min-height: tall;
+    max-height: tall;
+    horizontal-stretch: 0;
+    checkable: !opens;
+    checked: on;
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.hover ? Theme.hover : transparent;
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            if root.logo != "": VerticalLayout { alignment: center; Logo { provider: root.logo; } }
+            if root.icon.width > 0: VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; tint: root.ink; } }
+            if root.text != "": Text { text: root.text; color: root.ink; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+            if root.note != "": Text { text: root.note; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            if root.opens: VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; tint: Theme.muted; } }
+        }
+    }
+}
+
+/// What is chosen now; a click lists the others.
+export component Select inherits Press {
+    in property <string> text;
+    in property <length> tall: 32px;
+    label: text;
+    min-height: tall;
+    max-height: tall;
+    horizontal-stretch: 0;
+    Rectangle {
+        border-radius: Theme.medium;
+        background: Theme.hover;
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-right: 13px;
+            spacing: 8px;
+            Text { text: root.text; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+            VerticalLayout { alignment: center; Icon { source: Icons.down; size: 12px; tint: Theme.muted; } }
+        }
+    }
+}
+
+/// One line of text you can type.
+/// Right click on a text field, or on words that can only be copied.
+export component WordsMenu inherits ContextMenuArea {
+    in property <bool> selected;
+    in property <bool> writes: true;
+    callback cut();
+    callback copy();
+    callback paste();
+    callback select-all();
+    Menu {
+        MenuItem { title: "Cut"; enabled: root.selected && root.writes; activated => { root.cut(); } }
+        MenuItem { title: "Copy"; enabled: root.selected; activated => { root.copy(); } }
+        MenuItem { title: "Paste"; enabled: root.writes; activated => { root.paste(); } }
+        MenuSeparator { }
+        MenuItem { title: "Select All"; activated => { root.select-all(); } }
+    }
+}
+
+export component Field {
+    in property <string> placeholder;
+    in property <image> icon;
+    in property <bool> bare;
+    in property <length> tall: 32px;
+    in property <length> text-size: Theme.body;
+    /// Shown as dots, and never copied.
+    in property <bool> secret;
+    in-out property <string> text <=> input.text;
+    out property <bool> focused: input.has-focus;
+    callback edited(text: string);
+    callback accepted();
+    callback escaped();
+    callback up();
+    callback down();
+    callback left();
+    public function take-keyboard() { input.focus(); }
+    public function select-all() { input.select-all(); }
+    public function select(from: int, to: int) { input.set-selection-offsets(from, to); }
+    min-height: tall;
+    max-height: tall;
+    Rectangle {
+        border-radius: Theme.medium;
+        border-width: root.bare ? 0px : 1px;
+        border-color: input.has-focus ? Theme.ring : Theme.edge-strong;
+        HorizontalLayout {
+            padding-left: root.bare ? 0px : 12px;
+            padding-right: root.bare ? 0px : 10px;
+            spacing: 10px;
+            if root.icon.width > 0: VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; } }
+            Rectangle {
+                clip: true;
+                horizontal-stretch: 1;
+                if input.text == "" && input.preedit-text == "": Text { x: 0; width: 100%; text: root.placeholder; color: Theme.faint; font-size: root.text-size; vertical-alignment: center; overflow: elide; }
+                input := TextInput {
+                    height: 100%;
+                    width: max(parent.width, self.preferred-width);
+                    x: 0;
+                    font-size: root.text-size;
+                    color: Theme.text;
+                    selection-background-color: Theme.selection;
+                    selection-foreground-color: Theme.text;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: root.placeholder;
+                    accessible-value: root.secret ? "" : self.text;
+                    input-type: root.secret ? InputType.password : InputType.text;
+                    edited => { root.edited(self.text); }
+                    accepted => { root.accepted(); }
+                    changed has-focus => { if (!self.has-focus) { root.left(); } }
+                    cursor-position-changed(at) => {
+                        if (at.x + self.x > parent.width - 2px) { self.x = parent.width - at.x - 2px; }
+                        if (at.x + self.x < 0px) { self.x = -at.x; }
+                    }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) { root.escaped(); return accept; }
+                        if (event.text == Key.UpArrow) { root.up(); return accept; }
+                        if (event.text == Key.DownArrow) { root.down(); return accept; }
+                        reject
+                    }
+                }
+                WordsMenu {
+                    selected: input.has-selection && !root.secret;
+                    cut => { input.focus(); input.cut(); }
+                    copy => { input.copy(); }
+                    paste => { input.focus(); input.paste(); }
+                    select-all => { input.focus(); input.select-all(); }
+                }
+            }
+        }
+    }
+}
+
+/// A line to fill in, in a dialog.
+export component BoxField {
+    in property <string> placeholder;
+    in property <bool> mono;
+    in property <bool> wrong;
+    /// Dots instead of what is typed.
+    in property <bool> secret;
+    out property <bool> focused: input.has-focus;
+    /// The keyboard went elsewhere.
+    callback left();
+    in property <length> tall: 32px;
+    in property <length> text-size: Theme.label;
+    in-out property <string> text <=> input.text;
+    callback edited(text: string);
+    callback accepted();
+    callback escaped();
+    public function take-keyboard() { input.focus(); }
+    public function select-all() { input.select-all(); }
+    min-height: tall;
+    max-height: tall;
+    Rectangle {
+        border-radius: Theme.medium;
+        border-width: 1px;
+        border-color: root.wrong ? Theme.danger : input.has-focus ? Theme.ring : Theme.edge;
+        background: Theme.pane;
+        Rectangle {
+            x: 12px;
+            width: parent.width - 24px;
+            clip: true;
+            if input.text == "" && input.preedit-text == "": Text { x: 0; width: 100%; text: root.placeholder; color: Theme.faint; font-size: root.text-size; font-family: root.mono ? Theme.mono : Theme.sans; vertical-alignment: center; overflow: elide; }
+            input := TextInput {
+                height: 100%;
+                width: max(parent.width, self.preferred-width);
+                x: 0;
+                font-size: root.text-size;
+                font-family: root.mono ? Theme.mono : Theme.sans;
+                color: Theme.text;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                vertical-alignment: center;
+                accessible-role: text-input;
+                accessible-label: root.placeholder;
+                accessible-value: self.text;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+                input-type: root.secret ? InputType.password : InputType.text;
+                changed has-focus => { if (!self.has-focus) { root.left(); } }
+                cursor-position-changed(at) => {
+                    if (at.x + self.x > parent.width - 2px) { self.x = parent.width - at.x - 2px; }
+                    if (at.x + self.x < 0px) { self.x = -at.x; }
+                }
+                key-pressed(event) => { if (event.text == Key.Escape) { root.escaped(); return accept; } reject }
+            }
+        }
+    }
+}
+
+/// Several lines of text you can type.
+export component Area {
+    in property <string> placeholder;
+    in property <length> tall: 84px;
+    /// Room beside and above the words.
+    in property <length> beside: 11px;
+    in property <length> over: 8px;
+    in-out property <string> text <=> input.text;
+    callback left();
+    callback escaped();
+    out property <bool> focused: input.has-focus;
+    in property <bool> bare;
+    /// The look of BoxField: a filled box with a light edge.
+    in property <bool> soft;
+    /// Enter, when someone listens; Shift+Enter is always a new line.
+    in property <bool> sends;
+    callback sent();
+    public function take-keyboard() { input.focus(); }
+    callback edited(text: string);
+    height: tall;
+    Rectangle {
+        border-radius: Theme.medium;
+        border-width: root.bare ? 0px : 1px;
+        border-color: input.has-focus ? Theme.ring : root.soft ? Theme.edge : Theme.edge-strong;
+        background: root.soft ? Theme.pane : transparent;
+        view := Flickable {
+            x: root.beside;
+            y: root.over;
+            width: parent.width - 2 * root.beside;
+            height: parent.height - 2 * root.over;
+            content-height: max(self.height, input.preferred-height);
+            mouse-drag-pan-enabled: false;
+            input := TextInput {
+                width: 100%;
+                height: max(view.height, self.preferred-height);
+                single-line: false;
+                wrap: word-wrap;
+                font-size: Theme.body;
+                font-family: Theme.loose;
+                color: Theme.text;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                accessible-role: text-input;
+                accessible-label: root.placeholder;
+                edited => { root.edited(self.text); }
+                changed has-focus => { if (!self.has-focus) { root.left(); } }
+                cursor-position-changed(at) => {
+                    if (at.y + view.content-y < 0) { view.content-y = -at.y; }
+                    if (at.y + 18px + view.content-y > view.height) { view.content-y = view.height - at.y - 18px; }
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) { root.escaped(); return accept; }
+                    if (event.text == Key.Return && root.sends && !event.modifiers.shift) { root.sent(); return accept; }
+                    reject
+                }
+            }
+        }
+        if input.text == "" && input.preedit-text == "": Text { x: root.beside; y: root.over; width: parent.width - 2 * root.beside; text: root.placeholder; color: Theme.faint; font-size: Theme.body; font-family: Theme.loose; wrap: word-wrap; }
+    }
+}
+
+export component MenuRow inherits Press {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> note;
+    in property <image> mark;
+    in property <string> logo;
+    in property <bool> danger;
+    in property <bool> plain;
+    in property <bool> caution;
+    in property <color> tint: root.danger ? Theme.danger : root.caution ? Theme.caution : Theme.text;
+    /// A second line.
+    in property <string> about;
+    label: text;
+    accessible-description: about;
+    height: about != "" ? 44px : 28px;
+    around: Theme.medium;
+    lights: true;
+    Rectangle {
+        opacity: root.enabled ? 1 : 0.5;
+        border-radius: Theme.medium;
+        background: !root.hover && !root.focused ? transparent : (root.danger ? Theme.danger.with-alpha(0.1) : Theme.selected);
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+            if root.logo != "": VerticalLayout { width: 14px; alignment: center; Logo { provider: root.logo; size: 14px; } }
+            if !root.plain && root.logo == "": VerticalLayout { width: 14px; alignment: center; Icon { source: root.icon; size: 14px; tint: root.tint; } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Text { text: root.text; color: root.danger ? Theme.danger : Theme.text; font-size: root.about != "" ? Theme.body : Theme.label; font-weight: root.about != "" ? 500 : 400; overflow: elide; }
+                if root.about != "": Text { text: root.about; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+            }
+            if root.note != "": Text { text: root.note; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            if root.mark.width > 0: VerticalLayout { alignment: center; Icon { source: root.mark; size: 13px; tint: Theme.muted; } }
+        }
+    }
+}
+
+export component MenuLine inherits Rectangle {
+    height: 9px;
+    Rectangle { x: -4px; width: parent.width + 8px; height: 1px; background: Theme.edge; }
+}
+
+export component Card inherits Rectangle {
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    // What is behind it shows through, blurred.
+    background: Theme.pane-glass;
+    backdrop-blur: 28px;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 14px;
+    drop-shadow-color: Theme.dark ? transparent : #0000002e;
+}
+
+/// A menu beside the button that opened it, kept inside the window.
+export component Menu inherits Rectangle {
+    in property <length> wide: 208px;
+    /// Its bottom, not its top, is at the button.
+    in property <bool> above;
+    /// Its right edge, not its left, is at the button.
+    in property <bool> before;
+    callback close();
+    property <length> tall: body.preferred-height;
+    property <length> up: App.over-y - tall;
+    /// The keyboard goes up through the rows.
+    property <bool> back;
+    TouchArea {
+        clicked => { root.close(); }
+        pointer-event(event) => { if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { root.close(); } }
+    }
+    Card {
+        x: clamp(App.over-x - (root.before ? root.wide : 0px), 6px, root.width - root.wide - 6px);
+        y: clamp(root.above ? root.up : App.over-y, 6px, max(6px, root.height - root.tall - 6px));
+        width: root.wide;
+        height: root.tall;
+        TouchArea { }
+        // The arrows go from row to row, and Escape closes it.
+        keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { root.close(); return accept; }
+                if (event.text == Key.DownArrow) { root.back = false; App.step(false); return accept; }
+                if (event.text == Key.UpArrow) {
+                    root.back = true;
+                    if (keys.has-focus) { end.focus(); }
+                    App.step(true);
+                    return accept;
+                }
+                if (event.text == Key.Tab) { root.back = false; }
+                reject
+            }
+            body := VerticalLayout { padding: 5px; @children }
+        }
+        // Past the last row it starts over, so the keyboard never leaves an open menu.
+        end := FocusScope {
+            x: 0; y: parent.height - 1px; width: 1px; height: 1px;
+            changed has-focus => { if (self.has-focus && !root.back) { keys.focus(); App.step(false); } }
+        }
+    }
+}
+
+/// A card over the window; a click beside it closes it.
+export component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <string> about;
+    in property <length> wide: 440px;
+    /// Near the top, for a search box whose results change its height.
+    in property <bool> high;
+    in property <bool> no-header;
+    /// It has no field, so it takes the keyboard itself: Escape closes it.
+    in property <bool> takes-keys;
+    callback close();
+    Rectangle { background: Theme.scrim; }
+    TouchArea { clicked => { root.close(); } }
+    Card {
+        width: min(root.wide, parent.width - 32px);
+        height: body.preferred-height;
+        y: root.high ? parent.height * 0.14 : (parent.height - self.height) / 2;
+        border-radius: Theme.large;
+        accessible-role: groupbox;
+        accessible-label: root.title;
+        TouchArea { }
+        FocusScope {
+        init => { if (root.takes-keys) { self.focus(); } }
+        focus-on-click: false;
+        // Before the field that has the keyboard, so that every dialog closes the same way.
+        capture-key-pressed(event) => { if (event.text == Key.Escape) { root.close(); return accept; } reject }
+        body := VerticalLayout {
+            if !root.no-header: HorizontalLayout {
+                padding: 20px;
+                padding-bottom: 4px;
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                    if root.about != "": Text { text: root.about; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+                }
+                VerticalLayout { alignment: start; IconButton { size: 24px; icon: Icons.close; label: "Close"; clicked => { root.close(); } } }
+            }
+            @children
+        }
+        }
+    }
+}
+
+export component Buttons inherits HorizontalLayout {
+    alignment: end;
+    spacing: 8px;
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-bottom: 20px;
+}
+
+export component Segmented {
+    in property <[string]> options;
+    in property <[image]> icons;
+    in property <int> value;
+    callback picked(at: int);
+    height: 30px;
+    horizontal-stretch: 0;
+    Rectangle {
+        border-radius: Theme.medium;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        HorizontalLayout {
+            padding: 3px;
+            spacing: 2px;
+            for option[at] in root.options: one := Press {
+                label: option;
+                around: Theme.small;
+                checkable: true;
+                checked: root.value == at;
+                clicked => { root.picked(at); }
+                Rectangle {
+                    border-radius: Theme.small;
+                    background: root.value == at ? Theme.selected : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        if root.icons.length > at: VerticalLayout { alignment: center; Icon { source: root.icons[at]; size: 13px; tint: root.value == at || one.hover ? Theme.text : Theme.muted; } }
+                        Text { text: option; color: root.value == at || one.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Switch inherits Press {
+    in property <bool> on;
+    checkable: true;
+    checked: on;
+    width: 30px;
+    height: 18px;
+    around: 9px;
+    Rectangle {
+        border-radius: 9px;
+        background: root.on ? Theme.primary : Theme.text.with-alpha(0.15);
+        animate background { duration: Theme.quick; }
+        Rectangle {
+            x: root.on ? 14px : 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.on || !Theme.dark ? Theme.pane : Theme.text.with-alpha(0.6);
+            animate x { duration: Theme.quick; }
+        }
+    }
+}
+
+export component Spinner inherits Rectangle {
+    in property <color> tint: Theme.muted;
+    in property <length> size: 14px;
+    width: size;
+    height: size;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Icons.spinner;
+        colorize: root.tint;
+        transform-rotation: Theme.still ? 0deg : 360deg * mod(Motion.now(), 1000) / 1000;
+    }
+}
+
+export component Pulse inherits Rectangle {
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.live;
+    opacity: Theme.still ? 1 : 0.55 + 0.45 * sin(Motion.now() / 1200 * 360deg);
+}
+
+/// A card that floats over the conversation: what is behind it shows through, blurred.
+export component Glass inherits Rectangle {
+    in property <length> around: 18px;
+    in property <color> line: Theme.edge-strong;
+    callback pressed();
+    // What is behind it can't be clicked through it.
+    TouchArea { mouse-cursor: default; clicked => { root.pressed(); } }
+    Rectangle { border-radius: root.around; backdrop-blur: 14px; background: Theme.glass; }
+    Rectangle { border-radius: root.around; border-width: 1px; border-color: root.line; animate border-color { duration: Theme.quick; } }
+    @children
+}
+
+/// Words that go under the message box fade into the page.
+export component Veil inherits Rectangle {
+    background: @linear-gradient(180deg, Theme.pane.with-alpha(0) 0%, Theme.pane 62%);
+}
+
+/// Back to the newest words.
+export component ToEnd inherits Rectangle {
+    callback clicked();
+    width: line.preferred-width;
+    height: 30px;
+    Glass { around: 15px; }
+    line := Quiet { height: 30px; around: 15px; icon: Icons.latest; text: "Scroll to end"; clicked => { root.clicked(); } }
+}
+
+/// Sends, and while something answers, stops it.
+export component SendButton inherits Press {
+    in property <bool> busy;
+    in property <bool> ready;
+    width: 30px;
+    height: 30px;
+    around: 15px;
+    label: busy ? "Stop" : "Send";
+    enabled: ready || busy;
+    Rectangle {
+        border-radius: 15px;
+        background: root.busy ? Theme.stop : Theme.primary;
+        opacity: root.enabled ? (root.hover ? 0.88 : 1) : 0.28;
+        animate background { duration: Theme.quick; }
+        if !root.busy: Icon { source: Icons.send; size: 15px; tint: Theme.on-primary; }
+        if root.busy: Rectangle { width: 10px; height: 10px; border-radius: 2px; background: #ffffff; }
+    }
+}
+
+/// Empty space along the top moves the window, and a double click zooms it.
+export component WindowDrag inherits TouchArea {
+    mouse-cursor: default;
+    double-clicked => { App.zoom-window(); }
+    pointer-event(event) => {
+        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) { App.drag-window(); }
+    }
+}
+
+/// A key to press, drawn as a small key.
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    min-width: 20px;
+    horizontal-stretch: 0;
+    border-radius: Theme.small;
+    background: Theme.hover;
+    HorizontalLayout { alignment: center; padding-left: 7px; padding-right: 7px; Text { text: root.text; color: Theme.text; font-size: Theme.caption; vertical-alignment: center; } }
+}

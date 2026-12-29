@@ -1,0 +1,147 @@
+// Settings: what its pages show. Rust fills them (src/ui/settings.rs) and hears
+// what you do as `act(row, what, value)`.
+
+export enum SetKind { row, words, area, group, add, meter, part, shares, memory, variable, key, task, scan, week, bar, person, themes, opens, head, history, spent, update, plugins, servers }
+export enum SetSwitch { none, off, on, stuck-off, stuck-on }
+
+export struct SetButton { id: string, text: string, icon: image, has-icon: bool, outside: bool, danger: bool, primary: bool, off: bool, hint: string }
+export struct SetPart { name: string, said: string, from: float, share: float, ink: color }
+
+/// `tone`: 0 plain, 1 careful, 2 good, 3 bad, 4 faint.
+export struct SetRow {
+    id: string,
+    kind: SetKind,
+    label: string,
+    /// After the label, small.
+    note: string,
+    mono-label: bool,
+    mono-note: bool,
+    tag: string,
+    tag-tone: int,
+    tag2: string,
+    about: string,
+    about-tone: int,
+    mono-about: bool,
+    /// One line, cut off where it ends.
+    short: bool,
+    icon: image,
+    has-icon: bool,
+    /// An agent's logo in a tile, or on its own when `bare`.
+    logo: string,
+    bare: bool,
+    framed: bool,
+    accent: color,
+    has-accent: bool,
+    dot: int,
+    has-dot: bool,
+    folds: bool,
+    open: bool,
+    opens: bool,
+    busy: bool,
+    said: string,
+    said-tone: int,
+    mono-said: bool,
+    select: string,
+    select-wide: length,
+    /// A picker without a box, as in the message box.
+    quiet: bool,
+    options: [string],
+    at: int,
+    field: bool,
+    value: string,
+    extra: string,
+    hint: string,
+    wide: length,
+    mono: bool,
+    secret: bool,
+    toggle: SetSwitch,
+    toggle-label: string,
+    buttons: [SetButton],
+    share: float,
+    ink: color,
+    parts: [SetPart],
+    numbers: [float],
+    /// The highest of the hours.
+    top: float,
+    picture: image,
+}
+
+export struct SetCard { title: string, count: string, actions: [SetButton], rows: [SetRow], plain: bool, wide-gap: bool }
+export struct SetNav { id: string, label: string, icon: image }
+export struct SetGroup { label: string, items: [SetNav] }
+
+export global Sets {
+    in property <string> title;
+    /// The page above this one, for an agent's own.
+    in property <string> parent;
+    in property <bool> restores;
+    in property <bool> broad;
+    in property <[SetGroup]> groups;
+    in property <[SetNav]> foot;
+    in property <[SetCard]> cards;
+    in-out property <string> words;
+    /// Goes to the top of the page.
+    in property <int> turned;
+    callback search();
+    callback first();
+    callback go(id: string);
+    /// The page changed, or was opened.
+    callback shown(id: string);
+    /// The most to spend in a month, being typed.
+    in-out property <string> limit;
+    callback keep-limit(dollars: string);
+    callback leave();
+    callback up();
+    callback restore();
+    callback act(row: string, what: string, value: string);
+}
+
+/// An agent you can add; a heading when only `heading` is set.
+export struct AgentPick { id: string, heading: string, logo: string, name: string, about: string, link: string, off: bool }
+
+/// The dialog that adds an agent: pick one, then say what it needs.
+export global NewAgent {
+    in property <string> title;
+    /// Past the list, at the form.
+    in property <bool> picked;
+    /// It opened at the form, so there is no list to go back to.
+    in property <bool> only;
+    in property <[AgentPick]> all;
+    in-out property <string> words;
+    in property <bool> loading;
+    in property <string> problem;
+    in property <string> empty;
+
+    in-out property <string> name;
+    in-out property <string> key;
+    in-out property <string> project;
+    in-out property <string> region;
+    in-out property <string> folder;
+    in-out property <string> command;
+    in-out property <string> program;
+    in-out property <string> arguments;
+    in-out property <string> agent-id;
+    /// Its way to sign in; "" when there is nothing to choose.
+    in property <string> method;
+    in property <bool> has-key;
+    in property <string> key-about;
+    in property <bool> has-region;
+    in property <string> folder-label;
+    in property <string> folder-about;
+    in property <string> folder-hint;
+    in property <bool> has-command;
+    in property <bool> has-program;
+    in-out property <bool> more;
+    in property <string> id-problem;
+    in property <string> failed;
+    in property <bool> ready;
+    in property <bool> saving;
+
+    callback search();
+    callback pick(id: string);
+    callback open(link: string);
+    callback again();
+    callback back();
+    callback typed();
+    callback save();
+}

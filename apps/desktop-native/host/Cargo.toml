@@ -1,0 +1,21 @@
+[package]
+name = "kontinue-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "What the engine needs from an app around it, under the names it already uses"
+
+# The engine (apps/desktop/src-tauri/src) is shared with the Tauri app until that
+# one is retired, so this answers to the same name. There is no Tauri in here.
+[lib]
+name = "tauri"
+path = "lib.rs"
+
+[dependencies]
+kontinue-host-macros = { path = "macros" }
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"] }
+url = "2"
+dirs = "6"
+open = "5"

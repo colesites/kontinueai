@@ -1,0 +1,34 @@
+// The icon in the menu bar of a Mac, or the system tray elsewhere. It has no
+// window, and shares no globals with one: Rust gives it all it shows.
+import { Palette } from "std-widgets.slint";
+
+export struct TrayThread { id: string, title: string }
+
+export component Tray inherits SystemTrayIcon {
+    in property <image> on-dark;
+    in property <image> on-light;
+    in property <[TrayThread]> waiting;
+    in property <[TrayThread]> working;
+    /// Signed in: there is something to start.
+    in property <bool> ready;
+    callback open(id: string);
+    callback run(what: string);
+
+    icon: Palette.color-scheme == ColorScheme.light ? root.on-light : root.on-dark;
+    tooltip: "Kontinue AI";
+    clicked => { root.run("show"); }
+
+    Menu {
+        if root.waiting.length > 0: MenuItem { title: "Needs you"; enabled: false; }
+        for thread in root.waiting: MenuItem { title: thread.title; activated => { root.open(thread.id); } }
+        if root.working.length > 0: MenuItem { title: "Working"; enabled: false; }
+        for thread in root.working: MenuItem { title: thread.title; activated => { root.open(thread.id); } }
+        if root.waiting.length + root.working.length == 0: MenuItem { title: "No agents at work"; enabled: false; }
+        MenuSeparator { }
+        MenuItem { title: "Open Kontinue AI"; activated => { root.run("show"); } }
+        MenuItem { title: "New Thread"; enabled: root.ready; activated => { root.run("thread"); } }
+        MenuItem { title: "New Chat"; enabled: root.ready; activated => { root.run("chat"); } }
+        MenuSeparator { }
+        MenuItem { title: "Quit Kontinue AI"; activated => { root.run("quit"); } }
+    }
+}

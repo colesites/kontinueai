@@ -1,0 +1,186 @@
+// What stands beside the threads. Rust (src/ui/side.rs) fills it and answers
+// the callbacks.
+import { AgentLine, PanelTab } from "workstate.slint";
+
+export enum Tone { quiet, good, wait, bad }
+export enum ChangeKind { file, group, folder }
+
+/// A row of the changes: a file, "Staged 3", or the folder files are under.
+export struct ChangeLine { kind: ChangeKind, path: string, name: string, folder: string, mark: string, staged: bool, added: int, removed: int, count: int, shut: bool, inside: bool }
+export struct FileLine { path: string, icon: int, name: string, place: string, level: int, folder: bool, open: bool, mark: string, tone: Tone, current: bool, naming: bool, /** Where its ending starts, so a new name keeps it. */ stem: int }
+
+export struct CheckLine { name: string, tone: Tone }
+export struct CommentLine { author: string, place: string, body: string }
+export struct PullLine {
+    number: int, title: string, url: string, ready: string, tone: Tone, branch: string, base: string, added: int, removed: int,
+    /// 0 open, 1 a draft, 2 merged, 3 closed
+    state: int,
+    open: bool, live: bool, needs-work: bool, thread: string, busy: string, problem: string,
+    checks: [CheckLine], comments: [CommentLine],
+}
+
+export struct CodeLine { added: bool, code: string }
+export struct Category { id: string, name: string, count: int, rank: int, shown: bool }
+/// A file's name above what was found in it, or one finding.
+export struct FindingLine {
+    heading: bool, id: string, name: string, folder: string, path: string, title: styled-text,
+    /// 0 critical, 1 high, 2 medium, 3 low
+    rank: int,
+    open: bool, state: string, note: string, body: styled-text, why: styled-text, fix: styled-text, has-body: bool, has-why: bool, has-fix: bool, change: [CodeLine], line: int,
+}
+
+export struct UsageLine { id: string, name: string, logo: string, value: string, action: string, tone: int }
+export struct JobLine { id: string, name: string, port: string, note: string, server: bool, stops: bool, pid: int }
+export struct StepLine2 { text: string, state: int }
+
+export global Side {
+    // Git
+    in property <[ChangeLine]> changes;
+    in property <int> count;
+    in property <int> staged;
+    in property <bool> remote;
+    in property <bool> github;
+    in-out property <string> message;
+    in property <string> git-busy;
+    in property <string> git-problem;
+    in property <string> git-notice;
+    in property <bool> writing;
+    in property <bool> grouped;
+    callback message-typed();
+    callback commit(push: bool);
+    callback push();
+    callback fetch();
+    callback stage(path: string, on: bool);
+    callback stage-all(on: bool);
+    /// "" for every file that isn't staged.
+    callback discard(path: string);
+    callback fold-group(staged: bool);
+    callback write();
+    callback group(on: bool);
+    callback open-diff(path: string);
+    callback ship(goal: int);
+
+    // Files
+    in property <[FileLine]> files;
+    in property <bool> files-loading;
+    in property <string> files-problem;
+    in property <bool> finding;
+    callback fold(path: string);
+    callback fold-all();
+    callback open-file(path: string, keep: bool);
+    callback find(words: string);
+    callback new(folder: bool);
+    callback named(name: string);
+    callback not-named();
+
+    // Pull requests
+    in property <[PullLine]> pulls;
+    in property <bool> pulls-known;
+    in property <bool> pulls-loading;
+    in property <string> pulls-problem;
+    /// "gitlab:gitlab.com": the token that is missing.
+    in property <string> pulls-token;
+    callback add-token(which: string);
+    in property <bool> pulls-all;
+    in property <string> merge-method;
+    callback pull(url: string);
+    callback merge(url: string);
+    callback judge(url: string, action: string, words: string);
+    callback fix-pull(url: string);
+    callback review-pull(url: string);
+    callback open-thread(url: string);
+    /// The words box of a pull request is open for this action.
+    in-out property <string> judging;
+    in-out property <string> judging-url;
+
+    // Reviews
+    in property <[FindingLine]> findings;
+    in property <[Category]> categories;
+    in property <bool> reviewed;
+    in property <bool> reviewing;
+    in property <bool> can-review;
+    in property <string> scope-kind;
+    in property <string> scope-more;
+    in property <string> review-model;
+    in property <string> review-logo;
+    in property <string> review-title;
+    in property <string> review-doing;
+    in property <string> review-time;
+    in property <styled-text> review-summary;
+    in property <bool> has-summary;
+    in property <string> review-problem;
+    in property <string> review-stopped;
+    in property <string> review-skipped;
+    in property <string> review-how;
+    in property <int> open-findings;
+    in property <int> serious-findings;
+    in property <bool> fixes-sent;
+    in property <string> review-pr;
+    in property <bool> posting;
+    in property <bool> posted;
+    callback review();
+    callback again();
+    callback stop-review();
+    callback show-category(id: string);
+    callback unfold(id: string);
+    /// "dismiss", "restore", "learn", "fix", "ask", "apply", "show"; for all: "fix-all", "fix-serious", "dismiss-all"
+    callback finding-do(id: string, what: string);
+    callback recheck();
+    callback post();
+
+    // The environment
+    in property <string> computer;
+    in property <string> opener;
+    in property <string> opener-logo;
+    in property <bool> opener-terminal;
+    in property <bool> more-openers;
+    in property <bool> worktree;
+    in property <[AgentLine]> agents;
+    in property <int> agents-working;
+    in property <[JobLine]> servers;
+    in property <[JobLine]> jobs;
+    in property <int> finished;
+    in-out property <bool> show-finished;
+    in property <string> apps;
+    callback open-with();
+    callback stop-job(id: string, pid: int);
+    callback open-port(port: string);
+
+    // The bar at the bottom
+    in property <[UsageLine]> usage;
+    in property <bool> usage-known;
+    in property <bool> usage-loading;
+    in property <bool> usage-asks;
+    in property <bool> awake;
+    in property <int> ports;
+    callback read-usage();
+    callback set-awake();
+    callback activity(on: bool);
+
+    // Commit, push and pull request in one dialog
+    in-out property <int> ship-goal;
+    in property <bool> shipping;
+    in property <string> ship-about;
+    /// What the last review found that is serious and still open.
+    in property <string> ship-findings;
+    in property <bool> ship-new-branch;
+    in-out property <string> ship-branch;
+    in-out property <string> ship-message;
+    in-out property <string> ship-title;
+    in-out property <string> ship-body;
+    in property <bool> ship-drafting;
+    in property <int> ship-left;
+    in property <bool> ship-everything;
+    in property <bool> ship-draft;
+    in property <[StepLine2]> ship-steps;
+    in property <string> ship-problem;
+    in property <string> ship-url;
+    in property <bool> ship-done;
+    in property <bool> ship-running;
+    in property <bool> ship-nothing;
+    callback ship-to(goal: int);
+    callback ship-all(on: bool);
+    callback ship-as-draft(on: bool);
+    callback ship-go();
+    callback ship-close();
+}

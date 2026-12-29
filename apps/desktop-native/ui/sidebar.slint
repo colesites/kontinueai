@@ -1,0 +1,742 @@
+import { Welcome } from "welcomestate.slint";
+import { Aside } from "welcome.slint";
+import { Moves, Arrivals } from "move.slint";
+import { MenuKeys } from "keystate.slint";
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons, Faces, Motion } from "theme.slint";
+import { Work, WorkRow, WorkKind, Mood, Peek } from "workstate.slint";
+import { MoodDot, PullMark } from "thread.slint";
+import { Places } from "placestate.slint";
+import { Drag } from "tip.slint";
+import { App, Page, Over, SideRow, RowKind } from "state.slint";
+import { Icon, IconButton, Logo, WindowDrag, Spinner } from "parts.slint";
+
+component RailButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    in property <int> count;
+    in property <bool> urgent;
+    in property <bool> dot;
+    callback clicked(at: Point);
+    height: 30px;
+    button := IconButton {
+        size: 30px;
+        icon-size: 16px;
+        icon: root.icon;
+        label: root.label;
+        tip-side: 2;
+        selected: root.selected;
+        clicked => { root.clicked({ x: self.absolute-position.x + 36px, y: self.absolute-position.y + 30px }); }
+    }
+    if root.dot && root.count == 0: Rectangle { x: parent.width / 2 + 3px; y: 2px; width: 10px; height: 10px; border-radius: 5px; background: Theme.chrome; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.live; } }
+    if root.count > 0: Rectangle {
+        x: parent.width / 2 + 3px;
+        y: 1px;
+        width: max(14px, number.preferred-width + 8px);
+        height: 14px;
+        border-radius: 7px;
+        background: root.urgent ? Theme.caution : Theme.primary;
+        number := Text { text: root.count > 9 ? "9+" : root.count; color: Theme.on-primary; font-size: 9px; font-weight: 600; }
+    }
+}
+
+component Rail inherits Rectangle {
+    width: 44px;
+    background: Theme.chrome;
+    drag := WindowDrag { }
+    VerticalLayout {
+        padding-top: 44px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        RailButton { icon: Icons.workspaces; label: "Workspaces"; count: Work.waiting; urgent: true; dot: Work.waiting == 0 && Work.running > 0; selected: App.page == Page.work && !Places.activity; clicked => { Places.activity = false; App.page = Page.work; } }
+        // What you hid in its menu stays off, except the screen you are on.
+        if Places.shows-chat || App.page == Page.chat: RailButton { icon: Icons.chat; label: "Chat"; selected: App.page == Page.chat; clicked => { App.page = Page.chat; } }
+        if Places.shows-notifications || Places.activity: RailButton { icon: Icons.bell; label: "Activity"; count: Places.unread-count; selected: App.page == Page.work && Places.activity; clicked => { App.page = Page.notifications; } }
+        if Places.shows-tasks || App.page == Page.tasks: RailButton { icon: Icons.tasks; label: "Tasks"; count: App.tasks-due; urgent: App.tasks-late; selected: App.page == Page.tasks; clicked => { App.page = Page.tasks; } }
+        if Places.shows-automations || App.page == Page.automations: RailButton { icon: Icons.due; label: "Automations"; selected: App.page == Page.automations; clicked => { App.page = Page.automations; } }
+        if Places.shows-plugins || App.page == Page.plugins: RailButton { icon: Icons.plugins; label: "Plugins"; selected: App.page == Page.plugins; clicked => { App.page = Page.plugins; } }
+        if Places.shows-assistant || App.page == Page.assistant: RailButton { icon: Icons.assistant; label: "Assistant"; count: Places.assistant-count; selected: App.page == Page.assistant; clicked => { App.page = Page.assistant; } }
+        if Places.shows-canvas || App.page == Page.canvas: RailButton { icon: Icons.picture; label: "Canvas"; selected: App.page == Page.canvas; clicked => { App.page = Page.canvas; } }
+        RailButton { icon: Icons.more; label: "Customize the rail"; selected: Work.menu == "rail" && App.over == Over.work; clicked(at) => { Work.list-menu("rail", ""); App.show(Over.work, { x: at.x, y: at.y - 30px }); } }
+        Rectangle { vertical-stretch: 1; }
+        if App.update != "": RailButton { icon: Icons.download; label: App.update-ready ? "Restart to use " + App.update : "Update to " + App.update; dot: true; clicked => { if (App.update-ready) { App.restart(); } else { App.look-for-update(); } } }
+        RailButton { icon: Icons.settings; label: "Settings and account"; selected: App.page == Page.settings || App.over == Over.account; clicked(at) => { App.show(Over.account, at); } }
+    }
+}
+
+/// Where the rail is, or the sliver at the edge that brings it back.
+export component RailSpace inherits Rectangle {
+    width: Places.hides ? 6px : 44px;
+    z: 5;
+    if !Places.hides: Rail { x: 0; height: 100%; }
+    if Places.hides: reach := TouchArea {
+        // Stays while its own menus are open.
+        property <bool> out: self.has-hover || App.over == Over.account || (App.over == Over.work && Work.menu == "rail");
+        x: 0;
+        width: self.out ? 45px : 6px;
+        height: 100%;
+        clip-to := Rectangle {
+            clip: true;
+            Rail { x: reach.out ? 0px : -45px; height: 100%; animate x { duration: 180ms; easing: ease-out; } }
+            Rectangle { x: reach.out ? 44px : -1px; width: 1px; background: Theme.edge; animate x { duration: 180ms; easing: ease-out; } }
+        }
+    }
+}
+
+export component BackForward inherits HorizontalLayout {
+    VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.back; label: "Back"; enabled: App.back; clicked => { App.go(true); } } }
+    VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.forward; label: "Forward"; enabled: App.forward; clicked => { App.go(false); } } }
+}
+
+/// Our logo and the sidebar button, beside the traffic lights.
+export component WindowControls {
+    in property <bool> has-sidebar;
+    height: 40px;
+    HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout { alignment: center; Rectangle { width: 28px; height: 24px; Logo { x: 3px; size: 18px; } } }
+        if root.has-sidebar: VerticalLayout {
+            alignment: center;
+            IconButton { size: 24px; icon-size: 15px; icon: Icons.sidebar; label: App.sidebar ? "Hide sidebar" : "Show sidebar"; clicked => { App.sidebar = !App.sidebar; } }
+        }
+        if !(root.has-sidebar && App.sidebar): BackForward { }
+    }
+}
+
+component Naming inherits Rectangle {
+    in property <SideRow> item;
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        height: 24px;
+        border-radius: Theme.small;
+        border-width: 1px;
+        border-color: Theme.ring;
+        background: Theme.pane;
+        clip: true;
+        input := TextInput {
+            property <bool> done;
+            function finish(keep: bool) {
+                if (self.done) { return; }
+                self.done = true;
+                if (keep && self.text != item.title) { App.rename(item.id, self.text); }
+                App.renaming = "";
+            }
+            x: 6px;
+            width: parent.width - 12px;
+            height: 100%;
+            vertical-alignment: center;
+            font-size: Theme.body;
+            color: Theme.text;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            accessible-role: text-input;
+            accessible-label: "Chat title";
+            init => { self.text = item.title; self.focus(); self.select-all(); }
+            accepted => { self.finish(true); }
+            changed has-focus => { if (!self.has-focus) { self.finish(true); } }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { self.finish(false); return accept; }
+                reject
+            }
+        }
+    }
+}
+
+component ChatRow inherits Rectangle {
+    in property <SideRow> item;
+    property <bool> open: App.chat == item.id && App.page == Page.chat;
+    property <bool> menu: App.over == Over.row && App.about-id == item.id;
+    function choose() { App.page = Page.chat; App.open(item.id); }
+    function options(at: Point) {
+        App.about-id = item.id;
+        App.about-title = item.title;
+        App.about-pinned = item.pinned;
+        App.show(Over.row, at);
+    }
+    accessible-role: list-item;
+    accessible-label: item.title;
+    accessible-item-selected: open;
+    accessible-action-default => { root.choose(); }
+    if App.renaming == item.id: Naming { item: item; }
+    if App.renaming != item.id: Rectangle {
+        x: item.inside ? 26px : 0px;
+        width: parent.width - self.x;
+        border-radius: Theme.medium;
+        background: root.open ? Theme.selected : (touch.has-hover || root.menu ? Theme.hover : transparent);
+        touch := TouchArea {
+            clicked => { root.choose(); }
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                    root.options({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                Text { text: item.title; color: root.open || touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if item.pinned && !dots.visible: VerticalLayout { alignment: center; Icon { source: Icons.pin; size: 11px; tint: Theme.faint; } }
+                Text { text: item.when; color: dots.visible ? transparent : Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            }
+            dots := IconButton {
+                x: parent.width - 26px;
+                y: 6px;
+                size: 20px;
+                visible: touch.has-hover || root.menu;
+                icon: Icons.more;
+                label: "Actions for " + item.title;
+                clicked => { root.options({ x: self.absolute-position.x + 20px, y: self.absolute-position.y + 24px }); }
+            }
+        }
+    }
+}
+
+component ProjectRow inherits Rectangle {
+    in property <SideRow> item;
+    property <bool> menu: App.over == Over.project && App.about-id == item.id;
+    accessible-role: list-item;
+    accessible-label: "Project " + item.title;
+    accessible-expandable: true;
+    accessible-expanded: !item.folded;
+    accessible-action-default => { App.fold(item.id); }
+    Rectangle {
+        border-radius: Theme.medium;
+        background: touch.has-hover || root.menu ? Theme.hover : transparent;
+        touch := TouchArea {
+            clicked => { App.fold(item.id); }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 4px;
+                spacing: 8px;
+                VerticalLayout { alignment: center; Icon { source: touch.has-hover ? (item.folded ? Icons.right : Icons.down) : Icons.folder; size: 14px; } }
+                Text { text: item.title; color: Theme.text; font-size: Theme.body; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if touch.has-hover || root.menu: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 24px;
+                        icon: Icons.more;
+                        label: "Actions for " + item.title;
+                        clicked => {
+                            App.about-id = item.id;
+                            App.about-title = item.title;
+                            App.show(Over.project, { x: self.absolute-position.x + 24px, y: self.absolute-position.y + 28px });
+                        }
+                    }
+                }
+                if touch.has-hover: VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.new; label: "New chat in " + item.title; clicked => { App.page = Page.chat; App.new-chat(item.id); } } }
+            }
+        }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <SideRow> item;
+    height: item.kind == RowKind.project || item.kind == RowKind.chat ? 32px : (item.kind == RowKind.recents ? 38px : 28px);
+    if item.kind == RowKind.chat: ChatRow { item: item; }
+    if item.kind == RowKind.project: ProjectRow { item: item; }
+    if item.kind == RowKind.projects: HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 2px;
+        Text { text: "Projects"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.add; label: "New project"; clicked => { App.edit-project(""); } } }
+    }
+    if item.kind == RowKind.recents: Text { x: 10px; y: 10px; height: 28px; text: "Recents"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    if item.kind == RowKind.none: Text { x: item.inside ? 36px : 10px; width: parent.width - self.x - 10px; height: 100%; text: item.title; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+    if item.kind == RowKind.more: TouchArea {
+        accessible-role: button;
+        accessible-label: "Show more";
+        accessible-action-default => { App.show-more(); }
+        clicked => { App.show-more(); }
+        Text { x: 10px; height: 100%; text: "Show more"; color: parent.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    }
+}
+
+component WideButton {
+    in property <string> text;
+    in property <string> keys;
+    in property <image> icon;
+    in property <bool> filled;
+    in property <length> tall: 28px;
+    callback clicked();
+    min-height: tall;
+    max-height: tall;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.filled ? (touch.has-hover ? Theme.selected : Theme.hover) : (touch.has-hover ? Theme.hover : transparent);
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; tint: touch.has-hover ? Theme.text : Theme.muted; } }
+            Text { text: root.text; color: touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            if root.keys != "": Text { text: root.keys; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component ModeButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
+    border-radius: Theme.medium;
+    background: on ? Theme.selected : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Text { text: root.text; color: root.on || touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; font-weight: root.on ? 500 : 400; }
+}
+
+/// Code or Chat: agents working in your projects, or a plain conversation.
+component ModeSwitch inherits Rectangle {
+    height: 32px;
+    border-radius: Theme.round;
+    background: Theme.hover;
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        ModeButton { text: "Code"; on: App.page == Page.work; clicked => { App.page = Page.work; } }
+        ModeButton { text: "Chat"; on: App.page == Page.chat; clicked => { App.page = Page.chat; } }
+    }
+}
+
+component Head inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> add;
+    callback added();
+    height: 28px;
+    padding-left: 10px;
+    padding-right: 2px;
+    spacing: 2px;
+    Text { text: root.text; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+    @children
+    VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.add; tint: Theme.muted; label: root.add; clicked => { root.added(); } } }
+}
+
+/// A dashed circle that turns while something works.
+component Turning inherits Rectangle {
+    in property <length> size: 12px;
+    in property <color> tint: Theme.live;
+    width: size;
+    height: size;
+    Image { width: 100%; height: 100%; source: Icons.dashed; colorize: root.tint; transform-rotation: Theme.still ? 0deg : 360deg * mod(Motion.now(), 4000) / 4000; }
+}
+
+component RowButton inherits IconButton { size: 20px; icon-size: 13px; tint: Theme.muted; }
+
+component ThreadRow inherits Rectangle {
+    in property <WorkRow> item;
+    property <bool> open: Work.chat == item.id;
+    property <bool> menu: Work.menu-for == item.id && App.over == Over.work-before;
+    property <bool> hot: touch.has-hover || kids.has-hover || dots.hover || snooze.hover || settle.hover || menu;
+    property <bool> working: item.mood == Mood.working;
+    property <bool> two: item.line != "";
+    /// Room for the count, when it is on the first line.
+    property <length> counted: item.under > 0 && !two ? 40px : 0px;
+    function options(name: string, at: Point) { Work.list-menu(name, item.id); App.show(Over.work-before, at); }
+    /// Pointed at for a moment, it says more about itself.
+    property <bool> pointed: touch.has-hover && App.over == Over.none;
+    property <bool> told;
+    changed pointed => { if (!pointed) { root.told = false; Work.peek(""); } }
+    Timer { interval: 550ms; running: root.pointed && !root.told; triggered => { root.told = true; Work.peek-at = { x: root.absolute-position.x + root.width + 14px, y: root.absolute-position.y }; Work.peek(item.id); } }
+    border-radius: Theme.round;
+    background: open ? Theme.selected : (hot ? Theme.hover : transparent);
+    accessible-role: list-item;
+    accessible-label: item.title;
+    accessible-item-selected: open;
+    accessible-action-default => { Work.open(item.id); }
+    if App.renaming == item.id: Naming { height: 34px; item: { id: item.id, title: item.title }; }
+    touch := TouchArea {
+        enabled: App.renaming != item.id;
+        clicked => { root.told = true; Work.peek(""); Work.open(item.id); }
+        // It can be dragged to a pane.
+        moved => { Drag.moved("thread:" + item.id, item.title, item.logo, Icons.chat, "", false, { x: self.absolute-position.x + self.pressed-x, y: self.absolute-position.y + self.pressed-y }, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); if (Drag.tab != "") { root.told = true; Work.peek(""); } }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { Drag.let-go(); }
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { root.options("thread", { x: self.absolute-position.x + self.mouse-x + 192px, y: self.absolute-position.y + self.mouse-y }); }
+        }
+    }
+    if App.renaming != item.id: HorizontalLayout {
+        x: 0;
+        y: root.two ? 6px : 7px;
+        height: 20px;
+        padding-left: 10px;
+        padding-right: 10px + root.counted;
+        spacing: 8px;
+        VerticalLayout { alignment: center; Logo { provider: item.logo; size: 14px; } }
+        Text { text: item.title; color: Theme.text; font-size: Theme.body; font-weight: item.mood == Mood.done || item.mood == Mood.failed ? 600 : 400; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        state := HorizontalLayout {
+            spacing: 5px;
+            opacity: root.hot ? 0 : 1;
+            if item.pr > 0: Text { text: "#" + item.pr; color: PullMark.tint(item.pr-state); font-size: Theme.caption; vertical-alignment: center; }
+            if root.working: VerticalLayout { alignment: center; Turning { } }
+            if root.working: Text { text: item.when == "" ? "Working" : "Working " + item.when; color: Theme.live; font-size: Theme.caption; vertical-alignment: center; }
+            if item.pinned && !root.working: VerticalLayout { alignment: center; Icon { source: Icons.pin; size: 11px; tint: Theme.faint; } }
+            if !root.working: Text { text: item.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            if item.mood == Mood.needs || item.mood == Mood.done || item.mood == Mood.failed: VerticalLayout { alignment: center; Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: item.mood == Mood.needs ? Theme.caution : item.mood == Mood.failed ? Theme.danger : Theme.success; } }
+        }
+    }
+    if root.two: HorizontalLayout {
+        x: 0;
+        y: 27px;
+        height: 18px;
+        padding-left: 32px;
+        padding-right: 10px;
+        spacing: 5px;
+        if item.worktree: VerticalLayout { alignment: center; Icon { source: Icons.branch; size: 11px; } }
+        Text { text: item.line; color: item.mood == Mood.needs ? Theme.caution : item.mood == Mood.failed ? Theme.danger : Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        if item.under > 0: Rectangle { width: 36px; }
+    }
+    // What stands under it: how many, and a click closes them.
+    kids := TouchArea {
+        visible: item.under > 0;
+        x: parent.width - self.width - 6px;
+        y: root.two ? 26px : 7px;
+        width: item.under > 0 ? 38px : 0px;
+        height: 20px;
+        accessible-role: button;
+        accessible-label: item.folded ? "Show what it started" : "Hide what it started";
+        accessible-action-default => { Work.fold("under:" + item.id); }
+        clicked => { Work.fold("under:" + item.id); }
+        Rectangle {
+            border-radius: 6px;
+            background: kids.has-hover ? Theme.selected : transparent;
+            HorizontalLayout {
+                padding-left: 5px;
+                padding-right: 3px;
+                spacing: 3px;
+                alignment: end;
+                VerticalLayout { alignment: center; Icon { source: Icons.agents; size: 11px; tint: Theme.faint; } }
+                Text { text: item.under; color: Theme.muted; font-size: Theme.caption; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Icon { source: item.folded ? Icons.right : Icons.down; size: 10px; tint: Theme.faint; } }
+            }
+        }
+    }
+    HorizontalLayout {
+        x: parent.width - self.preferred-width - 5px - root.counted;
+        y: root.two ? 6px : 7px;
+        width: self.preferred-width;
+        height: 20px;
+        spacing: 1px;
+        visible: root.hot && App.renaming != item.id;
+        snooze := RowButton { icon: Icons.snooze; label: "Snooze"; clicked => { root.options("snooze", { x: self.absolute-position.x + 20px, y: self.absolute-position.y + 24px }); } }
+        settle := RowButton { icon: Icons.good; label: "Settle"; clicked => { Work.settle(item.id); } }
+        dots := RowButton { icon: Icons.more; label: "Actions for " + item.title; clicked => { root.options("thread", { x: self.absolute-position.x + 20px, y: self.absolute-position.y + 24px }); } }
+    }
+}
+
+/// Under a thread: one its agent started, or a sub-agent at work.
+component UnderRow inherits Rectangle {
+    in property <WorkRow> item;
+    property <bool> agent: item.kind == WorkKind.agent;
+    property <bool> open: !agent && Work.chat == item.id;
+    property <bool> menu: !agent && Work.menu-for == item.id && App.over == Over.work-before;
+    accessible-role: list-item;
+    accessible-label: item.title;
+    accessible-item-selected: open;
+    accessible-action-default => { Work.open(item.id); }
+    Rectangle { x: 16.5px; y: 0; width: 1px; height: 100%; background: Theme.edge; }
+    Rectangle {
+        x: 26px;
+        width: parent.width - 26px;
+        border-radius: Theme.round;
+        background: root.open ? Theme.selected : (touch.has-hover || root.menu ? Theme.hover : transparent);
+        if App.renaming == item.id && !root.agent: Naming { height: 28px; item: { id: item.id, title: item.title }; }
+        touch := TouchArea {
+            enabled: root.agent || App.renaming != item.id;
+            clicked => { Work.open(item.id); }
+            pointer-event(event) => {
+                if (!root.agent && event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { Work.list-menu("thread", item.id); App.show(Over.work-before, { x: self.absolute-position.x + self.mouse-x + 192px, y: self.absolute-position.y + self.mouse-y }); }
+            }
+        }
+        if root.agent || App.renaming != item.id: HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 10px;
+            spacing: 7px;
+            VerticalLayout { alignment: center; Logo { provider: item.logo; size: 12px; } }
+            Text { text: item.title; color: root.open || touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: root.agent ? 0 : 1; }
+            if root.agent: Text { text: item.line; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            Text { text: item.when; color: item.mood == Mood.working ? Theme.live : Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                if item.mood == Mood.working: Turning { size: 11px; }
+                if item.mood == Mood.needs: Icon { source: Icons.asked; size: 12px; tint: Theme.caution; }
+                if item.mood == Mood.done: Icon { source: Icons.check; size: 12px; tint: Theme.success; }
+                if item.mood == Mood.failed: Icon { source: Icons.close; size: 12px; tint: Theme.danger; }
+                if item.mood == Mood.stopped: Icon { source: Icons.stop; size: 11px; tint: Theme.faint; }
+                if item.mood == Mood.none: Icon { source: root.agent ? Icons.clock : Icons.check; size: 11px; tint: Theme.faint; }
+            }
+        }
+    }
+}
+
+/// "Settled 12", and the threads in it.
+component RestRow inherits Rectangle {
+    in property <WorkRow> item;
+    property <bool> menu: item.kind == WorkKind.rested && Work.menu-for == item.id && App.over == Over.work-before;
+    height: 28px;
+    if item.kind == WorkKind.section: head := TouchArea {
+        accessible-role: button;
+        accessible-label: item.title;
+        accessible-expandable: true;
+        accessible-expanded: !item.folded;
+        accessible-action-default => { Work.fold(item.id); }
+        clicked => { Work.fold(item.id); }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 6px;
+            Text { text: item.title; color: head.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: item.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            VerticalLayout { alignment: center; Icon { source: item.folded ? Icons.right : Icons.down; size: 11px; tint: Theme.faint; } }
+        }
+    }
+    if item.kind == WorkKind.more: more := TouchArea {
+        accessible-role: button;
+        accessible-label: item.title;
+        accessible-action-default => { Work.more(item.id); }
+        clicked => { Work.more(item.id); }
+        Text { x: 32px; height: 100%; text: item.title; color: more.has-hover ? Theme.text : Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+    }
+    if item.kind == WorkKind.rested: Rectangle {
+        border-radius: Theme.round;
+        background: over.has-hover || back.hover || root.menu ? Theme.hover : transparent;
+        accessible-role: list-item;
+        accessible-label: item.title;
+        accessible-action-default => { Work.open(item.id); }
+        over := TouchArea {
+            clicked => { Work.open(item.id); }
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { Work.list-menu("thread", item.id); App.show(Over.work-before, { x: self.absolute-position.x + self.mouse-x + 192px, y: self.absolute-position.y + self.mouse-y }); }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Logo { opacity: 0.55; provider: item.logo; size: 14px; } }
+            Text { text: item.title; color: over.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            Text { text: item.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; opacity: over.has-hover || back.hover ? 0 : 1; }
+        }
+        back := RowButton { x: parent.width - 25px; y: 4px; visible: over.has-hover || self.hover; icon: Icons.rewind; label: "Bring back to the list"; clicked => { Work.bring-back(item.id); } }
+    }
+}
+
+component FolderRow inherits Rectangle {
+    in property <WorkRow> item;
+    property <bool> hot: touch.has-hover || fold.has-hover || dots.hover || new.hover || menu;
+    property <bool> menu: Work.menu == "project-row" && Work.menu-for == item.id && App.over == Over.work-before;
+    border-radius: Theme.round;
+    background: hot ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: item.title;
+    accessible-expandable: true;
+    accessible-expanded: !item.folded;
+    accessible-action-default => { Work.fold(item.id); }
+    touch := TouchArea { x: 36px; width: parent.width - 36px; clicked => { if (item.kind == WorkKind.loose) { Work.fold(item.id); } else { Work.start(item.id); } } }
+    fold := TouchArea { x: 0; width: 36px; clicked => { Work.fold(item.id); } }
+    Icon { x: 10.5px; source: root.hot ? (item.folded ? Icons.right : Icons.down) : (item.kind == WorkKind.loose ? Icons.no-folder : Icons.folder); size: root.hot || item.kind == WorkKind.loose ? 14px : 15px; }
+    HorizontalLayout {
+        padding-left: 36px;
+        padding-right: 4px;
+        spacing: 2px;
+        Text { text: item.title; color: Theme.text; font-size: Theme.body; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        dots := IconButton {
+            y: 4px; size: 24px; icon: Icons.more; tint: Theme.muted;
+            visible: root.hot && item.kind == WorkKind.project;
+            label: "Actions for " + item.title;
+            clicked => { Work.list-menu("project-row", item.id); App.show(Over.work-before, { x: self.absolute-position.x + 24px, y: self.absolute-position.y + 28px }); }
+        }
+        new := IconButton { y: 4px; size: 24px; icon-size: 13px; icon: Icons.new; tint: Theme.muted; visible: root.hot && item.kind == WorkKind.project; label: "New thread in " + item.title; clicked => { Work.start(item.id); } }
+    }
+}
+
+component BotRow inherits Rectangle {
+    in property <WorkRow> item;
+    property <bool> menu: Work.menu == "bot" && Work.menu-for == item.id && App.over == Over.work-before;
+    property <bool> hot: touch.has-hover || dots.hover || menu;
+    border-radius: Theme.round;
+    background: Work.chat == item.id && item.id != "" ? Theme.selected : (root.hot ? Theme.hover : transparent);
+    touch := TouchArea {
+        clicked => { Work.open-bot(item.id); }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { Work.list-menu("bot", item.id); App.show(Over.work-before, { x: self.absolute-position.x + self.mouse-x + 208px, y: self.absolute-position.y + self.mouse-y }); }
+        }
+    }
+    accessible-role: list-item;
+    accessible-label: item.title;
+    accessible-action-default => { Work.open-bot(item.id); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                Image { width: 24px; height: 24px; source: Faces.of(item.face); }
+                if item.mood != Mood.none: MoodDot { x: 17px; y: 17px; mood: item.mood; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: item.title; color: Theme.text; font-size: Theme.body; font-weight: item.mood == Mood.done || item.mood == Mood.failed ? 600 : 400; overflow: elide; horizontal-stretch: 1; }
+                Text { text: item.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; opacity: root.hot ? 0 : 1; }
+            }
+            Text { text: item.line; color: item.mood == Mood.needs ? Theme.caution : Theme.muted; font-size: Theme.label; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; Icon { source: Icons.right; size: 13px; tint: Theme.faint; } }
+    }
+    dots := IconButton {
+        x: parent.width - self.width - 6px;
+        y: 4px;
+        size: 24px;
+        icon: Icons.more;
+        tint: Theme.muted;
+        opacity: root.hot || self.focused ? 1 : 0;
+        label: "Actions for " + item.title;
+        clicked => { Work.list-menu("bot", item.id); App.show(Over.work-before, { x: self.absolute-position.x + 24px, y: self.absolute-position.y + 28px }); }
+    }
+}
+
+component CodeRow inherits Rectangle {
+    in property <WorkRow> item;
+    property <length> tall: item.kind == WorkKind.thread ? (item.line != "" ? 50px : 34px) : item.kind == WorkKind.bot ? 48px : item.kind == WorkKind.project || item.kind == WorkKind.loose || item.kind == WorkKind.no-bots ? 32px : 28px;
+    height: item.gap + tall;
+    Rectangle {
+        y: item.gap;
+        height: root.tall;
+        if item.kind == WorkKind.bots: Head { text: "Bots"; add: "New bot"; added => { Work.open-bot("new"); } }
+        if item.kind == WorkKind.no-bots: none := Rectangle {
+            border-radius: Theme.round;
+            background: over.has-hover ? Theme.hover : transparent;
+            over := TouchArea {
+                accessible-role: button;
+                accessible-label: "New bot";
+                accessible-action-default => { Work.open-bot("new"); }
+                clicked => { Work.open-bot("new"); }
+            }
+            Image { x: 10px; width: 18px; height: 18px; source: Faces.of(0); opacity: 0.7; }
+            Text { x: 38px; height: 100%; text: "Give a bot a job and a schedule"; color: over.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            if over.has-hover: hide := TouchArea { x: parent.width - 44px; width: 44px; clicked => { Work.hide-bots(); } Text { text: "Hide"; color: hide.has-hover ? Theme.text : Theme.faint; font-size: Theme.label; } }
+        }
+        if item.kind == WorkKind.bot: BotRow { item: item; }
+        if item.kind == WorkKind.projects: Head {
+            text: item.title;
+            add: "Add a project folder";
+            added => { Work.add-project(); }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; tint: Theme.muted; visible: Work.project-count > 1 && self.hover; icon: Work.all-folded ? Icons.unfold-all : Icons.fold-all; label: Work.all-folded ? "Expand all" : "Collapse all"; clicked => { Work.fold-all(); } } }
+        }
+        if item.kind == WorkKind.project || item.kind == WorkKind.loose: FolderRow { item: item; }
+        if item.kind == WorkKind.thread: ThreadRow { item: item; }
+        if item.kind == WorkKind.child || item.kind == WorkKind.agent: UnderRow { item: item; }
+        if item.kind == WorkKind.note: Text { x: 10px; width: parent.width - 20px; height: 100%; text: item.title; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+        if item.kind == WorkKind.more: more := TouchArea {
+            accessible-role: button;
+            accessible-label: item.title;
+            accessible-action-default => { Work.more(item.id); }
+            clicked => { Work.more(item.id); }
+            Text { x: 10px; height: 100%; text: item.title; color: more.has-hover ? Theme.text : Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    property <bool> code: App.page == Page.work;
+    width: 288px;
+    background: Theme.chrome;
+    WindowDrag { y: 0; height: 40px; }
+    HorizontalLayout { x: parent.width - self.width - 8px; y: 0; width: self.preferred-width; height: 40px; BackForward { } }
+    Rectangle { x: 0; y: 40px; width: 1px; height: parent.height - 40px; background: Theme.edge; }
+    VerticalLayout {
+        y: 40px;
+        height: parent.height - 40px;
+        padding-left: 9px;
+        padding-right: 8px;
+        spacing: 4px;
+        ModeSwitch { }
+        HorizontalLayout {
+            padding-top: 4px;
+            spacing: 2px;
+            WideButton { tall: 32px; filled: true; horizontal-stretch: 1; icon: Icons.search; text: "Search"; keys: MenuKeys.hint("app.commandPalette", MenuKeys.version); clicked => { App.over = Over.palette; } }
+            if root.code: VerticalLayout { alignment: center; IconButton { icon-size: 15px; icon: Icons.arrange; label: "Arrange threads"; clicked => { Work.list-menu("arrange", ""); App.show(Over.work-before, { x: self.absolute-position.x + 28px, y: self.absolute-position.y + 34px }); } } }
+            VerticalLayout { alignment: center; IconButton { icon-size: 15px; icon: Icons.new; label: root.code ? "New thread" : "New chat"; clicked => { if (root.code) { Work.start(""); } else { App.new-chat(""); } } } }
+        }
+        if root.code: WideButton { icon: Icons.design; text: "Design"; clicked => { Work.design(); } }
+        WideButton { icon: Icons.import; text: root.code ? "Import a session" : "Import a chat"; clicked => { App.over = Over.import; } }
+        Rectangle { height: 0px; }
+        if root.code: ListView {
+            vertical-stretch: 1;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            for row in Work.rows: CodeRow { width: parent.visible-width; item: row; }
+        }
+        // Snoozed and settled threads stay at the bottom, however long the list is.
+        if root.code && Work.resting.length > 0: Rectangle {
+            height: min(Work.resting.length * 28px, root.height * 0.36) + 4px;
+            ListView {
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                for row in Work.resting: RestRow { width: parent.visible-width; item: row; }
+            }
+        }
+        if !root.code: ListView {
+            vertical-stretch: 1;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            for row in App.rows: Row { width: parent.visible-width; item: row; }
+        }
+        if Moves.arrivals.length > 0: Arrivals { }
+        if Moves.arrivals.length == 0 && (Welcome.lesson.id != "" || Welcome.aside): Aside { }
+    }
+}
+
+component PeekLine inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> logo;
+    in property <string> text;
+    in property <color> tint: Theme.muted;
+    height: 22px;
+    spacing: 8px;
+    VerticalLayout { width: 14px; alignment: center; if root.logo == "": Icon { source: root.icon; size: 13px; tint: root.tint; } if root.logo != "": Logo { provider: root.logo; size: 13px; } }
+    Text { text: root.text; color: root.tint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+}
+
+/// Beside a thread in the sidebar: where it works, and on what.
+export component PeekCard inherits Rectangle {
+    property <Peek> about: Work.peeked;
+    width: 272px;
+    height: lines.preferred-height;
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    background: Theme.pane-glass;
+    backdrop-blur: 26px;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.dark ? transparent : #0000002e;
+    lines := VerticalLayout {
+        padding: 12px;
+        spacing: 1px;
+        Text { text: about.title; color: Theme.text; font-size: Theme.body; font-weight: 600; wrap: word-wrap; }
+        Rectangle { height: 5px; }
+        if about.project != "": PeekLine { icon: Icons.folder; text: about.project; }
+        if about.branch != "": PeekLine { icon: about.worktree ? Icons.worktree : Icons.branch; text: about.worktree ? about.branch + ", in its own worktree" : about.branch; }
+        if about.model != "": PeekLine { logo: about.logo; text: about.model; }
+        if about.pr > 0: PeekLine { icon: Icons.pull; tint: PullMark.tint(about.pr-state); text: "Pull request #" + about.pr + (about.pr-state == 2 ? ", merged" : about.pr-state == 3 ? ", closed" : ", open"); }
+        PeekLine { icon: Icons.clock; text: about.at == "now" ? "Just now" : about.at + " ago"; }
+    }
+}

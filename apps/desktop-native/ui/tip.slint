@@ -1,0 +1,115 @@
+// The small label under what you point at, and a tab you drag. Both are drawn
+// once, over everything (app.slint).
+import { Theme, Logos } from "theme.slint";
+
+/// What a button does, and its keys, once you point at it for a moment.
+export global Tip {
+    in-out property <string> text;
+    in-out property <string> keys;
+    in-out property <Point> at;
+    in-out property <length> wide;
+    in-out property <length> tall;
+    /// 0 below it, 1 above, 2 to its right.
+    in-out property <int> side;
+    in-out property <bool> shown;
+    /// One was just there: the next comes at once.
+    in-out property <bool> warm;
+    public function over(text: string, keys: string, at: Point, wide: length, tall: length, side: int) {
+        self.text = text; self.keys = keys; self.at = at; self.wide = wide; self.tall = tall; self.side = side;
+        self.shown = self.warm;
+    }
+    public function out(text: string, at: Point) { if (self.text == text && self.at.x == at.x && self.at.y == at.y) { self.text = ""; self.shown = false; } }
+    public function hide() { self.text = ""; self.shown = false; self.warm = false; }
+}
+
+export component TipLayer inherits Rectangle {
+    Timer { interval: 420ms; running: Tip.text != "" && !Tip.shown; triggered => { Tip.shown = true; Tip.warm = true; } }
+    Timer { interval: 350ms; running: Tip.text == "" && Tip.warm; triggered => { Tip.warm = false; } }
+    if Tip.shown && Tip.text != "": Rectangle {
+        property <length> below: Tip.at.y + Tip.tall + 6px;
+        property <length> over: Tip.at.y - self.height - 6px;
+        x: Tip.side == 2 ? Tip.at.x + Tip.wide + 8px : clamp(Tip.at.x + (Tip.wide - self.width) / 2, 6px, max(6px, root.width - self.width - 6px));
+        y: Tip.side == 2 ? Tip.at.y + (Tip.tall - self.height) / 2 : (Tip.side == 1 && self.over > 4px) || self.below + self.height > root.height - 4px ? self.over : self.below;
+        width: line.preferred-width;
+        height: 26px;
+        border-radius: 7px;
+        background: Theme.tip;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Theme.shadow;
+        line := HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 9px;
+            spacing: 8px;
+            Text { text: Tip.text; color: Theme.text; font-size: Theme.label; vertical-alignment: center; }
+            if Tip.keys != "": Text { text: Tip.keys; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+/// What you drag, at the pointer.
+export component DragLayer inherits Rectangle {
+    if Drag.tab != "": Rectangle {
+        x: clamp(Drag.at.x + 10px, 4px, root.width - self.width - 4px);
+        y: clamp(Drag.at.y + 8px, 4px, root.height - self.height - 4px);
+        width: min(220px, line.preferred-width);
+        height: 30px;
+        border-radius: Theme.round;
+        background: Theme.pane-glass;
+        backdrop-blur: 14px;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        // Escape leaves everything where it was.
+        FocusScope { width: 0; height: 0; init => { self.focus(); } key-pressed(event) => { if (event.text == Key.Escape) { Drag.stop(); return accept; } reject } }
+        line := HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 11px;
+            spacing: 7px;
+            VerticalLayout { alignment: center; Image { width: 14px; height: 14px; image-fit: contain; source: Drag.logo != "" ? Logos.of(Drag.logo) : Drag.icon; colorize: Drag.logo == "anthropic" || Drag.logo == "claude" || Drag.logo == "antigravity" ? transparent : Theme.text; } }
+            Text { text: Drag.title; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+        }
+    }
+}
+
+/// A tab, a thread or a file on its way to a pane.
+export global Drag {
+    /// "" while nothing is dragged.
+    in-out property <string> tab;
+    in-out property <string> title;
+    in-out property <string> logo;
+    in-out property <image> icon;
+    /// The pane it comes from, "" for a list; and whether it is the only tab there.
+    in-out property <string> from;
+    in-out property <bool> alone;
+    in-out property <Point> at;
+    /// Where it would land: the pane, which side (0 among its tabs, 1 left, 2
+    /// right, 3 top, 4 bottom), and before which tab.
+    in-out property <string> pane;
+    in-out property <int> side;
+    in-out property <int> slot: -1;
+    /// Escape was pressed: nothing moves until you let go.
+    in-out property <bool> off;
+    callback drop(tab: string, pane: string, side: int, slot: int);
+
+    /// Call it from `moved`. It begins once you clearly mean to drag.
+    public function moved(tab: string, title: string, logo: string, icon: image, from: string, alone: bool, began: Point, now: Point) {
+        if (self.off) { return; }
+        if (self.tab == "" && abs(now.x / 1px - began.x / 1px) + abs(now.y / 1px - began.y / 1px) < 7) { return; }
+        self.at = now;
+        if (self.tab == "") {
+            self.pane = ""; self.slot = -1; self.side = 0;
+            self.title = title; self.logo = logo; self.icon = icon; self.from = from; self.alone = alone;
+            self.tab = tab;
+            Tip.hide();
+        }
+    }
+    /// Call it when the button goes up.
+    public function let-go() {
+        if (self.tab != "" && self.pane != "") { self.drop(self.tab, self.pane, self.side, self.slot); }
+        self.tab = "";
+        self.off = false;
+    }
+    public function stop() { self.tab = ""; self.off = true; }
+}

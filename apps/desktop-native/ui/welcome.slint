@@ -1,0 +1,342 @@
+// The first run, the list of what to set up and try, and the tips beside the
+// thread list.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Welcome, WelcomeStep } from "welcomestate.slint";
+import { Icon, Logo, IconButton, Button, Dialog, Press, Quiet, Switch, Spinner, WindowDrag } from "parts.slint";
+
+/// A choice with an edge around it.
+component Choice inherits Press {
+    in property <bool> on;
+    checkable: true;
+    checked: root.on;
+    Rectangle {
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: root.on ? Theme.text : root.hover ? Theme.edge-strong : Theme.edge;
+        background: root.on ? Theme.selected : root.hover ? Theme.hover : transparent;
+        animate background, border-color { duration: Theme.quick; }
+        @children
+    }
+}
+
+component Agents inherits VerticalLayout {
+    property <int> columns: 2;
+    spacing: 10px;
+    Rectangle {
+        height: ceil(Welcome.agents.length / root.columns) * 66px - 10px;
+        for one[at] in Welcome.agents: Choice {
+            property <length> wide: (parent.width - 10px) / 2;
+            x: mod(at, root.columns) * (self.wide + 10px);
+            y: floor(at / root.columns) * 66px;
+            width: self.wide;
+            height: 56px;
+            label: one.name + ", " + one.note;
+            on: one.chosen;
+            clicked => { Welcome.choose-agent(one.id); }
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 14px; spacing: 13px;
+                VerticalLayout { alignment: center; Logo { provider: one.logo; size: 20px; } }
+                VerticalLayout {
+                    alignment: center; spacing: 1px; horizontal-stretch: 1;
+                    Text { text: one.name; color: Theme.text; font-size: Theme.body; font-weight: 500; overflow: elide; }
+                    Text { text: one.note; color: one.careful ? Theme.caution : Theme.muted; font-size: Theme.label; overflow: elide; }
+                }
+                if one.chosen: VerticalLayout { alignment: center; Icon { source: Icons.check; size: 15px; tint: Theme.text; } }
+            }
+        }
+    }
+    if Welcome.looking: HorizontalLayout {
+        alignment: center; spacing: 8px; height: 28px;
+        VerticalLayout { alignment: center; Spinner { size: 13px; } }
+        Text { text: "Looking for agents on this computer"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    }
+    if !Welcome.looking: HorizontalLayout { alignment: center; Quiet { icon: Icons.add; text: "Set up another agent"; clicked => { Welcome.finish("agents"); } } }
+}
+
+component Modes inherits VerticalLayout {
+    spacing: 8px;
+    for one in Welcome.modes: Choice {
+        height: 58px;
+        label: one.name + ", " + one.about;
+        on: one.chosen;
+        clicked => { Welcome.choose-mode(one.id); }
+        HorizontalLayout {
+            padding-left: 18px; padding-right: 16px; spacing: 12px;
+            VerticalLayout {
+                alignment: center; spacing: 1px; horizontal-stretch: 1;
+                Text { text: one.name; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+                Text { text: one.about; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+            }
+            if one.chosen: VerticalLayout { alignment: center; Icon { source: Icons.check; size: 15px; tint: Theme.text; } }
+        }
+    }
+}
+
+/// A window in small: what the look does to it.
+component Small inherits Rectangle {
+    in property <bool> dark;
+    property <color> ink: root.dark ? #f5f5f5 : #171717;
+    background: root.dark ? #0a0a0a : #ffffff;
+    clip: true;
+    Rectangle { x: 0; y: 0; width: 28%; height: 100%; background: root.dark ? #171717 : #f1f1f1;
+        for row in 4: Rectangle { x: parent.width * 0.16; y: 14px + row * 11px; width: row == 0 ? 60% : 46%; height: 4px; border-radius: 2px; background: root.ink.with-alpha(row == 0 ? 0.5 : 0.2); } }
+    Rectangle { x: parent.width * 0.38; y: 26px; width: 34%; height: 5px; border-radius: 2.5px; background: root.ink.with-alpha(0.75); }
+    Rectangle { x: parent.width * 0.38; y: 37px; width: 50%; height: 4px; border-radius: 2px; background: root.ink.with-alpha(0.25); }
+    Rectangle { x: parent.width * 0.38; y: parent.height - 30px; width: 52%; height: 18px; border-radius: 7px; border-width: 1px; border-color: root.ink.with-alpha(0.25); background: root.ink.with-alpha(0.05); }
+}
+
+component Look inherits VerticalLayout {
+    spacing: 22px;
+    Rectangle {
+        height: 142px;
+        for name[mode] in ["Same as the system", "Light", "Dark"]: Choice {
+            x: mode * (self.width + 12px); y: 0;
+            width: (parent.width - 24px) / 3;
+            height: 142px;
+            label: name;
+            on: Theme.mode == mode;
+            clicked => { App.set-theme(mode); }
+            VerticalLayout {
+                padding: 8px; spacing: 6px;
+                Rectangle {
+                    height: 98px;
+                    border-radius: 9px;
+                    clip: true;
+                    border-width: 0px;
+                    if mode != 0: Small { width: 100%; height: 100%; dark: mode == 2; }
+                    if mode == 0: Small { width: 100%; height: 100%; dark: false; }
+                    // The other half of it is dark.
+                    if mode == 0: Rectangle { x: parent.width / 2; width: parent.width / 2; clip: true; Small { x: -parent.width; width: parent.width * 2; height: 100%; dark: true; } }
+                }
+                Text { text: name; color: Theme.text; font-size: Theme.label; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 24px;
+        VerticalLayout {
+            horizontal-stretch: 1; spacing: 2px;
+            Text { text: "Tell me when a thread finishes or needs me"; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+            Text { text: "While you are in another app"; color: Theme.muted; font-size: Theme.label; }
+        }
+        VerticalLayout { alignment: center; Switch { label: "Thread notifications"; checked: Welcome.tells; clicked => { Welcome.set-tells(!Welcome.tells); } } }
+    }
+}
+
+component Begin inherits VerticalLayout {
+    spacing: 8px;
+    for one in [
+        { id: "folder", icon: Icons.folder-new, name: "Open a project folder", about: "Agents read and change the files in it" },
+        { id: "import", icon: Icons.import, name: "Bring a session with you", about: "From Claude Code, Codex, Cursor, Gemini, OpenCode, or a ChatGPT or Claude link" },
+        { id: "", icon: Icons.chat, name: "Look around first", about: "You can do both later from the sidebar" },
+    ]: go := Choice {
+        height: 64px;
+        label: one.name;
+        checkable: false;
+        clicked => { Welcome.finish(one.id); }
+        HorizontalLayout {
+            padding-left: 18px; padding-right: 16px; spacing: 15px;
+            VerticalLayout { alignment: center; Icon { source: one.icon; size: 18px; tint: go.hover ? Theme.text : Theme.muted; } }
+            VerticalLayout {
+                alignment: center; spacing: 1px; horizontal-stretch: 1;
+                Text { text: one.name; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+                Text { text: one.about; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+            }
+            VerticalLayout { alignment: center; Icon { source: Icons.right; size: 14px; tint: go.hover ? Theme.text : Theme.faint; } }
+        }
+    }
+}
+
+/// The first run. It covers the window.
+export component Setup inherits Rectangle {
+    property <int> last: 3;
+    property <int> page: Welcome.page;
+    property <[string]> titles: ["Pick your agent", "How much may it do alone?", "Make it yours", "What do we start with?"];
+    property <[string]> words: [
+        "New threads start with it, on the plan you already have. You can switch in every message.",
+        "This is where new threads begin. You can change it in each one.",
+        "All of this is in Settings too.",
+        "",
+    ];
+    function on() { if (Welcome.page < root.last) { Welcome.page += 1; } }
+    background: Theme.pane;
+    TouchArea { }
+    WindowDrag { y: 0; height: 48px; }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.RightArrow) { root.on(); return accept; }
+            if (event.text == Key.LeftArrow && Welcome.page > 0) { Welcome.page -= 1; return accept; }
+            if (event.text == Key.Escape) { Welcome.finish(""); return accept; }
+            reject
+        }
+        VerticalLayout {
+            alignment: center;
+            padding-top: 32px;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: min(600px, root.width - 64px);
+                    height: min(580px, root.height - 40px);
+                    Image { y: 0; source: Icons.app; width: 44px; height: 44px; image-fit: contain; image-rendering: smooth; }
+                    Text { y: 62px; width: 100%; height: 40px; text: root.titles[root.page]; color: Theme.text; font-size: 28px; font-family: Theme.title; letter-spacing: -0.7px; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { y: 104px; width: 100%; height: 22px; text: root.words[root.page]; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                    Flickable {
+                        x: 0; y: root.words[root.page] == "" ? 124px : 150px; width: 100%; height: parent.height - self.y - 52px;
+                        content-width: self.width;
+                        content-height: max(self.height, inside.preferred-height);
+                        mouse-drag-pan-enabled: false;
+                        inside := VerticalLayout {
+                            y: 0;
+                            width: 100%;
+                            height: self.preferred-height;
+                            if root.page == 0: Agents { }
+                            if root.page == 1: Modes { }
+                            if root.page == 2: Look { }
+                            if root.page == 3: Begin { }
+                        }
+                    }
+                    HorizontalLayout {
+                        y: parent.height - 32px;
+                        height: 32px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            alignment: start; spacing: 6px; horizontal-stretch: 1;
+                            for at in root.last + 1: VerticalLayout {
+                                alignment: center;
+                                Rectangle { width: at == root.page ? 22px : 6px; height: 6px; border-radius: 3px; background: at == root.page ? Theme.text : Theme.edge-strong; animate width { duration: Theme.still ? 0ms : 180ms; easing: ease-out; } }
+                            }
+                        }
+                        if root.page > 0: Button { tall: 32px; text: "Back"; clicked => { Welcome.page -= 1; keys.focus(); } }
+                        if root.page < root.last: Button { tall: 32px; primary: true; text: "Continue"; clicked => { root.on(); keys.focus(); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Mark inherits Rectangle {
+    in property <bool> done;
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    border-width: root.done ? 0px : 1.5px;
+    border-color: Theme.edge-strong;
+    background: root.done ? Theme.text : transparent;
+    if root.done: Icon { source: Icons.check; size: 11px; tint: Theme.pane; }
+}
+
+component StepRow inherits Rectangle {
+    in property <WelcomeStep> step;
+    property <bool> open: Welcome.at == step.id;
+    border-radius: Theme.large;
+    background: root.open ? Theme.hover : over.has-hover ? Theme.hover.with-alpha(0.04) : transparent;
+    height: all.preferred-height;
+    over := TouchArea {
+        clicked => { Welcome.at = root.open ? "" : step.id; }
+        accessible-role: button;
+        accessible-label: step.title + (step.done ? ", done" : "");
+        accessible-action-default => { self.clicked(); }
+    }
+    all := VerticalLayout {
+        padding-left: 14px; padding-right: 12px; padding-top: 11px; padding-bottom: 11px; spacing: 8px;
+        HorizontalLayout {
+            height: 20px; spacing: 13px;
+            VerticalLayout { alignment: center; Mark { done: step.done; } }
+            Text { text: step.title; color: step.done && !root.open ? Theme.muted : Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; Icon { source: step.icon; size: 15px; tint: Theme.faint; } }
+        }
+        if root.open: HorizontalLayout {
+            padding-left: 31px; spacing: 20px;
+            Text { text: step.text; color: Theme.muted; font-size: Theme.body; line-height-factor: Theme.relaxed; wrap: word-wrap; horizontal-stretch: 1; }
+            VerticalLayout { alignment: end; Button { tall: 30px; primary: !step.done; text: step.action; clicked => { Welcome.act(step.id); } } }
+        }
+    }
+}
+
+/// What there is to set up and try.
+export component StartedCard inherits Dialog {
+    title: "Getting started";
+    about: Welcome.done == Welcome.steps.length ? "All done. You know your way around." : Welcome.done + " of " + Welcome.steps.length + " done";
+    wide: 560px;
+    takes-keys: true;
+    close => { App.over = Over.none; }
+    VerticalLayout {
+        padding-top: 12px;
+        HorizontalLayout {
+            padding-left: 20px; padding-right: 20px;
+            Rectangle {
+                height: 4px; border-radius: 2px; background: Theme.hover;
+                Rectangle { x: 0; height: 100%; width: parent.width * (Welcome.steps.length == 0 ? 0 : Welcome.done / Welcome.steps.length); border-radius: 2px; background: Theme.text; }
+            }
+        }
+        Flickable {
+            height: min(root.height * 0.82 - 90px, list.preferred-height);
+            content-height: list.preferred-height;
+            mouse-drag-pan-enabled: false;
+            list := VerticalLayout {
+                padding: 10px;
+                for step in Welcome.steps: VerticalLayout {
+                    if step.group != "": Text { height: 32px; text: "  " + step.group; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                    StepRow { step: step; }
+                }
+            }
+        }
+    }
+}
+
+/// At the bottom of the sidebar: a tip, or how far you are.
+export component Aside inherits VerticalLayout {
+    padding-bottom: 8px;
+    if Welcome.lesson.id != "": Rectangle {
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge-strong;
+        background: Theme.card;
+        accessible-role: groupbox;
+        accessible-label: "Tip: " + Welcome.lesson.title;
+        VerticalLayout {
+            padding: 13px; padding-right: 10px; padding-bottom: 10px; spacing: 5px;
+            HorizontalLayout {
+                Text { text: Welcome.lesson.title; color: Theme.text; font-size: Theme.body; font-weight: 600; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+                VerticalLayout { alignment: start; IconButton { size: 22px; icon-size: 12px; icon: Icons.close; label: "Close"; clicked => { Welcome.learned("ok"); } } }
+            }
+            Text { text: Welcome.lesson.text; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+            HorizontalLayout {
+                padding-top: 5px; spacing: 6px; alignment: start;
+                if Welcome.lesson.action != "": Button { tall: 28px; primary: true; text: Welcome.lesson.action; clicked => { Welcome.learned("do"); } }
+                if Welcome.lesson.action == "": Button { tall: 28px; text: "Got it"; clicked => { Welcome.learned("ok"); } }
+                Quiet { height: 28px; text: "No more tips"; clicked => { Welcome.learned("never"); } }
+            }
+        }
+    }
+    if Welcome.lesson.id == "" && Welcome.aside: one := Press {
+        label: "Getting started, " + Welcome.done + " of " + Welcome.steps.length + " done";
+        height: 34px;
+        clicked => { Welcome.open(); }
+        Rectangle { border-radius: Theme.round; background: one.hover ? Theme.hover : transparent; }
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 6px; spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 16px; height: 16px;
+                    Rectangle { border-radius: 8px; border-width: 2px; border-color: Theme.edge-strong; }
+                    Path {
+                        property <angle> to: Welcome.steps.length == 0 ? 0deg : 359.9deg * Welcome.done / Welcome.steps.length;
+                        width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                        stroke: Theme.text; stroke-width: 2px; stroke-line-cap: round;
+                        visible: Welcome.done > 0;
+                        MoveTo { x: 8; y: 1; }
+                        ArcTo { x: 8 + 7 * sin(to); y: 8 - 7 * cos(to); radius-x: 7; radius-y: 7; sweep: true; large-arc: to > 180deg; }
+                    }
+                }
+            }
+            Text { text: "Getting started"; color: one.hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: one.hover ? "" : Welcome.done + " of " + Welcome.steps.length; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            if one.hover: VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 12px; icon: Icons.close; label: "Put away. It stays in the gear menu"; clicked => { Welcome.put-away(); } } }
+        }
+    }
+}
