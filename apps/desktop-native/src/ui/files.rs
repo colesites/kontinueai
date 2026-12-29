@@ -810,7 +810,7 @@ pub fn run(window: &MainWindow, pane: &str, what: &str) -> bool {
         },
         "keep" => if let Some(key) = key { change(window, |shelf| { if let Some(doc) = shelf.docs.get_mut(&key) { doc.conflict = false; } vec![key] }) },
         "outside" => if let Some(key) = key {
-            if let Err(error) = engine::api::open_path(tauri::AppHandle::default(), key.0, key.1) { app.set_notice(error.into()); }
+            if let Err(error) = engine::api::open_path(key.0, key.1) { app.set_notice(error.into()); }
         },
         "format" => if let Some(key) = key { format(window, key, |_, _| {}) },
         "wrap" => pref(|prefs| prefs.word_wrap = !prefs.word_wrap),

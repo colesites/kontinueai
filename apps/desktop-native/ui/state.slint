@@ -213,10 +213,12 @@ export global App {
     /// The theme on screen changed, by you or by the system.
     callback dark-changed();
 
+    /// Where the page starts in the window: on Windows and Linux the menu bar is above it.
+    in-out property <length> top;
     /// Opens a menu beside what was clicked.
     public function show(what: Over, at: Point) {
         root.over-x = at.x;
-        root.over-y = at.y;
+        root.over-y = at.y - root.top;
         root.over = what;
     }
     public function ask-to-delete(chat: string, title: string) {

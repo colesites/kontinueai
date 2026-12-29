@@ -171,7 +171,7 @@ pub fn again() -> Result<()> {
     let id = std::process::id();
     let (app, open) = match place() { Ok(app) if cfg!(target_os = "macos") => (app, "/usr/bin/open \"$0\""), Ok(app) => (app, "exec \"$0\""), Err(_) => (std::env::current_exe()?, "exec \"$0\"") };
     if cfg!(windows) { std::process::Command::new(app).spawn()?; return Ok(()) }
-    std::process::Command::new("/bin/sh").arg("-c").arg(format!("n=0; while kill -0 {id} 2>/dev/null && [ $n -lt 150 ]; do sleep 0.2; n=$((n+1)); done; {open}")).arg(app).spawn()?;
+    engine::system::command("/bin/sh").arg("-c").arg(format!("n=0; while kill -0 {id} 2>/dev/null && [ $n -lt 150 ]; do sleep 0.2; n=$((n+1)); done; {open}")).arg(app).spawn()?;
     Ok(())
 }
 

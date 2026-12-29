@@ -19,7 +19,7 @@
     "dev:convex": "bun run --cwd packages/backend/convex dev",
     "dev:scraper-api": "bun run --cwd packages/backend/scraper dev",
     "dev:scraper": "bun run --cwd apps/scraper dev",
-    "dev:desktop": "bun run --cwd apps/desktop tauri dev --config src-tauri/tauri.dev.conf.json",
+    "dev:desktop": "cargo run --profile quick --manifest-path apps/desktop-native/Cargo.toml",
     "build": "bun run build:web && bun run build:mobile && bun run build:convex && bun run build:scraper-api",
     "build:web": "bun run --cwd apps/web build",
     "build:marketing": "bun run --cwd apps/marketing build",
@@ -28,8 +28,7 @@
     "eas:mobile:preview": "bun run --cwd apps/mobile-app eas:preview",
     "build:convex": "bun run --cwd packages/backend/convex build",
     "build:scraper-api": "bun run --cwd packages/backend/scraper typecheck",
-    "dev:desktop-native": "cargo run --profile quick --manifest-path apps/desktop-native/Cargo.toml",
-    "build:desktop": "bun run --cwd apps/desktop tauri build",
+    "build:desktop": "apps/desktop-native/package/build.sh --quick",
     "convex:codegen": "bun run --cwd packages/backend/convex codegen",
     "convex:deploy": "bun run --cwd packages/backend/convex deploy",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
@@ -40,8 +39,7 @@
     "test": "bun run test:convex && bun run test:web && bun run test:mobile && bun run test:desktop",
     "test:convex": "bun test packages/backend/convex/convex",
     "check:models": "bun scripts/check-models.ts",
-    "test:desktop-native": "cargo test --manifest-path apps/desktop-native/Cargo.toml",
-    "test:desktop": "bun run --cwd apps/desktop test",
+    "test:desktop": "cargo test --manifest-path apps/desktop-native/Cargo.toml",
     "test:mobile": "bun run --cwd apps/mobile-app test",
     "test:web": "bun run --cwd apps/web test",
     "typecheck": "bun run typecheck:web && bun run typecheck:mobile && bun run typecheck:convex && bun run typecheck:scraper-api",
@@ -50,7 +48,7 @@
     "typecheck:mobile": "bun run --cwd apps/mobile-app typecheck",
     "typecheck:web": "bun run --cwd apps/web typecheck",
     "typecheck:marketing": "bun run --cwd apps/marketing typecheck",
-    "typecheck:desktop": "bun run --cwd apps/desktop typecheck"
+    "typecheck:desktop": "cargo check --manifest-path apps/desktop-native/Cargo.toml"
   },
   "workspaces": [
     "apps/*",

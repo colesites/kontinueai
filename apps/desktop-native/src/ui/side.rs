@@ -596,7 +596,7 @@ fn reveal(path: &str) {
             run.arg(format!("/select,{path}"));
             run
         } else {
-            let mut run = std::process::Command::new("xdg-open");
+            let mut run = engine::system::command("xdg-open");
             run.arg(std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new("/")));
             run
         };

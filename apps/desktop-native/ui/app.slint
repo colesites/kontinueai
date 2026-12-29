@@ -273,7 +273,7 @@ export component MainWindow inherits Window {
             Text { text: "Drop to attach"; color: Theme.text; font-size: Theme.lead; font-weight: 600; }
         }
     }
-    if root.ready && Work.peeked.chat != "" && App.over == Over.none: PeekCard { x: Work.peek-at.x; y: min(Work.peek-at.y, root.height - self.height - 12px); }
+    if root.ready && Work.peeked.chat != "" && App.over == Over.none: PeekCard { x: Work.peek-at.x; y: min(Work.peek-at.y - App.top, root.height - self.height - 12px); }
     if root.ready && Welcome.first: Setup { }
     if root.ready: Overlays { }
     if App.over == Over.design-colour: ColourMenu { }
@@ -293,5 +293,9 @@ export component MainWindow inherits Window {
         }
     }
     DragLayer { }
-    TipLayer { }
+    layer := TipLayer {
+        property <length> top: self.absolute-position.y;
+        init => { App.top = self.top; }
+        changed top => { App.top = self.top; }
+    }
 }

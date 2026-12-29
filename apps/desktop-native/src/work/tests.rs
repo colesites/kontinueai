@@ -184,7 +184,10 @@ impl Screen for Window {
 struct Stage { world: Arc<World>, tell: UnboundedSender<Event>, folder: PathBuf }
 
 impl Drop for Stage {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.folder); }
+    /// Only ever a folder of its own: a test once gave it the whole temporary folder.
+    fn drop(&mut self) {
+        if self.folder.parent() == Some(std::env::temp_dir().components().as_path()) && self.folder.file_name().is_some_and(|name| name.to_string_lossy().starts_with("kontinue-")) { let _ = std::fs::remove_dir_all(&self.folder); }
+    }
 }
 
 const CLAUDE: &str = "cli:claude:claude-opus-5-6";
@@ -518,7 +521,7 @@ async fn a_thread_opens_from_its_copy_before_your_account_answers() {
     tokio::spawn(work.run(events));
     tell.send(Event::SignedIn(copies("sam"))).ok().unwrap();
     tell.send(Event::Do(Do::Open(chat))).ok().unwrap();
-    let stage = Stage { world, tell, folder: std::env::temp_dir() };
+    let stage = Stage { world, tell, folder: std::env::temp_dir().join(format!("kontinue-copy-{:x}", rand::random::<u64>())) };
     let pane = stage.pane("the copy", |pane| !pane.loading && pane.turns.len() == 2).await;
     assert!(pane.turns[1].parts.contains(&Part::Words("First.".into())));
 }

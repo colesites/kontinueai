@@ -423,7 +423,7 @@ fn point(window: &MainWindow, id: &str) {
             // They were made to report through an address; here a page can say it.
             static TOOLS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
                 let sends = regex::Regex::new(r#"location\.href = "kontinue-annotate://[^"]*" \+ encodeURIComponent\((.+)\);"#).expect("a valid pattern");
-                sends.replace_all(include_str!("../../../desktop/src-tauri/src/browser_tools.js"), "window.ipc.postMessage($1);").into_owned()
+                sends.replace_all(include_str!("../web/browser_tools.js"), "window.ipc.postMessage($1);").into_owned()
             });
             view.run(&TOOLS.replace("__KEY__", &json!(key).to_string()).replace("__MODE__", "\"annotate\""));
             view.keyboard(true);

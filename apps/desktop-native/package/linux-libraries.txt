@@ -1,0 +1,8 @@
+libfontconfig1-dev
+libxkbcommon-dev
+libdbus-1-dev
+libasound2-dev
+libwebkit2gtk-4.1-dev
+libgstreamer1.0-dev
+libgstreamer-plugins-base1.0-dev
+pkg-config

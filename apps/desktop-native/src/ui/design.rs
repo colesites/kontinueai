@@ -1039,7 +1039,7 @@ pub fn pick(window: &MainWindow, menu_: &str, subject: &str, id: &str) -> bool {
         ("design-open", "all") => leave(window),
         ("design-open", "rename") => { let id = open_id(); menu(window, "design-title", &id, Some((60.0, 60.0))) }
         ("design-open", "root") => menu(window, "design-root", "keep", Some((60.0, 60.0))),
-        ("design-open", "handed") => if let Some(folder) = now(|live| std::path::Path::new(&live.design.root).join(&live.design.handed)) { let _ = open::that(folder); },
+        ("design-open", "handed") => if let Some(folder) = now(|live| std::path::Path::new(&live.design.root).join(&live.design.handed)) { let _ = engine::system::open(folder); },
         ("design-open" | "design-card", "copy") => { let id = if menu_ == "design-open" { open_id() } else { subject.into() }; copy(window, &id) }
         ("design-open" | "design-card", "delete") => { let id = if menu_ == "design-open" { open_id() } else { subject.into() }; delete(window, id) }
         ("design-card", "rename") => { let app = window.global::<App>(); let at = (f64::from(app.get_over_x()), f64::from(app.get_over_y())); menu(window, "design-title", subject, Some((at.0 - 120.0, at.1))) }

@@ -234,6 +234,8 @@ mod tests {
 
     #[test]
     fn lines_of_a_message_are_further_apart() {
+        // Away from the Mac the system's font is asked of Slint, which wants a screen otherwise.
+        i_slint_backend_testing::init_no_event_loop();
         let Some(mut font) = system_font() else { return };
         set_lines(&mut font, PROSE_LINE).expect("it has line heights");
         let font = FontRef::new(&font).expect("it is still a font");

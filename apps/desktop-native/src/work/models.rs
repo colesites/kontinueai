@@ -21,8 +21,8 @@ pub struct Listed { pub id: String, pub name: String, older: bool, efforts: Vec<
 
 /// Names Claude Code takes, and Codex's until it has listed its own.
 static BUILT_IN: LazyLock<HashMap<String, Vec<Listed>>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../../desktop/src/lib/agent-models.json")).expect("agent models"));
-static AGENTS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../../desktop/src/lib/agent-catalog.json")).expect("agent catalog"));
+    LazyLock::new(|| serde_json::from_str(include_str!("../../engine/data/agent-models.json")).expect("agent models"));
+static AGENTS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../../engine/data/agent-catalog.json")).expect("agent catalog"));
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Choice {

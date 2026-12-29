@@ -404,7 +404,7 @@ fn open_link(url: &str) {
     if ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
         let url = url.to_string();
         std::thread::spawn(move || {
-            if let Err(error) = open::that(url) {
+            if let Err(error) = engine::system::open(url) {
                 tracing::warn!(%error, "could not open the browser");
             }
         });

@@ -1,7 +1,7 @@
 // Moving a Kode project to another machine. The source machine sends a
 // bundle (git remote, branch, commit, uncommitted changes as a patch, and the
 // project's chats). Another of the user's machines lists it, claims it once,
-// and restores it into a folder (apps/desktop src-tauri/src/project_move.rs).
+// and restores it into a folder (apps/desktop-native/engine/src/project_move.rs).
 
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";

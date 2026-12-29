@@ -23,13 +23,15 @@ export global Tip {
 }
 
 export component TipLayer inherits Rectangle {
+    /// Under the menu bar of Windows and Linux; what is pointed at counts from the window's top.
+    property <length> at-y: Tip.at.y - root.absolute-position.y;
     Timer { interval: 420ms; running: Tip.text != "" && !Tip.shown; triggered => { Tip.shown = true; Tip.warm = true; } }
     Timer { interval: 350ms; running: Tip.text == "" && Tip.warm; triggered => { Tip.warm = false; } }
     if Tip.shown && Tip.text != "": Rectangle {
-        property <length> below: Tip.at.y + Tip.tall + 6px;
-        property <length> over: Tip.at.y - self.height - 6px;
+        property <length> below: root.at-y + Tip.tall + 6px;
+        property <length> over: root.at-y - self.height - 6px;
         x: Tip.side == 2 ? Tip.at.x + Tip.wide + 8px : clamp(Tip.at.x + (Tip.wide - self.width) / 2, 6px, max(6px, root.width - self.width - 6px));
-        y: Tip.side == 2 ? Tip.at.y + (Tip.tall - self.height) / 2 : (Tip.side == 1 && self.over > 4px) || self.below + self.height > root.height - 4px ? self.over : self.below;
+        y: Tip.side == 2 ? root.at-y + (Tip.tall - self.height) / 2 : (Tip.side == 1 && self.over > 4px) || self.below + self.height > root.height - 4px ? self.over : self.below;
         width: line.preferred-width;
         height: 26px;
         border-radius: 7px;
@@ -53,7 +55,7 @@ export component TipLayer inherits Rectangle {
 export component DragLayer inherits Rectangle {
     if Drag.tab != "": Rectangle {
         x: clamp(Drag.at.x + 10px, 4px, root.width - self.width - 4px);
-        y: clamp(Drag.at.y + 8px, 4px, root.height - self.height - 4px);
+        y: clamp(Drag.at.y - root.absolute-position.y + 8px, 4px, root.height - self.height - 4px);
         width: min(220px, line.preferred-width);
         height: 30px;
         border-radius: Theme.round;

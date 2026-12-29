@@ -249,6 +249,22 @@ export default async function DownloadPage() {
 								<ArrowUpRight className="size-3.5" />
 							</a>
 						</p>
+						{/* The desktop app is drawn with Slint. Its free licence asks for this
+						    badge here, because the app itself doesn't show one. Keep it. */}
+						<a
+							href="https://slint.dev"
+							target="_blank"
+							rel="noopener noreferrer"
+							className="inline-block pt-3"
+						>
+							<Image
+								src="/made-with-slint.svg"
+								alt="Made with Slint"
+								width={106}
+								height={48}
+								className="h-12 w-auto"
+							/>
+						</a>
 					</Reveal>
 				</div>
 			</section>

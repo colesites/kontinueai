@@ -193,7 +193,7 @@ fn check(window: &MainWindow, one: Server) {
 }
 
 fn sign(window: &MainWindow, id: &str) {
-    let (Some(app), Some(server)) = (app(), one(id)) else { return };
+    let Some(server) = one(id) else { return };
     let Some(url) = server.url.clone() else { return };
     let id = id.to_string();
     if STATE.with_borrow(|state| state.access.get(&id) == Some(&Access::In)) {
@@ -204,7 +204,7 @@ fn sign(window: &MainWindow, id: &str) {
     }
     STATE.with_borrow_mut(|state| { state.access.insert(id.clone(), Access::Waiting); state.errors.remove(&id); });
     draw(window);
-    later(window, mcp_auth::mcp_oauth_login(app, url), move |window, came| {
+    later(window, mcp_auth::mcp_oauth_login(url), move |window, came| {
         STATE.with_borrow_mut(|state| match &came { Ok(()) => { state.access.insert(id.clone(), Access::In); } Err(error) => { state.access.insert(id.clone(), Access::Out); state.errors.insert(id.clone(), error.clone()); } });
         if came.is_ok() && !server.enabled { toggle(&id, !server.plugin.is_empty(), true) }
         draw(window);

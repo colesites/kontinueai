@@ -1529,12 +1529,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dotenvy"
-version = "0.15.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
-
-[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3766,7 +3760,6 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-web-kit",
- "open",
  "pulldown-cmark",
  "qrcode",
  "rand 0.9.5",
@@ -3803,15 +3796,12 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
- "dotenvy",
  "futures-util",
  "keyring",
  "kontinue-host",
  "libc",
  "notify",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
+ "open",
  "portable-pty",
  "rand 0.9.5",
  "regex",
@@ -3832,7 +3822,6 @@ version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
  "kontinue-host-macros",
- "open",
  "serde",
  "serde_json",
  "tokio",

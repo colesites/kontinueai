@@ -16,7 +16,7 @@ fn everything(settings: &Settings, facts: &Facts) -> Vec<(&'static str, Row)> {
 fn every_switch_and_menu_changes_a_setting_there_is() {
     let settings = usual();
     let facts = Facts { usage: Some(json!({ "credits": { "balance": 0, "autoUse": false, "monthSpent": 0, "monthlyLimit": 0, "monthResetAt": 0 } })), ..Facts::default() };
-    let known: Value = serde_json::from_str(include_str!("../../../desktop/src/lib/settings-defaults.json")).unwrap();
+    let known: Value = serde_json::from_str(include_str!("../../engine/data/settings-defaults.json")).unwrap();
     let mut seen = 0;
     for (page, row) in everything(&settings, &facts) {
         // Rows about one thing, and a few with code of their own.

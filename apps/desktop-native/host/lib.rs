@@ -263,30 +263,6 @@ pub mod async_runtime {
     }
 }
 
-// Opening things.
-
-pub struct Opener;
-
-impl Opener {
-    pub fn open_path(&self, path: impl Into<String>, _: Option<&str>) -> Result<()> {
-        open_path(path.into(), None)
-    }
-    pub fn open_url(&self, url: impl AsRef<str>, _: Option<&str>) -> Result<()> {
-        open::that_detached(url.as_ref()).map_err(|error| Error(error.to_string()))
-    }
-}
-
-pub fn open_path(path: impl AsRef<std::path::Path>, _: Option<&str>) -> Result<()> {
-    open::that_detached(path.as_ref()).map_err(|error| Error(error.to_string()))
-}
-
-pub trait OpenerExt: Manager {
-    fn opener(&self) -> Opener {
-        Opener
-    }
-}
-impl<T: Manager> OpenerExt for T {}
-
 pub trait NotificationExt: Manager {
     fn notification(&self) -> Notification {
         Notification { app: self.handle().clone(), title: String::new(), body: String::new() }

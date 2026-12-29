@@ -32,7 +32,7 @@ fn voice() -> Command {
         shell
     };
     #[cfg(not(any(windows, target_os = "macos")))]
-    let command = { let mut say = Command::new("spd-say"); say.args(["--wait", "--pipe-mode"]); say };
+    let command = { let mut say = engine::system::command("spd-say"); say.args(["--wait", "--pipe-mode"]); say };
     command
 }
 

@@ -685,8 +685,7 @@ impl Side {
                 });
             }
             Do::OpenOutside(path) => {
-                let app = self.app.clone();
-                self.files(move |root| engine::api::open_path(app, root, path).map(|()| (Vec::new(), None)));
+                self.files(move |root| engine::api::open_path(root, path).map(|()| (Vec::new(), None)));
             }
             Do::Current(path) => {
                 let above = tree::above(&path);
