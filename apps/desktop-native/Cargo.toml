@@ -9,6 +9,37 @@ rust-version = "1.95"
 publish = false
 description = "Kontinue AI for macOS, Windows and Linux: a native app"
 
+# Installers for Windows and Linux, made by package/build.sh with cargo-packager.
+# Names, ids and the link are those of the versions up to 0.2, so an update from
+# them lands in the same place.
+[package.metadata.packager]
+product-name = "Kontinue AI"
+identifier = "ai.kontinue.desktop"
+publisher = "Kontinue AI"
+category = "DeveloperTool"
+homepage = "https://www.kontinueai.com"
+copyright = "Kontinue AI"
+icons = ["assets/icon.ico", "assets/icon.png"]
+binaries = [{ path = "kontinue-ai", main = true }]
+deep-link-protocols = [{ name = "ai.kontinue.desktop", schemes = ["kontinueai"] }]
+
+[package.metadata.packager.nsis]
+install-mode = "currentUser"
+
+[package.metadata.packager.deb]
+package-name = "kontinue-ai"
+section = "devel"
+depends = [
+  "libwebkit2gtk-4.1-0", "libgtk-3-0", "libfontconfig1", "libxkbcommon0", "libxkbcommon-x11-0", "libasound2 | libasound2t64", "libdbus-1-3",
+  "libgstreamer1.0-0", "libgstreamer-plugins-base1.0-0", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
+]
+
+# The web view starts these two by their place.
+[package.metadata.packager.appimage]
+libs = ["WebKitNetworkProcess", "WebKitWebProcess", "libwebkit2gtkinjectedbundle.so"]
+[package.metadata.packager.appimage.linuxdeploy-plugins]
+gtk = "https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh"
+
 [features]
 # Lets a release build be worked from a file, to measure it. Never in what ships.
 drive = []
@@ -69,7 +100,7 @@ i-slint-backend-testing = "=1.19.1"
 slint = { version = "1.19.1", features = ["renderer-skia"] }
 # Asking for the microphone.
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSPathUtilities", "NSString", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSValue"] }
 block2 = "0.6"
 # A picture of a page, its light or dark, and which one has the keyboard.
 objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSApplication", "NSBitmapImageRep", "NSColorSpace", "NSGraphics", "NSImage", "NSImageRep", "NSResponder", "NSView", "NSWindow"] }
@@ -79,10 +110,20 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 wry = { version = "0.57", default-features = false }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+wry = { version = "0.57", default-features = false, features = ["os-webview", "x11"] }
+# A picture of a page, its light or dark, and GTK's turns; the versions wry uses.
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+gtk = "0.18"
+# Videos. These belong to that gtk; newer ones can't be in the same app.
+gstreamer = "0.21"
+gstreamer-app = "0.21"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 # A picture of a page; the same version wry uses.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_UI_Shell"] }
+windows-core = "0.62"
 
 # The interface compiles to a lot of code; describing it all to a debugger
 # takes longer than compiling it.

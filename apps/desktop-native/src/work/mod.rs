@@ -147,6 +147,8 @@ pub enum Do {
     /// A project from another computer is set up here, with its threads.
     Arrived { path: String, threads: Vec<String> },
     Focus(String),
+    /// All the space for a pane, or back beside the others.
+    Widen(String),
     PickTab(String),
     CloseTab(String),
     CloseOthers(String),
@@ -416,7 +418,7 @@ pub enum Show {
 pub struct Peek { pub chat: String, pub title: String, pub project: String, pub branch: String, pub worktree: bool, pub model: String, pub logo: String, pub pr: (u32, i32), pub at: String }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Front { pub pane: String, /** The file open there, if it is one. */ pub file: String, pub chat: String, pub root: String, pub git: Arc<Value>, pub context: String, pub share: f64, pub about: String, /** Its sub-agents. */ pub agents: Vec<helpers::AgentView> }
+pub struct Front { pub pane: String, /** The file open there, if it is one. */ pub file: String, pub chat: String, pub root: String, pub git: Arc<Value>, pub share: f64, pub about: String, /** Its sub-agents. */ pub agents: Vec<helpers::AgentView> }
 
 /// A thread that waits for you, for the Notifications screen.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1247,6 +1249,10 @@ impl Work {
                 self.panes.focus(&pane);
                 self.look();
             }
+            Do::Widen(pane) => {
+                self.panes.widen(&pane);
+                self.look();
+            }
             Do::PickTab(tab) => {
                 self.panes.activate(&tab);
                 self.look();
@@ -1299,7 +1305,7 @@ impl Work {
                 let from = self.panes.focused.clone();
                 // It may have been told which one before it had a tab.
                 let device = device.or_else(|| self.phones.remove(&id));
-                match pane { Some(pane) => self.panes.show(&id, Tab::Phone { device }, Some(&pane)), None => self.panes.show_near(&id, Tab::Phone { device }) }
+                match pane { Some(pane) => self.panes.show(&id, Tab::Phone { device }, Some(&pane)), None => self.panes.show_phone(&id, Tab::Phone { device }) }
                 if quiet { self.panes.focus(&from); }
                 self.look();
             }
@@ -1719,7 +1725,6 @@ impl Work {
         let root = self.root(&front).unwrap_or_default();
         let (used, window) = self.context(&front).unwrap_or_default();
         let share = if window > 0.0 { (used / window).min(1.0) } else { 0.0 };
-        let thousands = |n: f64| if n >= 1e6 { format!("{:.1}M", n / 1e6).replace(".0M", "M") } else { format!("{:.0}K", n / 1e3) };
         let file = if let Some(Tab::File { path, .. }) = self.panes.active(&self.panes.focused) { path.clone() } else { String::new() };
         self.screen.show(Show::Front(Front {
             file,
@@ -1728,8 +1733,7 @@ impl Work {
             git: self.git.get(&root).cloned().unwrap_or_default(),
             root,
             agents: self.helpers.of(open, when::now()),
-            context: if window == 0.0 { String::new() } else if share < 0.01 { "<1%".into() } else { percent(share) },
-            about: if window == 0.0 { String::new() } else { format!("{} of {} tokens", thousands(used), thousands(window)) },
+            about: if window == 0.0 { String::new() } else { filled(used, window) },
             share,
         }));
     }
@@ -1787,13 +1791,15 @@ impl Work {
             None => "",
         };
         let mode = self.mode(key);
-        let context = self.context(key).map(|(used, window)| (used / window).min(1.0));
+        let full = self.context(key);
+        let context = full.map(|(used, window)| (used / window).min(1.0));
         PaneView {
             root: self.root(key).unwrap_or_default(),
             id: id.into(),
             at: panes::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
             focused: self.panes.focused == id,
             corner: false,
+            wide: self.panes.is_wide(id),
             tabs,
             kind,
             open,
@@ -1833,6 +1839,7 @@ impl Work {
                 mode,
                 context: context.map(percent).unwrap_or_default(),
                 share: context.unwrap_or_default() as f32,
+                filled: full.map(|(used, window)| filled(used, window)).unwrap_or_default(),
                 files: thread.files.iter().map(|file| file.name.clone()).collect(),
                 looks: thread.files.iter().map(|file| file.look.clone()).collect(),
                 chips: thread.chips.clone(),

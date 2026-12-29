@@ -268,6 +268,18 @@ pub fn device_import(entries: Entries) -> Result<Opened, String> {
     Ok(opened())
 }
 
+/// Whether what a web view kept before was taken over, or there was nothing.
+#[cfg(feature = "native")]
+pub fn imported() -> bool {
+    store().imported()
+}
+
+/// Entries from the version before this one. Those already here win.
+#[cfg(feature = "native")]
+pub fn take_over(entries: BTreeMap<String, String>) -> Result<(), String> {
+    store().import(entries)
+}
+
 /// The window's changes; null removes.
 #[tauri::command(async)]
 pub fn device_apply(changes: BTreeMap<String, Option<String>>) {

@@ -48,7 +48,7 @@ component Row inherits Rectangle {
     callback clicked();
     callback pointed();
     height: 34px; border-radius: 10px;
-    background: root.on ? Theme.selected : transparent;
+    background: root.on || touch.has-hover ? Theme.selected : transparent;
     accessible-role: list-item; accessible-label: root.text; accessible-item-selected: root.on;
     accessible-action-default => { root.clicked(); }
     touch := TouchArea { clicked => { root.clicked(); } changed has-hover => { if (self.has-hover) { root.pointed(); } } }

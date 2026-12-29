@@ -110,6 +110,32 @@ component Option inherits Press {
 
 component Head inherits Text { x: 0; height: 26px; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
 
+/// How much of a thread it keeps in mind, side by side.
+component Sizes inherits Rectangle {
+    height: 30px;
+    border-radius: Theme.medium;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 1px;
+        for size[at] in Work.windows: one := Press {
+            label: size == "All" ? "Everything" : size + " tokens";
+            tip: size == "All" ? "Everything it can" : "";
+            horizontal-stretch: 1;
+            around: Theme.small;
+            checkable: true;
+            checked: Work.window == at;
+            clicked => { Work.set-window(at); }
+            Rectangle {
+                border-radius: Theme.small;
+                background: Work.window == at ? Theme.selected : one.hover ? Theme.hover : transparent;
+                Text { width: 100%; height: 100%; text: size; color: Work.window == at || one.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-alignment: center; }
+            }
+        }
+    }
+}
+
 /// How the chosen model works: how hard it thinks, how much it keeps in mind.
 component Ways inherits VerticalLayout {
     padding: 6px;
@@ -121,10 +147,8 @@ component Ways inherits VerticalLayout {
     if Work.can-fast: HorizontalLayout { padding-left: 10px; padding-top: 4px; Head { text: "Speed"; } }
     if Work.can-fast: Option { text: "Fast"; icon: Icons.bolt; on: Work.fast; tip: "About twice as fast, for about twice the usage"; clicked => { Work.set-fast(!Work.fast); } }
     if Work.windows.length > 1 || Work.window-note != "": HorizontalLayout { padding-left: 10px; padding-top: 4px; Head { text: "Remembers up to"; } }
-    for size[at] in Work.windows: Option {
-        visible: Work.windows.length > 1; height: self.visible ? 22px : 0px;
-        text: size == "All" ? "Everything" : size; on: Work.window == at; clicked => { Work.set-window(at); } }
-    if Work.windows.length <= 1 && Work.window-note != "": HorizontalLayout { padding-left: 10px; Text { height: 22px; text: Work.window-note; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; } }
+    if Work.windows.length > 1: HorizontalLayout { padding: 4px; padding-top: 2px; Sizes { } }
+    if Work.windows.length <= 1 && Work.window-note != "": HorizontalLayout { padding-left: 10px; Text { height: 28px; text: Work.window-note; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; } }
 }
 
 export component WorkPicker inherits Rectangle {

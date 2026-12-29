@@ -1,5 +1,6 @@
 import { Theme, Icons, Logos, Motion } from "theme.slint";
-import { App, Gate, Page, Over } from "state.slint";
+import { App, Elsewhere, Gate, Page, Over } from "state.slint";
+import { WindowDrag } from "parts.slint";
 import { RailSpace, Sidebar, WindowControls, PeekCard } from "sidebar.slint";
 import { ChatPage } from "chat.slint";
 import { TasksPage } from "tasks.slint";
@@ -47,7 +48,7 @@ export { NewTab, NewAgentRow, NewModelRow, NewHit } from "newtab.slint";
 export { Bring, BringSource, BringRow, BringSaid, BringLook } from "bring.slint";
 export { Files, FileKind, DiffKind, Links, Logos }
 export { DesignUi, DesignCard, DesignSaid, DesignLayer, DesignToken, DesignMatch, DesignPicture, DesignFacts, Web, WebPage, WebServer, Tip, Drag }
-export { Moves, Moving, Arrival, Hosts, Snap, Sets, Phones, PhoneRow, PhoneView, Standing, Welcome, WelcomeAgent, WelcomeMode, WelcomeStep, Lesson, NewAgent, Tasks, Plug, Assist, CanvasUi, MarketChip, MarketPlugin, InstalledPluginRow, SkillOffer, InstalledSkillRow, ConnectorRow, McpServerRow, AssistTurn, AssistKind, AssistChip, CanvasCard, App, Work, Side, Pictures, Terminals, MenuKeys, Env, Bots, Speech, Pick, Places, Theme, Motion, Icons }
+export { Moves, Moving, Arrival, Hosts, Snap, Sets, Phones, PhoneRow, PhoneView, Standing, Welcome, WelcomeAgent, WelcomeMode, WelcomeStep, Lesson, NewAgent, Tasks, Plug, Assist, CanvasUi, MarketChip, MarketPlugin, InstalledPluginRow, SkillOffer, InstalledSkillRow, ConnectorRow, McpServerRow, AssistTurn, AssistKind, AssistChip, CanvasCard, App, Elsewhere, Work, Side, Pictures, Terminals, MenuKeys, Env, Bots, Speech, Pick, Places, Theme, Motion, Icons }
 
 export component MainWindow inherits Window {
     title: "Kontinue AI";
@@ -195,7 +196,9 @@ export component MainWindow inherits Window {
             MenuItem { title: "What's New"; activated => { MenuKeys.menu("whats-new"); } }
             MenuSeparator { }
             MenuItem { title: "Report a Problem…"; activated => { MenuKeys.menu("report"); } }
+            MenuItem { title: "Onboarding"; enabled: root.ready; activated => { MenuKeys.menu("onboarding"); } }
             if !Theme.overlay: MenuSeparator { }
+            if !Theme.overlay: MenuItem { title: "Check for Updates…"; activated => { MenuKeys.menu("update"); } }
             if !Theme.overlay: MenuItem { title: "About Kontinue AI"; activated => { MenuKeys.menu("about"); } }
         }
     }
@@ -278,6 +281,17 @@ export component MainWindow inherits Window {
     if root.ready && App.question.title != "": QuestionCard { }
     if root.ready: Toasts { page: root.web; }
     if root.web != 2: Notice { page: root.web; }
+    if App.bringing: Rectangle {
+        background: Theme.pane;
+        TouchArea { }
+        WindowDrag { y: 0; height: 48px; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            HorizontalLayout { alignment: center; Image { source: Icons.app; width: 44px; height: 44px; } }
+            Text { text: "Bringing your settings and designs over"; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; }
+        }
+    }
     DragLayer { }
     TipLayer { }
 }

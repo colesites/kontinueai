@@ -115,9 +115,10 @@ fn list(desk: &Desk, name: &str, subject: &str) -> List {
             items
         }
         "context" => {
-            let about = desk.panes.iter().find(|one| one.id == subject).map(|one| one.composer.context.clone()).unwrap_or_default();
-            let said = if desk.front.pane == subject && !desk.front.about.is_empty() { desk.front.about.clone() } else { format!("{about} of what it can keep in mind") };
-            vec![heading(&said), item("sizes", "Choose how much it remembers", Mark::Gauge), item("fresh", "Go on in a new thread", Mark::New)]
+            // From the panel it is about the thread in front.
+            let asked = if subject.is_empty() { &desk.front.pane } else { subject };
+            let filled = desk.panes.iter().find(|one| one.id == *asked).map(|one| one.composer.filled.clone()).unwrap_or_default();
+            vec![heading(&format!("{filled} tokens used")), item("sizes", "Choose how much it remembers", Mark::Gauge), item("fresh", "Go on in a new thread", Mark::New)]
         }
         "thread" => {
             let Some((_, _, _, pinned, _)) = desk.lists.chats.iter().find(|chat| chat.0 == subject) else { return List::default() };
@@ -419,7 +420,7 @@ pub fn wire(window: &MainWindow, send: impl Fn(Do) + Clone + Send + 'static) {
             ("tab", "right" | "down") => tell(Do::MoveTab { tab: subject, down: id == "down" }),
             ("context", "sizes") => { let work = window.global::<Work>(); work.set_ask_model(work.get_ask_model() + 1); }
             ("context", "fresh") => {
-                let chat = DESK.with_borrow(|desk| if desk.front.pane == subject { desk.front.chat.clone() } else { String::new() });
+                let chat = DESK.with_borrow(|desk| if subject.is_empty() || desk.front.pane == subject { desk.front.chat.clone() } else { String::new() });
                 if !chat.is_empty() { tell(Do::Onward(chat)); }
             }
             ("tab", "keep") => tell(Do::KeepTab(subject)),
@@ -649,11 +650,11 @@ pub fn picker(work: &Work, desk: &Desk, view: Option<&str>) {
     let trouble = desk.lists.troubles.iter().find(|one| one.agent == view && words.is_empty()).cloned().unwrap_or_default();
     work.set_trouble(trouble.said.into());
     work.set_trouble_action(trouble.action.into());
-    work.set_shelves(model(shelves));
+    work.set_shelves(super::kept(work.get_shelves(), shelves));
     work.set_shelf(view.into());
     work.set_pick_search(!words.is_empty());
     work.set_older(older as i32);
-    work.set_picks(model(rows));
+    work.set_picks(super::kept(work.get_picks(), rows));
 
     let one = chosen_model(desk, &pane);
     let stops = one.map(levels).unwrap_or_default();
@@ -663,7 +664,7 @@ pub fn picker(work: &Work, desk: &Desk, view: Option<&str>) {
     work.set_level(level.as_ref().and_then(|level| stops.iter().position(|stop| stop == level)).unwrap_or(0) as i32);
     // A bot keeps only which model it is; how hard it thinks is set in its thread.
     work.set_level_name(if !super::settings::tunes(&pane) { "".into() } else { level.as_deref().map_or("Default", effort_name).into() });
-    work.set_levels(model(stops.iter().map(|stop| effort_name(stop).into())));
+    work.set_levels(super::kept(work.get_levels(), stops.iter().map(|stop| effort_name(stop).into())));
     work.set_level_note(if one.is_some() && super::settings::tunes(&pane) { match one { Some(one) if one.guess_effort => "It says which levels it has once it has answered.", _ => "It decides for itself how much to think." }.into() } else { "".into() });
     let fixed = one.and_then(|one| one.window).filter(|_| sizes.len() < 2).map(|size| format!("Up to {}", sizes_name(size)));
     work.set_window_note(fixed.unwrap_or_default().into());
@@ -673,7 +674,7 @@ pub fn picker(work: &Work, desk: &Desk, view: Option<&str>) {
     work.set_can_fast(one.is_some_and(|one| one.fast) && !pane.starts_with(super::settings::PICKS));
     work.set_fast(desk.lists.fast);
     work.set_window(sizes.iter().position(|one| Some(*one) == size).unwrap_or(0) as i32);
-    work.set_windows(model(sizes.iter().map(|size| sizes_name(*size).into())));
+    work.set_windows(super::kept(work.get_windows(), sizes.iter().map(|size| sizes_name(*size).into())));
 }
 
 #[cfg(test)]

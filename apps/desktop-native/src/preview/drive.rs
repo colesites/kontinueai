@@ -70,6 +70,9 @@ fn step(window: &MainWindow, line: &str, folder: &std::path::Path) -> anyhow::Re
         "run" => window.global::<crate::ui::MenuKeys>().invoke_run(rest.into()),
         "menu" => window.global::<crate::ui::MenuKeys>().invoke_menu(rest.into()),
         "press" => window.global::<crate::ui::MenuKeys>().invoke_press(rest.into(), false),
+        // The menu with the app's name, and a pick in it by number.
+        #[cfg(target_os = "macos")]
+        "appmenu" => tracing::info!(titles = ?crate::menubar::read(rest.parse().ok()), "app menu"),
         "keys" => window.global::<crate::ui::MenuKeys>().invoke_recorded(rest.into()),
         // Shows dictation without turning a microphone on: talk starting, listening, finishing or off.
         "talk" => {

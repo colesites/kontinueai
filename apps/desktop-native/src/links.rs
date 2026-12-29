@@ -8,6 +8,25 @@ use slint::ComponentHandle;
 
 use crate::ui::MainWindow;
 
+/// The places on the web the app sends you to, from `links.json`; "" for one
+/// that isn't there yet.
+pub fn to(place: &str) -> &'static str {
+    static ALL: std::sync::LazyLock<std::collections::HashMap<String, String>> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../links.json")).unwrap_or_default());
+    ALL.get(place).map_or("", String::as_str)
+}
+
+pub fn show(window: &MainWindow) {
+    let ui = window.global::<kontinue_ui::Elsewhere>();
+    ui.set_feedback(to("feedback").into());
+    ui.set_docs(to("docs").into());
+    ui.set_changelog(to("changelog").into());
+    ui.set_website(to("website").into());
+    ui.set_github(to("github").into());
+    ui.set_discord(to("discord").into());
+    ui.set_x(to("x").into());
+    ui.set_instagram(to("instagram").into());
+}
+
 /// The second is for a copy that runs beside the older app, which has the first.
 const SCHEMES: [&str; 2] = ["kontinueai:", "kontinueai-native:"];
 pub const MOST: usize = 4096;
@@ -116,5 +135,12 @@ mod tests {
         for good in ["kontinueai://auth/callback?ticket=a&state=b", "KontinueAI://", "kontinueai-native://x", " kontinueai://x\n"] { assert!(ours(good), "{good}") }
         for bad in ["", "https://kontinueai.com", "kontinueai", "kontinueaix://a", "kontinueai://a b", "--kode-mcp", "é"] { assert!(!ours(bad), "{bad}") }
         assert!(!ours(&format!("kontinueai://{}", "a".repeat(MOST))));
+    }
+
+    #[test]
+    fn every_place_in_the_file_can_be_opened() {
+        let all: std::collections::HashMap<String, String> = serde_json::from_str(include_str!("../links.json")).unwrap();
+        for (name, link) in &all { assert!(link.is_empty() || link.starts_with("https://") || link.starts_with("mailto:"), "{name}: {link}") }
+        assert!(["feedback", "changelog", "website"].iter().all(|name| !to(name).is_empty()));
     }
 }

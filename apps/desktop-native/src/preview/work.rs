@@ -113,7 +113,7 @@ pub fn fill(window: &MainWindow) {
     side.set_count(2);
     side.set_agents(list(agents));
     side.set_agents_working(2);
-    work.set_context_text("<1%".into());
+    work.set_context_about("2K of 1M".into());
     work.set_context_share(0.002);
     side.set_apps("None".into());
     let usage = |logo: &str, value: &str, action: &str| UsageLine { id: logo.into(), name: crate::ui::capital(logo).into(), logo: logo.into(), value: value.into(), action: action.into(), tone: 0 };

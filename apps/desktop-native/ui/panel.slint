@@ -212,7 +212,6 @@ component AddScript inherits VerticalLayout {
 }
 
 component Environment inherits Flickable {
-    property <bool> context-open;
     content-height: max(self.height, all.preferred-height);
     mouse-drag-pan-enabled: false;
     function menu(name: string, at: Point) { Work.list-menu(name, Work.root); App.show(Over.work, { x: at.x, y: at.y + 34px }); }
@@ -271,36 +270,24 @@ component Environment inherits Flickable {
             for job in Side.jobs: Job { job: job; }
             if Side.finished > 0: Row { icon: Icons.check; text: Side.finished + " finished"; clicked => { Side.show-finished = !Side.show-finished; } VerticalLayout { alignment: center; Icon { source: Side.show-finished ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; } } }
         }
-        if Work.context-text != "": Group {
-            Rectangle {
-                height: 32px;
-                border-radius: Theme.round;
-                background: meter.has-hover ? Theme.hover : transparent;
-                accessible-role: button;
-                accessible-label: "Context, " + Work.context-text;
-                accessible-action-default => { root.context-open = !root.context-open; }
-                meter := TouchArea { clicked => { root.context-open = !root.context-open; } }
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 10px;
-                    Text { text: "Context"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 56px;
-                            height: 4px;
-                            border-radius: 2px;
-                            background: Theme.hover;
-                            clip: true;
-                            Rectangle { x: 0; width: parent.width * clamp(Work.context-share, 0, 1); background: Theme.primary; }
-                        }
+        if Work.context-about != "": Group {
+            Row {
+                icon: Icons.usage;
+                text: "Context";
+                clicked(at) => { Work.list-menu("context", ""); App.show(Over.work, { x: at.x, y: at.y + 34px }); }
+                Text { text: Work.context-about; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                if Work.context-share > 0: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 40px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.selected;
+                        clip: true;
+                        Rectangle { x: 0; width: max(4px, parent.width * clamp(Work.context-share, 0, 1)); border-radius: 2px; background: Theme.primary; }
                     }
-                    Text { text: Work.context-text; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
-                    VerticalLayout { alignment: center; Icon { source: root.context-open ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; } }
                 }
             }
-            if root.context-open: HorizontalLayout { padding: 10px; padding-top: 4px; Note { text: Work.context-about; } }
         }
         if Side.apps != "": Group {
             Row { icon: Icons.apps; text: "Connected apps"; clicked => { App.page = Page.plugins; Plug.tab = 2; Plug.tabbed(2); } Text { text: Side.apps; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; } }

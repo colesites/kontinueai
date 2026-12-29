@@ -133,6 +133,8 @@ export struct Pane {
     x: float, y: float, w: float, h: float,
     focused: bool,
     corner: bool,
+    /// It has all the space for now; others wait behind it.
+    wide: bool,
     tabs: [WorkTab],
     kind: TabKind,
     chat: string,
@@ -171,6 +173,8 @@ export struct Pane {
     mode-name: string,
     context: string,
     context-share: float,
+    /// "12K of 512K"
+    context-about: string,
     files: [string], looks: [string],
     chips: [PickedChip],
     notes: [NoteChip],
@@ -222,7 +226,7 @@ export global Work {
     in property <int> added;
     in property <int> removed;
     in property <float> context-share;
-    in property <string> context-text;
+    /// "12K of 512K"
     in property <string> context-about;
 
     in property <int> running;
@@ -292,6 +296,8 @@ export global Work {
     callback close-tab(pane: string, tab: string);
     callback keep-tab(tab: string);
     callback split(pane: string, down: bool);
+    /// All the space for a pane, or back beside the others.
+    callback widen(pane: string);
     callback resize-pane(pane: string, across: float, down: float);
 
     callback send(pane: string, text: string);

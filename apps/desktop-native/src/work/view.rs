@@ -103,6 +103,8 @@ pub struct Composer {
     pub mode_name: String,
     pub context: String,
     pub share: f32,
+    /// "12K of 512K"
+    pub filled: String,
     pub files: Vec<String>,
     /// What the small copy of each is known by; "" for one that isn't a picture.
     pub looks: Vec<String>,
@@ -147,6 +149,8 @@ pub struct PaneView {
     pub at: Rect,
     pub focused: bool,
     pub corner: bool,
+    /// It has all the space for now; others wait behind it.
+    pub wide: bool,
     pub tabs: Vec<TabView>,
     pub kind: TabKind,
     pub open: Open,
@@ -384,7 +388,18 @@ pub fn live(id: &str, log: &Log, head: Option<String>, helpers: &Helpers) -> Tur
 /// "0.2%", "31%"
 pub fn percent(share: f64) -> String {
     let n = (share * 100.0).max(0.0);
-    if n < 10.0 { format!("{n:.1}%") } else { format!("{n:.0}%") }
+    if n == 0.0 { "0%".into() } else if n < 10.0 { format!("{n:.1}%") } else { format!("{n:.0}%") }
+}
+
+/// "0 of 512K", "12K of 1M": tokens it has, and how many it keeps.
+pub fn filled(used: f64, window: f64) -> String {
+    let short = |n: f64| match n {
+        n if n <= 0.0 => "0".into(),
+        n if n < 1e3 => "<1K".into(),
+        n if n < 999_500.0 => format!("{:.0}K", n / 1e3),
+        n => format!("{:.1}M", n / 1e6).replace(".0M", "M"),
+    };
+    format!("{} of {}", short(used), short(window))
 }
 
 #[cfg(test)]
@@ -456,6 +471,7 @@ mod tests {
     fn your_message_hides_what_only_the_app_reads() {
         let turn = saved("m", true, "Look\n\n```kode-image\n{\"path\":\"a.png\",\"mediaType\":\"image/png\"}\n```", &[], 0.0, None, &Helpers::default());
         assert_eq!(turn.text, "Look");
-        assert_eq!((percent(0.002), percent(0.314)), ("0.2%".into(), "31%".into()));
+        assert_eq!((percent(0.0), percent(0.002), percent(0.314)), ("0%".into(), "0.2%".into(), "31%".into()));
+        assert_eq!((filled(0.0, 512e3), filled(300.0, 128e3), filled(84_200.0, 1e6)), ("0 of 512K".into(), "<1K of 128K".into(), "84K of 1M".into()));
     }
 }

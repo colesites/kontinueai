@@ -361,6 +361,7 @@ impl PaneRows {
             h: pane.at.h as f32,
             focused: pane.focused,
             corner: pane.corner,
+            wide: pane.wide,
             tabs: self.tabs.show(&pane.tabs, |tab| kontinue_ui::WorkTab {
                 id: tab.id.as_str().into(), kind: tab_kind(tab.kind), icon: tab.file.as_ref().map_or(0, |(_, path)| super::pictures::file_icon(path)), title: tab.title.as_str().into(), logo: tab.logo.as_str().into(), mood: mood(tab.mood),
                 preview: tab.preview, unsaved: tab.unsaved, closable: tab.closable, active: tab.active,
@@ -405,6 +406,7 @@ impl PaneRows {
             mode_name: settings.mode_name.as_str().into(),
             context: settings.context.as_str().into(),
             context_share: settings.share,
+            context_about: settings.filled.as_str().into(),
             files: self.files.show(&settings.files, words),
             looks: self.looks.show(&settings.looks, words),
             chips: self.chips.show(&settings.chips, super::pick::chip),
@@ -502,13 +504,14 @@ impl Desk {
                 seat(&self.list, self.panes.iter().map(|pane| pane.id.as_str()).collect(), panes.iter().map(|pane| pane.id.as_str()).zip(rows));
                 self.panes = panes;
                 super::pick::again(window);
+                // What you choose in the model card shows there at once.
+                if window.global::<App>().get_over() == Over::WorkModels { menus::picker(&work, self, None) }
             }
             Show::Front(front) => {
                 work.set_root(front.root.as_str().into());
                 let side = window.global::<super::Side>();
                 side.set_agents(self.agents.show(&front.agents, |one| agent(one, "", true)));
                 side.set_agents_working(front.agents.iter().filter(|one| matches!(one.status, Status::Waiting | Status::Working)).count() as i32);
-                work.set_context_text(front.context.as_str().into());
                 work.set_context_share(front.share as f32);
                 work.set_context_about(front.about.as_str().into());
                 let file = (!front.file.is_empty() && front.file != self.front.file).then(|| front.file.clone());
@@ -713,6 +716,7 @@ pub fn wire(window: &MainWindow, tell: UnboundedSender<Event>) {
         });
     }
     on!(on_split, |pane, down| Do::Split { pane: pane.into(), down });
+    on!(on_widen, |pane| Do::Widen(pane.into()));
     on!(on_resize_pane, |pane, across, down| Do::Resize { pane: pane.into(), across: across.into(), down: down.into() });
     on!(on_space, |width, height| Do::Space(width.into(), height.into()));
     on!(on_send, |pane, text| Do::Send { pane: pane.into(), text: text.into() });

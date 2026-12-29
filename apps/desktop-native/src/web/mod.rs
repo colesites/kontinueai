@@ -9,6 +9,8 @@
 mod mac;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "linux")]
+mod linux;
 
 use std::path::PathBuf;
 
@@ -29,6 +31,8 @@ pub enum Kind {
     /// The same for a page of ours, which can't go anywhere else.
     Shut(String),
     Drawn { html: String, files: Files },
+    /// Reads what the app before this one kept in its web view (src/before.rs).
+    Before { folder: PathBuf, html: String },
 }
 
 /// The file a page asks for by its path, or nothing.
@@ -78,7 +82,6 @@ fn mime(path: &std::path::Path) -> &'static str {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod view {
     use super::*;
     use slint::ComponentHandle;
@@ -87,23 +90,33 @@ mod view {
     use wry::http::Response;
     use wry::{NewWindowResponse, PageLoadEvent, Rect, WebViewBuilder};
 
-    pub struct View { pub(super) inner: wry::WebView }
+    pub struct View {
+        pub(super) inner: wry::WebView,
+        /// The folder of `Kind::Before`, for as long as its page is open.
+        _kept: Option<Box<wry::WebContext>>,
+        #[cfg(target_os = "linux")]
+        _turns: platform::Turns,
+    }
 
     /// Sites give the full page to a browser they know.
     const NAME: &str = if cfg!(windows) {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+    } else if cfg!(target_os = "linux") {
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
     } else {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
     };
 
     impl View {
         pub fn open(window: &MainWindow, kind: Kind, at: Place, hear: impl Fn(Said) + 'static) -> Result<Self> {
+            if !here() { anyhow::bail!("Pages open in your own browser on this computer.") }
             let hear = std::rc::Rc::new(hear);
             let tell = |said: fn(String) -> Said| { let hear = hear.clone(); move |text: String| hear(said(text)) };
             let message = tell(Said::Message);
             let (loads, another, saves) = (hear.clone(), hear.clone(), hear.clone());
-            let unseen = matches!(kind, Kind::Unseen(_) | Kind::Shut(_) | Kind::Drawn { .. });
-            let builder = WebViewBuilder::new();
+            let unseen = matches!(kind, Kind::Unseen(_) | Kind::Shut(_) | Kind::Drawn { .. } | Kind::Before { .. });
+            let mut kept = if let Kind::Before { folder, .. } = &kind { Some(Box::new(wry::WebContext::new(Some(folder.clone())))) } else { None };
+            let builder = match &mut kept { Some(kept) => WebViewBuilder::new_with_web_context(kept), None => WebViewBuilder::new() };
             // One set of switches for all pages: they share a browser. Covered pages go on.
             #[cfg(target_os = "windows")]
             let builder = wry::WebViewBuilderExtWindows::with_additional_browser_args(builder, "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion");
@@ -125,6 +138,10 @@ mod view {
                 Kind::Unseen(url) => builder.with_user_agent(NAME).with_navigation_handler(|url| is_page(&url) || url == "about:blank")
                     .with_initialization_script(include_str!("page.js")).with_url(url),
                 Kind::Shut(url) => { let ours = url.clone(); builder.with_navigation_handler(move |url| url == ours || url == "about:blank").with_url(url) }
+                // The address its pages had; Windows makes it http://tauri.localhost.
+                Kind::Before { html, .. } => builder.with_navigation_handler(|url| url.starts_with("tauri://localhost") || url.starts_with("http://tauri.localhost"))
+                    .with_custom_protocol("tauri".into(), move |_, _| Response::builder().header("Content-Type", "text/html; charset=utf-8").body(html.clone().into_bytes().into()).unwrap_or_default())
+                    .with_url("tauri://localhost/"),
                 Kind::Ours { html, files } | Kind::Drawn { html, files } => builder
                     // What an agent drew may link anywhere; the canvas stays what it is.
                     .with_navigation_handler(|url| url == "about:blank" || url.starts_with("about:srcdoc") || url.starts_with("data:") || url.starts_with(FILES))
@@ -138,7 +155,12 @@ mod view {
                     }).with_url(FILES),
             };
             let inner = window.window().with_winit_window(|parent| builder.build_as_child(parent)).ok_or_else(|| anyhow::anyhow!("The window isn't open yet."))??;
-            let view = Self { inner };
+            let view = Self {
+                inner,
+                _kept: kept,
+                #[cfg(target_os = "linux")]
+                _turns: platform::Turns::begin(),
+            };
             if unseen { view.awake(); }
             Ok(view)
         }
@@ -183,33 +205,19 @@ mod view {
     use super::mac as platform;
     #[cfg(target_os = "windows")]
     use super::windows as platform;
-}
-
-/// Not on Linux yet: there it needs a window of another kind around ours.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-mod view {
-    use super::*;
-    pub struct View;
-    impl View {
-        pub fn open(_: &MainWindow, _: Kind, _: Place, _: impl Fn(Said) + 'static) -> Result<Self> { anyhow::bail!("Pages inside Kontinue aren't on Linux yet.") }
-        pub fn place(&self, _: &MainWindow, _: Place) {}
-        pub fn show(&self, _: bool) {}
-        pub fn go(&self, _: &str) {}
-        pub fn reload(&self) {}
-        pub fn step(&self, _: bool) {}
-        pub fn ways(&self) -> (bool, bool) { (false, false) }
-        pub fn run(&self, _: &str) {}
-        pub fn ask(&self, _: &str, _: impl Fn(Value) + Send + 'static) {}
-        pub fn zoom(&self, _: f64) {}
-        pub fn keyboard(&self, _: bool) {}
-        pub fn has_keyboard(&self) -> bool { false }
-        pub fn dark(&self, _: bool) {}
-        pub fn awake(&self) {}
-        pub fn picture(&self, done: impl FnOnce(Option<Picture>) + 'static) { done(None) }
-    }
+    #[cfg(target_os = "linux")]
+    use super::linux as platform;
 }
 
 pub use view::View;
+
+/// Whether pages can be shown inside the window on this computer.
+pub fn here() -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::here();
+    #[cfg(not(target_os = "linux"))]
+    true
+}
 
 /// An edit you asked the menu bar for goes to the page that has the keyboard.
 /// Says whether one has it.

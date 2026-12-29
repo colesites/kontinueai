@@ -15,7 +15,7 @@ use std::time::Duration;
 use kontinue_ui::Pictures;
 use slint::{ComponentHandle, Image, SharedPixelBuffer};
 
-use super::web::{self, HERE};
+use super::web;
 use super::{MainWindow, Theme};
 use crate::web::{Kind, Picture, Said, View};
 
@@ -162,7 +162,7 @@ fn go_on(window: &MainWindow) {
 
 fn look(weak: &slint::Weak<MainWindow>, kind: &str, source: &str, dark: bool) -> State {
     // Without a web view there is nothing to draw with; "Open" still works.
-    if !HERE { return State::Code }
+    if !crate::web::here() { return State::Code }
     let id = key(kind, source, dark);
     if let Some(state) = SHELF.with_borrow(|shelf| shelf.known.get(&id).cloned()) { return state }
     SHELF.with_borrow_mut(|shelf| {

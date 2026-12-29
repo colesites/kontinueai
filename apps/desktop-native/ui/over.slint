@@ -4,7 +4,7 @@ import { StartedCard } from "welcome.slint";
 import { MoveDialog } from "move.slint";
 import { HostDialog } from "host.slint";
 import { NewTabCard } from "newtab.slint";
-import { ListView, AboutSlint, Palette } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { DueCard } from "taskviews.slint";
 import { IssueDialog } from "tasks.slint";
 import { PluginDialog, SkillViewDialog, SkillNewDialog, McpServerDialog } from "plugins.slint";
@@ -15,7 +15,7 @@ import { Web } from "web.slint";
 import { Theme, Icons, WorkIcons, FileIcons } from "theme.slint";
 import { Files } from "filestate.slint";
 import { MenuKeys } from "keystate.slint";
-import { App, Page, Over, ModelRow } from "state.slint";
+import { App, Page, Over, ModelRow, Elsewhere } from "state.slint";
 import { WorkPicker } from "picker.slint";
 import { Work, MenuLineItem, Pictures } from "workstate.slint";
 import { Side } from "sidestate.slint";
@@ -59,12 +59,17 @@ component AccountMenu inherits Menu {
     MenuRow { icon: Theme.mode == 2 ? Icons.moon : (Theme.mode == 1 ? Icons.sun : Icons.system); text: "Theme"; mark: Icons.right; clicked => { App.over = Over.themes; } }
     MenuLine { }
     MenuRow { icon: Icons.keyboard; text: "Keyboard shortcuts"; clicked => { settings("shortcuts"); } }
+    MenuRow { icon: Icons.onboarding; text: "Onboarding"; clicked => { MenuKeys.menu("onboarding"); } }
     MenuRow { icon: Icons.steps; text: "Getting started"; note: Welcome.done + " of " + Welcome.steps.length; clicked => { Welcome.open(); } }
-    MenuRow { icon: Icons.feedback; text: "Send feedback"; mark: Icons.away; clicked => { link("mailto:support@kontinueai.com?subject=Kontinue%20AI%20desktop"); } }
-    MenuRow { icon: Icons.news; text: "Changelog"; mark: Icons.away; clicked => { link("https://github.com/colesites/kontinueai/releases"); } }
-    MenuRow { icon: Icons.web; text: "Website"; mark: Icons.away; clicked => { link("https://kontinueai.com"); } }
-    MenuRow { logo: "github"; text: "GitHub"; mark: Icons.away; clicked => { link("https://github.com/colesites/kontinueai"); } }
-    MenuRow { logo: "x"; text: "X"; mark: Icons.away; clicked => { link("https://x.com/kontinueai"); } }
+    if Elsewhere.feedback != "": MenuRow { icon: Icons.feedback; text: "Send feedback"; mark: Icons.away; clicked => { link(Elsewhere.feedback); } }
+    MenuLine { }
+    if Elsewhere.docs != "": MenuRow { icon: Icons.docs; text: "Docs"; mark: Icons.away; clicked => { link(Elsewhere.docs); } }
+    if Elsewhere.changelog != "": MenuRow { icon: Icons.news; text: "Changelog"; mark: Icons.away; clicked => { link(Elsewhere.changelog); } }
+    if Elsewhere.website != "": MenuRow { icon: Icons.web; text: "Website"; mark: Icons.away; clicked => { link(Elsewhere.website); } }
+    if Elsewhere.github != "": MenuRow { logo: "github"; text: "GitHub"; mark: Icons.away; clicked => { link(Elsewhere.github); } }
+    if Elsewhere.discord != "": MenuRow { icon: Icons.discord; text: "Discord"; mark: Icons.away; clicked => { link(Elsewhere.discord); } }
+    if Elsewhere.x != "": MenuRow { logo: "x"; text: "X"; mark: Icons.away; clicked => { link(Elsewhere.x); } }
+    if Elsewhere.instagram != "": MenuRow { icon: Icons.instagram; text: "Instagram"; mark: Icons.away; clicked => { link(Elsewhere.instagram); } }
     MenuLine { }
     MenuRow { icon: Icons.download; text: App.update-ready ? "Restart to update" : App.update != "" ? "Update to " + App.update : "Check for updates"; clicked => { App.over = Over.none; if (App.update-ready) { App.restart(); } else { App.look-for-update(); } } }
     MenuRow { icon: Icons.restart; text: "Restart Kontinue AI"; clicked => { App.over = Over.none; App.restart(); } }
@@ -73,7 +78,7 @@ component AccountMenu inherits Menu {
     MenuRow { icon: Icons.leave; text: "Log out"; danger: true; clicked => { App.over = Over.none; App.sign-out(); } }
 }
 
-/// What this is, which one, and what it is made with.
+/// What this is, and which one.
 component AboutCard inherits Dialog {
     title: "About Kontinue AI";
     no-header: true;
@@ -82,7 +87,6 @@ component AboutCard inherits Dialog {
     close => { App.over = Over.none; }
     VerticalLayout {
         padding: 28px;
-        padding-bottom: 20px;
         spacing: 4px;
         HorizontalLayout { alignment: center; Image { source: Icons.app; width: 72px; height: 72px; image-fit: contain; image-rendering: smooth; } }
         Rectangle { height: 8px; }
@@ -92,13 +96,9 @@ component AboutCard inherits Dialog {
         HorizontalLayout {
             alignment: center;
             spacing: 8px;
-            Button { tall: 28px; text: "Changelog"; clicked => { App.over = Over.none; App.open-link("https://github.com/colesites/kontinueai/releases"); } }
+            Button { tall: 28px; text: "Changelog"; clicked => { App.over = Over.none; App.open-link(Elsewhere.changelog); } }
             Button { tall: 28px; text: "Check for updates"; clicked => { App.over = Over.none; App.look-for-update(); } }
         }
-        Rectangle { height: 14px; }
-        // The licence of the toolkit that draws the window asks for this, here.
-        // It follows the system's colours, so it brings its own background.
-        HorizontalLayout { alignment: center; Rectangle { border-radius: Theme.medium; background: Palette.background; width: 216px; height: 112px; AboutSlint { } } }
     }
 }
 

@@ -164,7 +164,7 @@ fn draw(window: &MainWindow) {
         canvas.set_more(state.more[at]);
         canvas.set_credits(state.credits.map_or_else(String::new, |left| if left == 1.0 { "1 credit".into() } else { format!("{left} credits") }).into());
         let faces: HashSet<String> = state.lists[at].iter().filter_map(|one| one["ownerImageUrl"].as_str()).filter(|url| url.starts_with("https://") && !state.thumbs.contains_key(*url)).map(str::to_string).collect();
-        (state.lists[at].iter().filter(|one| film::CAN || one["mediaType"] != "video").map(|one| (text(one, "mediaUrl").to_string(), one["mediaType"] == "video")).filter(|(url, _)| !state.thumbs.contains_key(url)).collect::<Vec<_>>(), faces)
+        (state.lists[at].iter().filter(|one| film::can() || one["mediaType"] != "video").map(|one| (text(one, "mediaUrl").to_string(), one["mediaType"] == "video")).filter(|(url, _)| !state.thumbs.contains_key(url)).collect::<Vec<_>>(), faces)
     });
     wanted.into_iter().for_each(|(url, video)| thumb(window, url, video));
     for url in faces {
@@ -636,7 +636,7 @@ pub fn wire(window: &MainWindow, web: &str, call: Caller) {
     STATE.with_borrow_mut(|state| { (state.web, state.call, state.seconds) = (web.trim_end_matches('/').into(), Some(call), 5); state.ratio = "3:2".into() });
     let canvas = window.global::<CanvasUi>();
     canvas.set_loading(true);
-    canvas.set_films(film::CAN);
+    canvas.set_films(film::can());
     // A test copy stays quiet.
     let quiet = std::env::var_os("KONTINUE_DRIVE").is_some();
     STATE.with_borrow_mut(|state| state.muted = quiet);

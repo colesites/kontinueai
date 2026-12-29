@@ -124,6 +124,7 @@ component Tabs inherits Rectangle {
             // A narrow pane keeps its room for the tabs, which can be dragged to split it.
             if root.width > 400px: VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.split-right; label: "Split right"; clicked => { Work.split(pane.id, false); } } }
             if root.width > 400px: VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.split-down; label: "Split down"; clicked => { Work.split(pane.id, true); } } }
+            if pane.wide || pane.w < 0.999 || pane.h < 0.999: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: pane.wide ? Icons.shrink : Icons.expand; label: pane.wide ? "Back to the side" : "Expand"; clicked => { Work.widen(pane.id); } } }
             if pane.corner: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 15px; icon: Icons.panel-bottom; label: Work.terminal ? "Hide terminal" : "Show terminal"; tint: Work.terminal ? Theme.text : Theme.faint; clicked => { Terminals.toggle(!Work.terminal); } } }
             if pane.corner && !Work.panel: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 15px; icon: Icons.panel-right; label: "Show panel"; clicked => { Work.panel = true; } } }
         }
@@ -621,11 +622,11 @@ component WorkComposer inherits Rectangle {
         if pane.context != "": VerticalLayout {
             alignment: center;
             fill := Press {
-                label: "Context used: " + pane.context; tip: "Context used"; tip-keys: pane.context; height: 30px; around: 15px;
+                label: "Context used: " + pane.context; tip: "Context used"; tip-keys: pane.context-about; height: 30px; around: 15px; horizontal-stretch: 0;
                 clicked => { root.menu("context", { x: self.absolute-position.x - 100px, y: self.absolute-position.y - 8px }); }
                 HorizontalLayout {
                     padding-left: 8px; padding-right: 8px; spacing: 7px;
-                    if root.width > 440px: Text { text: pane.context; color: fill.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                    if root.width > 440px && pane.context-share > 0: Text { text: pane.context; color: fill.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
                     VerticalLayout { alignment: center; Meter { share: pane.context-share; } }
                 }
             }

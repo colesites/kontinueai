@@ -1,33 +1,12 @@
-// A phone in a tab of a pane: its screen, which takes your touches and keys,
-// and the few things you do with a phone in your hand.
+// A phone in a tab of a pane, at the side of your thread: its screen, which
+// takes your touches and keys, and the few things you do with one in your hand.
 import { Theme, Icons } from "theme.slint";
 import { App, Over } from "state.slint";
 import { Work } from "workstate.slint";
-import { Phones, PhoneView, PhoneRow, Standing } from "phonestate.slint";
+import { Phones, PhoneView, Standing } from "phonestate.slint";
 import { Icon, IconButton, Button, Press, Field, Spinner, Quiet } from "parts.slint";
 
 component Tool inherits IconButton { size: 26px; icon-size: 14px; tint: Theme.muted; tip-side: 1; }
-
-component Row inherits Press {
-    in property <PhoneRow> phone;
-    label: phone.name + ", " + phone.system + (phone.on ? ", on" : "");
-    height: 44px;
-    Rectangle {
-        border-radius: Theme.medium;
-        background: root.hover ? Theme.hover : transparent;
-        HorizontalLayout {
-            padding-left: 12px; padding-right: 12px; spacing: 12px;
-            VerticalLayout { alignment: center; Icon { source: phone.tablet ? Icons.tablet : Icons.phone; size: 16px; tint: root.hover ? Theme.text : Theme.muted; } }
-            Text { text: phone.name; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
-            if phone.on: HorizontalLayout {
-                spacing: 6px;
-                VerticalLayout { alignment: center; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.success; } }
-                Text { text: phone.real ? "Connected" : "On"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
-            }
-            Text { text: phone.system; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
-        }
-    }
-}
 
 component Device inherits Rectangle {
     in property <PhoneView> view;
@@ -72,30 +51,113 @@ component Device inherits Rectangle {
     }
 }
 
+/// What you do with a phone in your hand, under it.
+component Hand inherits Rectangle {
+    in property <PhoneView> view;
+    in property <bool> here;
+    in-out property <bool> opening;
+    width: row.preferred-width;
+    height: 36px;
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    background: Theme.card;
+    row := HorizontalLayout {
+        padding-left: 7px; padding-right: 7px; spacing: 2px;
+        if view.android: VerticalLayout { alignment: center; Tool { icon: Icons.back; label: "Back"; enabled: root.here; clicked => { Phones.press(view.id, "back"); } } }
+        VerticalLayout { alignment: center; Tool { icon: Icons.home; label: "Home screen"; enabled: root.here; clicked => { Phones.press(view.id, "home"); } } }
+        if view.android: VerticalLayout { alignment: center; Tool { icon: Icons.workspaces; label: "Recent apps"; enabled: root.here; clicked => { Phones.press(view.id, "recents"); } } }
+        VerticalLayout { alignment: center; Tool { icon: Icons.locked; label: "Lock or wake"; enabled: root.here; clicked => { Phones.press(view.id, "lock"); } } }
+        VerticalLayout { alignment: center; Tool { icon: view.dark ? Icons.sun : Icons.moon; label: view.dark ? "Light mode" : "Dark mode"; enabled: root.here; clicked => { Phones.dark(view.id); } } }
+        VerticalLayout { alignment: center; Tool { icon: Icons.link; label: "Open a link or an app"; selected: root.opening; enabled: root.here; clicked => { root.opening = !root.opening; } } }
+        VerticalLayout { alignment: center; Tool { icon: Icons.snapshot; label: "Add a picture of it to your message"; enabled: root.here; clicked => { Phones.picture(view.id); } } }
+    }
+}
+
+/// A phone that isn't on yet: it says what it is for and which one to start.
+component Unattached inherits Rectangle {
+    in property <PhoneView> view;
+    property <bool> none: Phones.all.length == 0;
+    border-radius: root.width * 0.13;
+    border-width: 2px;
+    border-color: Theme.dark ? #4a4a4a : #c4c4c4;
+    background: Theme.dark ? #000000 : #e9e9e9;
+    Rectangle {
+        x: 9px; y: 9px; width: parent.width - 18px; height: parent.height - 18px;
+        border-radius: root.border-radius - 9px;
+        background: Theme.pane;
+        border-width: 1px;
+        border-color: Theme.edge;
+        Rectangle { y: 9px; width: parent.width * 0.29; height: 19px; border-radius: 10px; background: Theme.dark ? black : #d9d9d9; }
+        VerticalLayout {
+            y: parent.height * 0.2;
+            padding-left: 22px; padding-right: 22px; spacing: 0px;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle { width: 52px; height: 52px; border-radius: 14px; background: Theme.primary; Icon { source: Icons.phone; size: 22px; tint: Theme.on-primary; } }
+            }
+            Rectangle { height: 18px; }
+            Text { text: root.none && !Phones.looking ? "No phone here yet" : "Attach a phone"; color: Theme.text; font-size: 20px; font-family: Theme.title; font-weight: 600; letter-spacing: -0.4px; horizontal-alignment: center; wrap: word-wrap; }
+            Rectangle { height: 7px; }
+            Text {
+                text: !root.none || Phones.looking ? "Run your app on it. Agents can look at it, tap through it and fix what is wrong."
+                    : Phones.apple ? "Xcode has no simulators yet. Add one in Xcode, Settings, Components."
+                    : Phones.android ? "Make an emulator in Android Studio's Device Manager, or connect a phone with USB debugging on."
+                    : "Install Xcode or Android Studio, then look again.";
+                color: Theme.muted; font-size: Theme.body; line-height-factor: Theme.relaxed; horizontal-alignment: center; wrap: word-wrap;
+            }
+        }
+        Rectangle {
+            x: 18px; y: parent.height - self.height - 22px; width: parent.width - 36px; height: 40px;
+            border-radius: 20px;
+            background: Theme.primary;
+            opacity: root.none && Phones.looking ? 0.6 : 1;
+            HorizontalLayout {
+                go := Press {
+                    horizontal-stretch: 1;
+                    around: 20px;
+                    label: root.none ? "Look again" : "Attach " + Phones.first-name;
+                    enabled: !(root.none && Phones.looking);
+                    clicked => { if (root.none) { Phones.look(); } else { Phones.choose(view.id, Phones.first); } }
+                    HorizontalLayout {
+                        padding-left: root.none ? 16px : 44px; padding-right: 8px; spacing: 8px; alignment: center;
+                        if root.none && Phones.looking: VerticalLayout { alignment: center; Spinner { size: 12px; tint: Theme.on-primary; } }
+                        Text { text: root.none ? (Phones.looking ? "Looking for phones" : "Look again") : "Attach " + Phones.first-name; color: Theme.on-primary; font-size: Theme.body; font-weight: 500; vertical-alignment: center; overflow: elide; }
+                    }
+                }
+                if !root.none: Rectangle { width: 1px; Rectangle { height: 20px; background: Theme.on-primary.with-alpha(0.25); } }
+                if !root.none: others := Press {
+                    width: 43px;
+                    around: 20px;
+                    label: "Choose another phone";
+                    clicked => { Work.list-menu("phone-list", view.id); App.show(Over.work-above, { x: root.absolute-position.x + 27px, y: self.absolute-position.y - 6px }); }
+                    Icon { source: Icons.down; size: 15px; tint: Theme.on-primary; }
+                }
+            }
+        }
+    }
+}
+
 export component PhoneArea inherits Rectangle {
     in property <PhoneView> view;
     property <bool> opening;
     property <bool> here: view.standing == Standing.shown;
+    /// The room the phone has, above its tools.
+    property <length> high: max(60px, room.height - 84px);
+    property <length> broad: max(60px, room.width - 36px);
     clip: true;
     init => { Phones.look(); }
     VerticalLayout {
-        if view.standing != Standing.choosing: Rectangle {
+        Rectangle {
             height: 40px;
             HorizontalLayout {
                 padding-left: 8px; padding-right: 6px; spacing: 2px;
                 VerticalLayout {
                     alignment: center;
-                    chip := Quiet { icon: view.tablet ? Icons.tablet : Icons.phone; text: view.name; clicked => { Work.list-menu("phone-list", view.id); App.show(Over.work, { x: chip.absolute-position.x, y: chip.absolute-position.y + chip.height + 6px }); } }
+                    chip := Quiet { icon: view.tablet ? Icons.tablet : Icons.phone; text: view.name != "" ? view.name : "Choose a phone"; clicked => { Work.list-menu("phone-list", view.id); App.show(Over.work, { x: chip.absolute-position.x, y: chip.absolute-position.y + chip.height + 6px }); } }
                 }
                 Text { text: view.system; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
-                if view.android: VerticalLayout { alignment: center; Tool { icon: Icons.back; label: "Back"; enabled: root.here; clicked => { Phones.press(view.id, "back"); } } }
-                VerticalLayout { alignment: center; Tool { icon: Icons.home; label: "Home screen"; enabled: root.here; clicked => { Phones.press(view.id, "home"); } } }
-                if view.android: VerticalLayout { alignment: center; Tool { icon: Icons.workspaces; label: "Recent apps"; enabled: root.here; clicked => { Phones.press(view.id, "recents"); } } }
-                VerticalLayout { alignment: center; Tool { icon: Icons.locked; label: "Lock or wake"; enabled: root.here; clicked => { Phones.press(view.id, "lock"); } } }
-                VerticalLayout { alignment: center; Tool { icon: view.dark ? Icons.sun : Icons.moon; label: view.dark ? "Light mode" : "Dark mode"; enabled: root.here; clicked => { Phones.dark(view.id); } } }
-                VerticalLayout { alignment: center; Tool { icon: Icons.link; label: "Open a link or an app"; selected: root.opening; enabled: root.here; clicked => { root.opening = !root.opening; } } }
-                VerticalLayout { alignment: center; Tool { icon: Icons.snapshot; label: "Add a picture of it to your message"; enabled: root.here; clicked => { Phones.picture(view.id); } } }
-                VerticalLayout { alignment: center; more := Tool { icon: Icons.more; label: "More"; clicked => { Work.list-menu("phone-more", view.id); App.show(Over.work-before, { x: more.absolute-position.x + more.width, y: more.absolute-position.y + more.height + 6px }); } } }
+                if view.name != "": VerticalLayout { alignment: center; more := Tool { icon: Icons.more; label: "More"; clicked => { Work.list-menu("phone-more", view.id); App.show(Over.work-before, { x: more.absolute-position.x + more.width, y: more.absolute-position.y + more.height + 6px }); } } }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
         }
@@ -108,48 +170,32 @@ export component PhoneArea inherits Rectangle {
             height: 28px; background: Theme.hover;
             HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 7px; VerticalLayout { alignment: center; Spinner { size: 11px; } } Text { text: view.driven; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; } }
         }
-        if root.here: room := Rectangle {
+        room := Rectangle {
             vertical-stretch: 1;
             background: Theme.dark ? #0a0a0a : Theme.hover;
-            property <length> tall: max(60px, min(self.height - 40px, (self.width - 40px) / max(0.1, view.ratio)));
-            if view.ratio > 0: Device { view: view; x: (room.width - self.width) / 2; y: (room.height - self.height) / 2; width: room.tall * view.ratio; height: room.tall; }
-            if view.ratio == 0: HorizontalLayout { alignment: center; VerticalLayout { alignment: center; Spinner { size: 18px; } } }
-        }
-        if view.standing == Standing.starting: VerticalLayout {
-            vertical-stretch: 1; alignment: center; spacing: 12px; padding: 32px;
-            HorizontalLayout { alignment: center; Spinner { size: 18px; } }
-            Text { text: "Starting " + view.name; color: Theme.text; font-size: Theme.lead; font-weight: 600; horizontal-alignment: center; }
-            Text { text: "The first time takes a few minutes, later ones less than one."; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
-        }
-        if view.standing == Standing.gone: VerticalLayout {
-            vertical-stretch: 1; alignment: center; spacing: 14px; padding: 32px;
-            Text { text: view.problem; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
-            HorizontalLayout { alignment: center; spacing: 8px; Button { tall: 30px; text: "Try again"; primary: true; clicked => { Phones.again(view.id); } } }
-        }
-        if view.standing == Standing.choosing: Rectangle {
-            vertical-stretch: 1;
-            Flickable {
-                x: 0; y: 0; width: parent.width; height: parent.height;
-                content-height: max(self.height, all.preferred-height); content-width: self.width; mouse-drag-pan-enabled: false;
-                all := VerticalLayout {
-                    x: (parent.width - self.width) / 2; width: min(480px, parent.width);
-                    padding: 16px; padding-top: 56px; spacing: 2px; alignment: start;
-                    HorizontalLayout {
-                        padding-left: 12px; padding-right: 6px;
-                        Text { text: "Which phone?"; color: Theme.text; font-size: 22px; font-family: Theme.title; letter-spacing: -0.5px; horizontal-stretch: 1; vertical-alignment: center; }
-                        VerticalLayout { alignment: center; Tool { icon: Icons.reload; label: "Look again"; enabled: !Phones.looking; clicked => { Phones.look(); } } }
-                    }
-                    Rectangle { height: 12px; }
-                    for one in Phones.all: Row { phone: one; clicked => { Phones.choose(view.id, one.id); } }
-                    if Phones.looking && Phones.all.length == 0: HorizontalLayout { height: 44px; padding-left: 12px; spacing: 10px; VerticalLayout { alignment: center; Spinner { size: 13px; } } Text { text: "Looking for phones"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; } }
-                    if !Phones.looking && Phones.all.length == 0: Text {
-                        text: Phones.apple ? "Xcode has no simulators yet. Add one in Xcode, Settings, Components." : Phones.android ? "No emulator and no phone. Make one in Android Studio's Device Manager, or connect a phone with USB debugging on." : "This needs Xcode for iPhones, or Android Studio for Android phones.";
-                        color: Theme.muted; font-size: Theme.body; wrap: word-wrap;
-                    }
-                    if Phones.all.length > 0: Rectangle { height: 14px; }
-                    if Phones.all.length > 0: HorizontalLayout { padding-left: 12px; padding-right: 12px; Text { text: "Agents can use it too: they look at your app, tap through it and fix what is wrong."; color: Theme.faint; font-size: Theme.label; wrap: word-wrap; } }
-                }
+            if root.here: Rectangle {
+                height: root.high; y: 20px;
+                property <length> tall: min(root.high, root.broad / max(0.1, view.ratio));
+                if view.ratio > 0: Device { view: view; y: (parent.height - self.height) / 2; width: parent.tall * view.ratio; height: parent.tall; }
+                if view.ratio == 0: HorizontalLayout { alignment: center; VerticalLayout { alignment: center; Spinner { size: 18px; } } }
             }
+            if view.standing == Standing.choosing: Rectangle {
+                height: root.high; y: 20px;
+                property <length> tall: max(380px, min(min(root.high, 760px), root.broad / 0.49));
+                Unattached { view: view; y: max(0px, (parent.height - self.height) / 2); width: min(root.broad, max(250px, parent.tall * 0.49)); height: parent.tall; }
+            }
+            if view.standing == Standing.starting: VerticalLayout {
+                alignment: center; spacing: 12px; padding: 32px;
+                HorizontalLayout { alignment: center; Spinner { size: 18px; } }
+                Text { text: "Starting " + view.name; color: Theme.text; font-size: Theme.lead; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
+                Text { text: "The first time takes a few minutes, later ones less than one."; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            if view.standing == Standing.gone: VerticalLayout {
+                alignment: center; spacing: 14px; padding: 32px;
+                Text { text: view.problem; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
+                HorizontalLayout { alignment: center; spacing: 8px; Button { tall: 30px; text: "Try again"; primary: true; clicked => { Phones.again(view.id); } } }
+            }
+            Hand { y: parent.height - self.height - 14px; view: view; here: root.here; opening <=> root.opening; }
         }
     }
 }

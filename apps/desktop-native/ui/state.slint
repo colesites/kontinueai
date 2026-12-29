@@ -71,6 +71,8 @@ export global App {
     in-out property <length> over-y;
     in-out property <bool> sidebar: true;
     in-out property <string> notice;
+    /// What the version before kept is being read; the app starts again after it.
+    in-out property <bool> bringing;
     in property <bool> full-screen;
     /// Every message shows its buttons, not only the one under the pointer.
     in property <bool> over-actions;
@@ -222,4 +224,17 @@ export global App {
         root.about-title = title;
         if (root.ask-delete) { root.over = Over.delete; } else { root.over = Over.none; root.delete(chat); }
     }
+}
+
+/// Where you can go from here. They are kept in `links.json`, beside Cargo.toml;
+/// one that is empty there isn't shown.
+export global Elsewhere {
+    in property <string> feedback;
+    in property <string> docs;
+    in property <string> changelog;
+    in property <string> website;
+    in property <string> github;
+    in property <string> discord;
+    in property <string> x;
+    in property <string> instagram;
 }

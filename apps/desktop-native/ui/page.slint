@@ -157,8 +157,9 @@ export component PageFrame inherits Rectangle {
         height: parent.height - 40px;
         background: Theme.edge;
         border-top-left-radius: 12px;
-        Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; background: Theme.chrome; }
-        Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; background: Theme.pane; }
+        border-bottom-left-radius: 12px;
+        Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; border-bottom-left-radius: 11px; background: Theme.chrome; }
+        Rectangle { x: 1px; y: 1px; width: parent.width - 1px; height: parent.height - 2px; border-top-left-radius: 11px; border-bottom-left-radius: 11px; background: Theme.pane; }
         VerticalLayout {
             x: 1px;
             y: 1px;

@@ -155,7 +155,7 @@ pub fn wire(window: &MainWindow, store: Store) {
             "browser" => super::web::new_page(&window, &pane),
             "file" => { places::tell(Do::Focus(pane.into())); window.global::<super::Work>().invoke_open_panel(super::PanelTab::Files); window.global::<Side>().invoke_new(false); }
             "design" => { places::tell(Do::Design(Some(pane.into()))); window.global::<super::Work>().set_panel(false) }
-            "phone" => { super::phone::new_tab(&window, &pane); window.global::<super::Work>().set_panel(false) }
+            "phone" => { places::tell(Do::Focus(pane.into())); super::phone::new_tab(&window); window.global::<super::Work>().set_panel(false) }
             "settings" => { app.set_section("providers".into()); app.set_page(Page::Settings); }
             _ => {}
         }

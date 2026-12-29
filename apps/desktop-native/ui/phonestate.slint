@@ -24,6 +24,9 @@ export global Phones {
     in property <[PhoneView]> views;
     in property <[PhoneRow]> all;
     in property <bool> looking;
+    /// The one to start with: the one you had last, one that is on, or the first.
+    in property <string> first;
+    in property <string> first-name;
     /// Which tools are on this computer.
     in property <bool> apple;
     in property <bool> android;

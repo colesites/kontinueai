@@ -18,6 +18,8 @@ use crate::work::view::{Mood, TabKind};
 use engine::device::{settings, store};
 
 const DONE: &str = "kontinue.getting-started";
+/// They went through the first questions of this app, or past them.
+const MET: &str = "kontinue.native.onboarded";
 const TIPS: &str = "kontinue.tips";
 /// Between one tip and the next.
 const APART: f64 = 20.0 * 60_000.0;
@@ -93,11 +95,9 @@ fn keep_done() { STATE.with_borrow(|state| store().set(DONE, json!(state.done).t
 pub fn look(window: &MainWindow, desk: &Desk) {
     let welcome = window.global::<Welcome>();
     let read = settings::read();
-    let used = !desk.lists.projects.is_empty() || !desk.lists.chats.is_empty();
-    // Someone with threads already knows their way around.
-    if !read.flag("onboarded") && used && !welcome.get_first() { settings::settings_update([("onboarded".to_string(), json!(true))].into_iter().collect()); }
+    // Once for everyone: whoever comes from the older app meets a new one too.
     let asked = STATE.with_borrow(|state| state.asked);
-    let first = asked || (desk.lists.loaded && !used && !read.flag("onboarded"));
+    let first = asked || (desk.lists.loaded && store().get(MET).is_none());
     if first && !welcome.get_first() { welcome.set_page(0) }
     welcome.set_first(first);
     if first { questions(window, desk) }
@@ -207,6 +207,7 @@ pub fn wire(window: &MainWindow) {
     on!(on_set_tells, |window, on| choose(&window, "threadNotifications", json!(if on { "background" } else { "off" })));
     on!(on_finish, |window, then| {
         STATE.with_borrow_mut(|state| state.asked = false);
+        store().set(MET, "1".into());
         pages::change(&window, [("onboarded".to_string(), json!(true))].into_iter().collect());
         window.global::<Welcome>().set_first(false);
         match then.as_str() { "folder" => act(&window, "project"), "import" => act(&window, "import"), "agents" => act(&window, "agent"), _ => {} }

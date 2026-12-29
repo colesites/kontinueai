@@ -52,7 +52,7 @@ pub fn look(window: &MainWindow, quietly: bool) {
 /// Downloads the version that was found and puts it in place.
 pub fn get(window: &MainWindow) {
     let Some(release) = STATE.with_borrow(|state| if let State::Found(one) = state { Some(one.clone()) } else { None }) else { return };
-    if !update::can() { return super::open_link(update::NOTES) }
+    if !update::can() { return super::open_link(crate::links::to("changelog")) }
     set(window, State::Getting(release.clone(), 0.0));
     let (weak, one) = (window.as_weak(), release.clone());
     let mut shown = 0.0;

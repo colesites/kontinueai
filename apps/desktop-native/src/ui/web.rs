@@ -461,7 +461,7 @@ pub fn follow(window: &MainWindow, link: &str) {
 pub fn show(window: &MainWindow, address: &str) {
     let url = web::address(address);
     // Where there is no web view yet, your browser shows it.
-    if !HERE { return open_link(&url) }
+    if !crate::web::here() { return open_link(&url) }
     window.global::<App>().set_page(Page::Work);
     let same = STATE.with_borrow(|state| state.tabs.iter().find(|tab| tab.placed && !tab.agent && (tab.url.is_empty() || host(&tab.url) == host(&url))).map(|tab| tab.id.clone()));
     match same {
@@ -470,12 +470,9 @@ pub fn show(window: &MainWindow, address: &str) {
     }
 }
 
-/// There is a web view on this system.
-pub const HERE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
-
 /// An empty page in a pane, with the places to go.
 pub fn new_page(window: &MainWindow, pane: &str) {
-    if !HERE { return window.global::<App>().set_notice("Pages open in your own browser on Linux for now.".into()) }
+    if !crate::web::here() { return window.global::<App>().set_notice("Pages open in your own browser on this computer: it has no X display.".into()) }
     say(Do::Browse { id: add("", false), url: String::new(), pane: Some(pane.into()), quiet: false });
 }
 

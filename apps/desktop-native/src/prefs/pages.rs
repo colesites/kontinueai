@@ -9,7 +9,6 @@ use crate::ui::tray::NAME;
 use crate::update::State;
 use crate::when;
 
-const WEBSITE: &str = "https://kontinueai.com";
 const ALPHA: &str = "Kontinue AI is in alpha: features may change and some things may break. Report problems from Help → Report a Problem.";
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -63,17 +62,17 @@ fn general(settings: &Settings, facts: &Facts) -> Vec<Card> {
         Card::new("Learning Kontinue", vec![
             Row::new("showTips", "Tips", "A short tip beside the thread list when it is of use, each one once.").flag(settings),
             Row::new("started", "Getting started", "What there is to set up and try.").button(Button::new("open", "Open")),
-            Row::new("setup", "First questions", "Your agent, how much it may do alone, and the look.").button(Button::new("open", "Ask again")),
+            Row::new("setup", "Onboarding", "Your agent, how much it may do alone, and the look.").button(Button::new("open", "Ask again")),
         ]),
         Card::new("Confirmations", vec![
             Row::new("confirmUnpin", "Unpin confirmation", "Ask before unpinning a chat.").flag(settings),
             Row::new("confirmDelete", "Delete confirmation", "Ask before deleting a chat and its history.").flag(settings),
         ]),
         Card::new("About", vec![
-            Row::new("about", "Kontinue AI", ALPHA).button(link(&format!("web:{WEBSITE}"), "Website")),
+            Row::new("about", "Kontinue AI", ALPHA).button(link(&format!("web:{website}", website = crate::links::to("website")), "Website")),
             Row::new("made-with", "Version and credits", "What this app is made with.").button(Button::new("show", "Show")),
-            Row::new("privacy", "Privacy policy", "How we handle your data.").button(link(&format!("web:{WEBSITE}/legal/privacy-policy"), "View policy")),
-            Row::new("terms", "Terms of service", "The terms for using Kontinue and Kode.").button(link(&format!("web:{WEBSITE}/legal/terms-of-service"), "View terms")),
+            Row::new("privacy", "Privacy policy", "How we handle your data.").button(link(&format!("web:{}/legal/privacy-policy", crate::links::to("website")), "View policy")),
+            Row::new("terms", "Terms of service", "The terms for using Kontinue and Kode.").button(link(&format!("web:{}/legal/terms-of-service", crate::links::to("website")), "View terms")),
         ]),
     ]
 }
@@ -107,7 +106,7 @@ fn updates(settings: &Settings, facts: &Facts) -> Card {
     }
     let how = match settings.text("updates") { "off" => "It never looks on its own.", "install" => "It looks a few times a day and puts new versions in place. They start when you open the app again.", _ => "It looks a few times a day and tells you. You choose when to update." };
     rows.push(Row::new("updates", "New versions", how).segments(settings));
-    rows.push(Row::new("changelog", "What's new", "Every version and what changed in it.").button(link(&format!("web:{}", crate::update::NOTES), "Changelog")));
+    rows.push(Row::new("changelog", "What's new", "Every version and what changed in it.").button(link(&format!("web:{}", crate::links::to("changelog")), "Changelog")));
     Card::new("Updates", rows)
 }
 

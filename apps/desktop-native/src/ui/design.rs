@@ -1123,14 +1123,17 @@ pub fn account(window: &MainWindow, data: Option<Arc<dyn Data>>) {
 /// The app's light or dark changed.
 pub fn dark(on: bool) { canvas(&format!("theme({on})")) }
 
+/// Next to what else this computer remembers; tests have a folder of their own.
+pub fn folder() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default();
+    engine::device::FOLDER.get().map_or_else(|| std::path::Path::new(&home).join(".kontinue").join(if cfg!(debug_assertions) { "designs-dev" } else { "designs" }), |own| own.join("designs"))
+}
+
 pub fn wire(window: &MainWindow, runtime: tokio::runtime::Handle, hire: Hire, tell: impl Fn(Do) + 'static) {
     { let weak = window.as_weak(); window.global::<super::Work>().on_design(move || if let Some(window) = weak.upgrade() { show(&window) }); }
     let store = engine::device::store();
-    // Next to what else this computer remembers; tests have a folder of their own.
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default();
-    let folder = engine::device::FOLDER.get().map_or_else(|| std::path::Path::new(&home).join(".kontinue").join(if cfg!(debug_assertions) { "designs-dev" } else { "designs" }), |own| own.join("designs"));
     let tell: Box<dyn Fn(Do)> = Box::new(tell);
-    STATE.with_borrow_mut(|state| (state.window, state.hire, state.runtime, state.tell, state.shelf, state.root) = (window.as_weak(), Some(hire), Some(runtime), Some(tell), Some(Shelf::at(folder)), store.get(ROOT).unwrap_or_default()));
+    STATE.with_borrow_mut(|state| (state.window, state.hire, state.runtime, state.tell, state.shelf, state.root) = (window.as_weak(), Some(hire), Some(runtime), Some(tell), Some(Shelf::at(folder())), store.get(ROOT).unwrap_or_default()));
     let ui = window.global::<DesignUi>();
     macro_rules! on {
         ($callback:ident, |$window:ident $(, $given:ident)*| $body:expr) => {{

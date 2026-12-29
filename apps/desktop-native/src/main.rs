@@ -16,6 +16,8 @@ mod links;
 mod market;
 mod maths;
 mod markdown;
+mod before;
+mod menubar;
 mod models;
 mod notify;
 mod fonts;
@@ -111,6 +113,15 @@ fn main() -> Result<()> {
         use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
         let overlay = |window: slint::winit_030::winit::window::WindowAttributes| window.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true);
         slint::BackendSelector::new().with_winit_window_attributes_hook(overlay).select()?;
+    }
+    // Pages can only be laid into an X window (src/web/linux.rs). Wayland
+    // desktops run those as well; KONTINUE_WAYLAND=1 asks for a window without pages.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some() && std::env::var_os("KONTINUE_WAYLAND").is_none() {
+        use slint::winit_030::winit::{event_loop::EventLoop, platform::x11::EventLoopBuilderExtX11};
+        let mut events = EventLoop::with_user_event();
+        events.with_x11();
+        slint::BackendSelector::new().with_winit_event_loop_builder(events).select()?;
     }
     reached("system ready");
     let window = ui::MainWindow::new()?;
@@ -247,11 +258,20 @@ fn main() -> Result<()> {
         only.called(move |link| drop(window.upgrade_in_event_loop(move |window| links::opened(&window, link.as_deref()))));
     }
     links::listen(&window);
+    links::show(&window);
+    let weak = window.as_weak();
+    menubar::listen(move || if let Some(window) = weak.upgrade() { ui::forward(&window); window.global::<ui::MenuKeys>().invoke_menu("update".into()) });
     ui::tray::wire(&window);
     ui::update::wire(&window);
     reached("tray made");
     window.show()?;
     reached("window asked for");
+    before::bring(&window, ui::design::folder());
+    #[cfg(any(debug_assertions, feature = "drive"))]
+    if std::env::var("KONTINUE_BEFORE").is_ok_and(|what| what == "pretend") {
+        let window = window.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(500), move || if let Some(window) = window.upgrade() { before::pretend(&window) });
+    }
     slint::Timer::single_shot(std::time::Duration::ZERO, || {
         reached("event loop running");
         slint::Timer::single_shot(std::time::Duration::from_millis(1), || reached("first screen drawn"));

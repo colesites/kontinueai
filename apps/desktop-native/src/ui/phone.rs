@@ -59,6 +59,8 @@ struct State {
 }
 
 thread_local!(static STATE: RefCell<State> = RefCell::default());
+/// The phone you had last.
+const LAST: &str = "kontinue.native.phone";
 
 impl State {
     fn view(&mut self, id: &str) -> Option<&mut View> { self.views.iter_mut().find(|view| view.id == id) }
@@ -89,6 +91,10 @@ fn draw(window: &MainWindow) {
         }
         while state.rows.row_count() > state.views.len() { state.rows.remove(state.rows.row_count() - 1); }
         ui.set_looking(state.looking);
+        let last = engine::device::store().get(LAST).unwrap_or_default();
+        let first = state.all.iter().find(|one| one.id == last).or(state.all.iter().find(|one| one.on)).or(state.all.first());
+        ui.set_first(first.map(|one| one.id.as_str()).unwrap_or_default().into());
+        ui.set_first_name(first.map(|one| one.name.as_str()).unwrap_or_default().into());
         ui.set_all(kept(ui.get_all(), state.all.iter().map(|one| PhoneRow { id: one.id.as_str().into(), name: one.name.as_str().into(), system: one.system.as_str().into(), tablet: one.tablet, android: one.kind == Kind::Android, on: one.on, real: one.real })));
     });
 }
@@ -168,6 +174,7 @@ fn choose(window: &MainWindow, id: &str, phone: &str) {
         view.phone = Some(phone.clone());
         Some((phone, tools, view.turn))
     }) else { return };
+    engine::device::store().set(LAST, phone.id.clone());
     say(Do::PhoneAt { id: id.into(), to: phone.id.clone() });
     if phone.on { connect(window, id); return draw(window) }
     draw(window);
@@ -296,9 +303,9 @@ fn open(window: &MainWindow, id: &str, what: String) {
     later(window, work, |window, done| match done { Ok(said) if said.is_empty() => {} Ok(said) | Err(said) => window.global::<App>().set_notice(said.into()) });
 }
 
-/// A new tab that asks which phone.
-pub fn new_tab(window: &MainWindow, pane: &str) {
-    say(Do::Phone { id: add(), device: None, pane: Some(pane.into()), quiet: false });
+/// A phone at the side of what you are in, which asks which one.
+pub fn new_tab(window: &MainWindow) {
+    say(Do::Phone { id: add(), device: None, pane: None, quiet: false });
     look(window);
 }
 

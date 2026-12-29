@@ -344,6 +344,9 @@ fn zoom(window: &MainWindow, way: i32) {
     rescale(window);
 }
 
+/// The docs once there are some.
+fn help() -> &'static str { Some(crate::links::to("docs")).filter(|docs| !docs.is_empty()).unwrap_or(crate::links::to("website")) }
+
 /// What only the menu bar does.
 fn chosen(window: &MainWindow, id: &str) {
     let (app, work) = (window.global::<App>(), window.global::<Work>());
@@ -357,6 +360,7 @@ fn chosen(window: &MainWindow, id: &str) {
         "about" => app.set_over(Over::About),
         "update" => app.invoke_look_for_update(),
         "restart" => app.invoke_restart(),
+        "onboarding" => super::welcome::ask(window),
         "shortcuts" => settings("shortcuts"),
         "zoom-in" => zoom(window, 1),
         "zoom-out" => zoom(window, -1),
@@ -365,9 +369,9 @@ fn chosen(window: &MainWindow, id: &str) {
         "minimize" => window.window().set_minimized(true),
         "maximize" => window.window().set_maximized(!window.window().is_maximized()),
         "changes" | "review" => { app.set_over(Over::None); app.set_page(Page::Work); work.set_panel(true); work.invoke_open_panel(if id == "review" { PanelTab::Review } else { PanelTab::Changes }); }
-        "help" => app.invoke_open_link("https://kontinueai.com".into()),
-        "whats-new" => app.invoke_open_link("https://github.com/colesites/kontinueai/releases".into()),
-        "report" => app.invoke_open_link("mailto:support@kontinueai.com?subject=Kontinue%20AI%20desktop".into()),
+        "help" => app.invoke_open_link(help().into()),
+        "whats-new" => app.invoke_open_link(crate::links::to("changelog").into()),
+        "report" => app.invoke_open_link(crate::links::to("feedback").into()),
         _ => {}
     }
 }

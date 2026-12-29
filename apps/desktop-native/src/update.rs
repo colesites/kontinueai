@@ -10,9 +10,7 @@ use base64::Engine as _;
 use futures_util::StreamExt;
 use serde_json::Value;
 
-/// The app this one replaces has a list of its own, latest.json.
-const LIST: &str = "https://github.com/colesites/kontinueai/releases/latest/download/latest-native.json";
-pub const NOTES: &str = "https://github.com/colesites/kontinueai/releases";
+const LIST: &str = "https://github.com/colesites/kontinueai/releases/latest/download/latest.json";
 /// The public half of the key releases are signed with.
 const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCM0I0OEU3Q0RCRDEzNkYKUldSdkU3M041MGc3cTFFYVBZWlp6NlNlVUE3bDdZQ3EzLzZ4U05GazJBaUtzSUxDbmdGY21Ga3UK";
 /// Far more than the app is; anything larger isn't it.
@@ -109,8 +107,14 @@ fn place() -> Result<PathBuf> {
     if cfg!(target_os = "linux") {
         return std::env::var_os("APPIMAGE").map(PathBuf::from).context("Get the new version the way you got this one.");
     }
-    anyhow::bail!("Get the new version from the website.")
+    // The installer leaves its other half beside the app.
+    ensure!(running.with_file_name("uninstall.exe").is_file(), "This copy wasn't installed. Get the new version from the website.");
+    Ok(running)
 }
+
+/// The installer that was downloaded. On Windows an app can't be replaced while
+/// it runs, so it does that between this app and the next.
+static SETUP: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Whether this copy can update itself at all.
 pub fn can() -> bool { place().is_ok() }
@@ -118,6 +122,15 @@ pub fn can() -> bool { place().is_ok() }
 /// Swaps the app for what is in the archive. The old one steps aside first and
 /// comes back when anything goes wrong.
 fn install(bytes: &[u8], app: &Path) -> Result<()> {
+    if cfg!(windows) {
+        // A new folder with a name nobody can guess: what is in it is run.
+        let folder = std::env::temp_dir().join(format!("kontinue-update-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&folder)?;
+        let setup = folder.join("Kontinue AI setup.exe");
+        std::fs::write(&setup, bytes)?;
+        let _ = SETUP.set(setup);
+        return Ok(());
+    }
     let folder = app.parent().context("The app isn't in a folder.")?;
     let work = folder.join(format!(".kontinue-update-{:08x}", rand::random::<u32>()));
     std::fs::create_dir(&work).with_context(|| format!("Kontinue can't change what is in {}. Get the new version from the website.", folder.display()))?;
@@ -153,6 +166,8 @@ fn swap(bytes: &[u8], app: &Path, work: &Path) -> Result<()> {
 
 /// Opens the app again once this one is gone.
 pub fn again() -> Result<()> {
+    // Passive, and opens the app when it is done.
+    if let Some(setup) = SETUP.get() { std::process::Command::new(setup).args(["/P", "/R"]).spawn()?; return Ok(()) }
     let id = std::process::id();
     let (app, open) = match place() { Ok(app) if cfg!(target_os = "macos") => (app, "/usr/bin/open \"$0\""), Ok(app) => (app, "exec \"$0\""), Err(_) => (std::env::current_exe()?, "exec \"$0\"") };
     if cfg!(windows) { std::process::Command::new(app).spawn()?; return Ok(()) }
@@ -192,6 +207,12 @@ mod tests {
         assert!(ours(b"tent", &signed, &key).is_err());
         assert!(ours(b"test", &signed, KEY).is_err(), "someone else's key");
         assert!(ours(b"test", "nothing", KEY).is_err());
+        // As package/build.sh signs, with a key made for this test.
+        let (key, signed) = (
+            "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMwOUI2NTlDNzAzQTU2RTMKUldUalZqcHduR1did0loU2oxeFNjTGQzMEtxVmloQ014UHcvL25NRmJRSXRPVy9PZzNmK0RzTG8K",
+            "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIGNhcmdvLXBhY2thZ2VyIHNlY3JldCBrZXkKUlVUalZqcHduR1did0p2emJmNXBVdi93OHZET09DTUtMejFkSjFhMktVVkdsMEtSdGZFVlZoWWxUbDBvTEhIdWlJaUE1ZGszaDNFM01KZ1p2SDdpcjZUTG5Pei9nKzVKb0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTgxNTg5CWZpbGU6c21hbGwudHh0Clh1WU9vaVFrSUVzRWhUQ0t5cGh1RGJrL1JVOUdHWHJKeGY0VWljTWQvUEV3eG03OTVMQ3UwUm5DSVV5Vng2dDRFZk5VUTRnekczMS9ibXRSWVZ1TER3PT0K",
+        );
+        assert!(ours(b"Kontinue", signed, key).is_ok());
     }
 
     fn archive(name: &str) -> Vec<u8> {

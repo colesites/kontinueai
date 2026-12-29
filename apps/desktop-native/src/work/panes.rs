@@ -14,6 +14,8 @@ pub const DRAFT: &str = "draft";
 const MAX_THREADS: usize = 16;
 const MAX_CLOSED: usize = 20;
 const MIN_SHARE: f64 = 0.15;
+/// What the thread keeps when a phone opens beside it.
+const PHONE: f64 = 0.62;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", rename_all_fields = "camelCase")]
@@ -71,6 +73,9 @@ pub struct Panes {
     /// The pane whose thread you were in last.
     #[serde(skip)]
     spoke: String,
+    /// The pane that has all the space for now; the others wait behind it.
+    #[serde(skip)]
+    wide: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +123,12 @@ impl Layout {
                 b.split_at(pane, way, added, before);
             }
         }
+    }
+
+    /// How much the pane before `pane` keeps, where the two are the halves of a split.
+    fn share(&mut self, pane: &str, kept: f64) {
+        let Self::Split { at, a, b, .. } = self else { return };
+        if **b == Self::Pane(pane.into()) { *at = kept; } else { a.share(pane, kept); b.share(pane, kept); }
     }
 
     /// How many panes sit next to each other along one direction.
@@ -178,6 +189,7 @@ impl Default for Panes {
             tabs: [(DRAFT.into(), Tab::Draft { project_id: None })].into(),
             closed: Vec::new(),
             spoke: String::new(),
+            wide: None,
         }
     }
 }
@@ -376,6 +388,13 @@ impl Panes {
         }
     }
 
+    /// The same for a phone, which needs less room than a page.
+    pub fn show_phone(&mut self, id: &str, info: Tab) {
+        let before = self.panes.len();
+        self.show_near(id, info);
+        if self.panes.len() > before && let Some(pane) = self.pane_of(id) { self.layout.share(&pane, PHONE); }
+    }
+
     /// You let go of a tab over a pane: among its tabs, before the one at `at`,
     /// or in a new half of it.
     pub fn drop_tab(&mut self, tab: &str, pane: &str, side: Side, at: Option<usize>) {
@@ -441,8 +460,19 @@ impl Panes {
         if let Some(one) = self.panes.get(pane) {
             if one.chat.is_some() { self.spoke = pane.into(); }
             self.focused = pane.into();
+            // Going anywhere else brings the others back.
+            if self.wide.as_deref() != Some(pane) { self.wide = None; }
         }
     }
+
+    /// Gives a pane all the space, or puts it back beside the others.
+    pub fn widen(&mut self, pane: &str) {
+        let on = self.wide.as_deref() != Some(pane);
+        self.focus(pane);
+        self.wide = (on && self.panes.len() > 1 && self.panes.contains_key(pane)).then(|| pane.into());
+    }
+
+    pub fn is_wide(&self, pane: &str) -> bool { self.wide.as_deref() == Some(pane) }
 
     /// Splits a pane and puts `tab` in the new half.
     pub fn split_with(&mut self, pane: &str, way: Dir, tab: &str, before: bool) {
@@ -486,6 +516,9 @@ impl Panes {
 
     pub fn placed(&self, min: (f64, f64)) -> Vec<(String, Rect)> {
         let mut out = Vec::new();
+        if let Some(pane) = self.wide.as_ref().filter(|pane| self.panes.contains_key(*pane)) {
+            return vec![(pane.clone(), Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })];
+        }
         self.layout.place(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, min, &mut out);
         out
     }
@@ -607,6 +640,29 @@ mod tests {
         panes.show_near("browser-2", page());
         assert_eq!((panes.placed((0.0, 0.0)).len(), panes.pane_of("browser-1")), (2, panes.pane_of("browser-2")));
         assert!(Panes::from_disk(&panes.to_disk()).tabs.contains_key("browser-1"));
+    }
+
+    #[test]
+    fn a_phone_opens_at_the_side_and_can_have_all_the_space() {
+        let mut panes = Panes::default();
+        panes.show_phone("phone-1", Tab::Phone { device: None });
+        let placed = panes.placed((0.0, 0.0));
+        assert_eq!((placed.len(), placed[0].0.as_str(), (placed[0].1.w * 100.0).round()), (2, "main", 62.0));
+        let side = placed[1].0.clone();
+        panes.widen(&side);
+        assert_eq!(panes.placed((0.0, 0.0)), [(side.clone(), Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })]);
+        panes.widen(&side);
+        assert_eq!(panes.placed((0.0, 0.0)).len(), 2);
+        // Opening a thread brings the others back, and so does closing it.
+        panes.widen(&side);
+        panes.focus("main");
+        assert_eq!(panes.placed((0.0, 0.0)).len(), 2);
+        panes.widen(&side);
+        panes.close("phone-1", false, None);
+        assert_eq!(panes.placed((0.0, 0.0)).len(), 1);
+        // One pane alone has it all already.
+        panes.widen("main");
+        assert!(!panes.is_wide("main"));
     }
 
     #[test]
