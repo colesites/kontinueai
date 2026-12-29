@@ -50,6 +50,7 @@ Full details: ${url("/pricing")}
 - [Download the desktop app](${url("/download")}): macOS, Windows and Linux
 - [Security and privacy](${url("/security")})
 - [Press and company facts](${url("/press")})
+- [Launches](${url("/launches")}): the sites Kontinue AI has launched on
 - [Blog](${url("/blog")})
 
 ## Company

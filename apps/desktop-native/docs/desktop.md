@@ -101,8 +101,8 @@ Its limits, and what we do about them:
   blocks and the window draws each kind. Text can be selected within a block, not across blocks.
 - No code editor or terminal exists for it, so both are ours: `src/ui/files.rs` with `src/edit`, and `src/term`.
 - **Attribution is a licence condition.** The royalty-free licence asks for the `AboutSlint` widget in the app or
-  its badge on the page the app is downloaded from. It is on the website's download page and has to stay there;
-  removing it means buying a licence.
+  its badge on a public page where visitors easily find it. It is on the website's `/launches` page, under "Built with";
+  taking it off there too means buying a licence.
 
 ## How it is built
 

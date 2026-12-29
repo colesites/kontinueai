@@ -23,6 +23,7 @@ const columns = [
 			{ href: "/customers", label: "Customers" },
 			{ href: "/blog", label: "Blog" },
 			{ href: "/press", label: "Press" },
+			{ href: "/launches", label: "Launches" },
 			{ href: "/security", label: "Security & privacy" },
 		],
 	},
@@ -30,6 +31,7 @@ const columns = [
 		title: "Get started",
 		links: [
 			{ href: "/download", label: "Download" },
+			{ href: "/docs", label: "Docs" },
 			{ href: appLinks.signUp, label: "Create account", external: true },
 			{ href: appLinks.signIn, label: "Sign in", external: true },
 			{ href: appLinks.feedback, label: "Feedback", external: true },
