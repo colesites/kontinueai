@@ -227,6 +227,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the installer does this there")]
     fn the_app_is_swapped_or_left_alone() {
         let folder = std::env::temp_dir().join(format!("kontinue-update-test-{}", std::process::id()));
         let app = folder.join("Kontinue.app");

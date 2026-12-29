@@ -109,8 +109,8 @@ fn said(hook: &Value, key: &str) -> String { hook[key].as_str().unwrap_or_defaul
 fn listed(filters: &Value, key: &str) -> Vec<String> { filters[key].as_array().into_iter().flatten().filter_map(|one| Some(one.as_str()?.to_string())).collect() }
 
 /// The address outside services call.
-fn link(token: &str) -> String {
-    let url = env!("KONTINUE_CONVEX_URL").trim_end_matches('/');
+fn link(url: &str, token: &str) -> String {
+    let url = url.trim_end_matches('/');
     format!("{}/kode/hooks/{token}", url.strip_suffix(".convex.cloud").map_or(url.to_string(), |site| format!("{site}.convex.site")))
 }
 
@@ -130,7 +130,7 @@ fn hook_row(open: &Open, hook: &Value, now: f64) -> HookRow {
         // One that was never called still has to be put somewhere.
         open: open.flipped.get(&id).copied().unwrap_or(called.is_none()),
         told: said(hook, "instructions").into(),
-        link: link(&said(hook, "token")).into(),
+        link: link(env!("KONTINUE_CONVEX_URL"), &said(hook, "token")).into(),
         secret: said(hook, "signingSecret").into(),
         shown: open.shown.contains(&id),
         signed: hook["requireSignature"] == true,
@@ -591,7 +591,8 @@ mod tests {
         let mut open = Open::default();
         let row = hook_row(&open, &hook, 0.0);
         assert_eq!((row.about.as_str(), row.reacts.as_str(), row.branches.as_str(), row.open), ("No project, not called yet", "CI failures, Changes requested", "main, release/*", true));
-        assert!(row.link.ends_with(".convex.site/kode/hooks/abc"), "{}", row.link);
+        assert!(row.link.ends_with("/kode/hooks/abc"), "{}", row.link);
+        assert_eq!(link("https://quick-fox-1.convex.cloud/", "abc"), "https://quick-fox-1.convex.site/kode/hooks/abc");
         // What you changed counts before the backend has it.
         open.filters.insert("h".into(), json!({ "kinds": [], "branches": [], "authors": ["me"] }));
         open.flipped.insert("h".into(), false);

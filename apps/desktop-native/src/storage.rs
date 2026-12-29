@@ -136,6 +136,8 @@ mod tests {
         Store::open(&path).unwrap().set_preference("theme", "dark");
         let again = Store::open(&path).unwrap();
         assert_eq!(again.preference("theme").as_deref(), Some("dark"));
+        // Windows keeps a file that is open.
+        drop(again);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

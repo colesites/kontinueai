@@ -37,7 +37,9 @@ jobs:
         with:
           workspaces: apps/desktop-native -> target
       - run: cargo test --locked
-      - run: cargo test --locked -p kontinue-engine
+      # Even when those fail, so that one run shows everything.
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p kontinue-engine
 
   # Antigravity and Gemini CLI must start and answer. Catches Google shipping a
   # build that hangs on one system, as the Intel Mac one did.
