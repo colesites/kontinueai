@@ -89,7 +89,7 @@ describe("the conversation", () => {
 		expect(action?.status).toBe("running");
 		await ask(ada, "And one more", [{ ...suggestion, title: "Other" }]);
 		await ada.mutation(api.assistantChat.say, { text: "no thanks" });
-		action = (await ada.query(api.assistantChat.list, {})).items.findLast((one) => one.kind === "action");
+		action = (await ada.query(api.assistantChat.list, {})).items.filter((one) => one.kind === "action").pop();
 		expect(action).toMatchObject({ title: "Other", status: "dismissed" });
 	});
 
