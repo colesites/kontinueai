@@ -9,13 +9,16 @@ import {
 	collectGeneratedFilesFromParts,
 	collectImageUrlsFromParts,
 	collectPerplexitySearchResults,
+	collectResearch,
 	type EmailDraft,
 	type GeneratedFile,
 	type MessageAttachment,
+	type MessageResearch,
 	mapImportedFlags,
 	mapStoredGeneratedImages,
 	mergeImportedChunks,
 	pickGeneratedImages,
+	savedResearchPart,
 } from "../lib/message-transformer";
 
 export type DisplayMessage = {
@@ -31,13 +34,14 @@ export type DisplayMessage = {
 	clockData?: ClockData | null;
 	emailDraft?: EmailDraft | null;
 	generatedFiles?: GeneratedFile[];
+	research?: MessageResearch | null;
 };
 
 interface ConvexMessage {
 	_id: string;
 	role: "user" | "assistant" | "system";
 	content: string;
-	metadata?: { isImported?: boolean };
+	metadata?: { isImported?: boolean } & Parameters<typeof savedResearchPart>[0];
 }
 
 interface ConvexFile {
@@ -123,6 +127,7 @@ function mapAiMessageToDisplayMessage(params: {
 		clockData,
 		emailDraft,
 		generatedFiles,
+		research: isUser ? null : collectResearch(msg.parts),
 	};
 }
 
@@ -161,16 +166,17 @@ export function useChatMessageTransformer({
 				);
 		}
 		return mergeImportedChunks(
-			(dbMessages ?? []).map(
-				(message) =>
-					({
-						id: message._id,
-						role: message.role as "user" | "assistant",
-						content: message.content,
-						imageParts: storedGeneratedImageUrlsByMessageId[message._id] ?? [],
-						isImported: !!message.metadata?.isImported,
-					}) satisfies DisplayMessage,
-			),
+			(dbMessages ?? []).map((message) => {
+				const saved = savedResearchPart(message.metadata);
+				return {
+					id: message._id,
+					role: message.role as "user" | "assistant",
+					content: message.content,
+					imageParts: storedGeneratedImageUrlsByMessageId[message._id] ?? [],
+					isImported: !!message.metadata?.isImported,
+					research: saved ? collectResearch([saved]) : null,
+				} satisfies DisplayMessage;
+			}),
 		);
 	}, [
 		aiMessages,

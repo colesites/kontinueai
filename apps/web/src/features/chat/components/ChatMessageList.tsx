@@ -31,6 +31,8 @@ type ChatMessageListProps = {
 	onScrollToTop: () => void;
 	onScrollToBottom: () => void;
 	messagesEndRef: React.RefObject<HTMLDivElement | null>;
+	/** Below the last message, such as research that is still running. */
+	footer?: React.ReactNode;
 };
 
 function ThinkingLoader({ startTime }: { startTime: number }) {
@@ -88,6 +90,7 @@ export function ChatMessageList({
 	onScrollToTop,
 	onScrollToBottom,
 	messagesEndRef,
+	footer,
 }: ChatMessageListProps) {
 	const turnStartTimeRef = useRef<number | null>(null);
 	const prevStatusRef = useRef(status);
@@ -138,6 +141,7 @@ export function ChatMessageList({
 							clockData={message.clockData}
 							emailDraft={message.emailDraft}
 							generatedFiles={message.generatedFiles}
+							research={message.research}
 							isImported={message.isImported}
 							isStreaming={
 								isStreaming &&
@@ -200,6 +204,7 @@ export function ChatMessageList({
 						</div>
 					))}
 
+				{footer}
 				<div ref={messagesEndRef} />
 			</div>
 		</>

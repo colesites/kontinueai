@@ -32,11 +32,13 @@ import type {
   GeneratedFile,
   MessageAttachment,
 } from "@repo/core/chat-message-parts";
+import type { MessageResearch } from "@repo/core/chat-search-results";
 import { formatFileBytes } from "@repo/core/chat-message-parts";
 
 import { ClockWidget } from "@/components/chat/clock-widget";
 import { EmailComposer } from "@/components/chat/email-composer";
 import { Markdown, withAlpha } from "@/components/chat/markdown";
+import { ResearchActivity, ResearchSources } from "@/components/chat/research";
 import { ImageLightbox } from "@/components/media/image-lightbox";
 import { useTheme } from "@/components/theme-provider";
 import {
@@ -65,6 +67,8 @@ export type DisplayMessage = {
   clockData: ClockData | null;
   emailDraft: EmailDraft | null;
   generatedFiles: GeneratedFile[];
+  /** Set when the web was searched for this answer. */
+  research: MessageResearch | null;
 };
 
 type ChatMessageProps = {
@@ -161,9 +165,12 @@ function ChatMessageComponent({
                 active={isStreaming && !hasContent}
               />
             ) : null}
+            {isStreaming && message.research ? (
+              <ResearchActivity research={message.research} />
+            ) : null}
             {hasContent ? <Markdown>{content}</Markdown> : null}
             {isStreaming && hasContent ? <StreamingCaret /> : null}
-            {isStreaming && !hasAnyOutput && !showThinking ? <TypingDots /> : null}
+            {isStreaming && !hasAnyOutput && !showThinking && !message.research?.activity ? <TypingDots /> : null}
             {isEmptyResponse ? (
               <Text className="text-[14px] italic leading-5 text-muted-foreground">
                 No response was returned. Please retry or switch models.
@@ -178,6 +185,9 @@ function ChatMessageComponent({
             {message.emailDraft ? <EmailComposer draft={message.emailDraft} /> : null}
             {message.generatedFiles.length > 0 ? (
               <GeneratedFiles files={message.generatedFiles} />
+            ) : null}
+            {!isStreaming && message.research ? (
+              <ResearchSources research={message.research} />
             ) : null}
           </View>
         )}

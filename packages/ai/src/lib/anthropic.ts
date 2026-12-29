@@ -86,12 +86,6 @@ export const ANTHROPIC_MODELS: ModelOption[] = [
     description: "Builds on Opus 4.7 with sharper judgment",
   },
   {
-    id: "anthropic/claude-opus-4.8-fast",
-    name: "Claude Opus 4.8 Fast",
-    provider: "anthropic",
-    description: "High-speed edition of Claude Opus 4.8 with about 2x faster output",
-  },
-  {
     id: "anthropic/claude-opus-4.7",
     name: "Claude Opus 4.7",
     provider: "anthropic",
@@ -126,11 +120,5 @@ export const ANTHROPIC_MODELS: ModelOption[] = [
     name: "Claude Haiku 4.5",
     provider: "anthropic",
     description: "Fast, lightweight model for simple everyday tasks",
-  },
-  {
-    id: "anthropic/claude-sonnet-4",
-    name: "Claude Sonnet 4",
-    provider: "anthropic",
-    description: "Reliable, balanced model for coding and general workflows",
   },
 ];

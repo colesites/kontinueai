@@ -283,31 +283,11 @@ export const OPENAI_MODELS: ModelOption[] = [
 		description: "High-speed edition of GPT 5.1 Thinking with about 2x faster output",
 	},
 	{
-		id: "openai/o3",
-		name: "o3",
-		provider: "openai",
-		description:
-			"Frontier reasoning model excelling at complex coding, science, and math",
-	},
-	{
-		id: "openai/o3-fast",
-		name: "o3 Fast",
-		provider: "openai",
-		description: "High-speed edition of o3 with about 2x faster output",
-	},
-	{
 		id: "openai/o3-mini",
 		name: "o3-mini",
 		provider: "openai",
 		description:
 			"Fast, cost-efficient reasoning model for STEM and coding tasks",
-	},
-	{
-		id: "openai/o4-mini",
-		name: "o4-mini",
-		provider: "openai",
-		description:
-			"Next-generation compact reasoning model optimized for speed and coding",
 	},
 	{
 		id: "openai/gpt-image-2.6-flare",
@@ -340,11 +320,5 @@ export const OPENAI_MODELS: ModelOption[] = [
 		name: "GPT Image 2",
 		provider: "openai",
 		description: "Fast, high-quality image generation and editing",
-	},
-	{
-		id: "openai/gpt-image-1.5",
-		name: "GPT Image 1.5",
-		provider: "openai",
-		description: "Better instruction following and adherence to prompts",
 	},
 ];

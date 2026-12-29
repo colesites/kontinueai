@@ -1,11 +1,7 @@
 import { gateway } from "@ai-sdk/gateway";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { getAgent } from "@repo/ai/lib/agents";
-import {
-	isKaiModel,
-	K_AI_MODEL_CHAIN,
-	K_AI_PRIMARY_MODEL,
-} from "@repo/ai/lib/kai";
+import { isKaiModel, K_AI_PRIMARY_MODEL } from "@repo/ai/lib/kai";
 import {
 	isKodeModel,
 	KODE_MODEL_CHAIN,
@@ -16,8 +12,11 @@ import type { Id } from "@repo/convex/convex/_generated/dataModel";
 import { getModelAccessClass } from "@repo/core/model-pricing";
 import { canAccessModel, canAccessPlanFeature } from "@repo/core/plan-access";
 import { PLAN_DEFINITIONS } from "@repo/core/plan-config";
+import type { WebCapability, WebSource } from "@repo/core/web-research";
 import {
 	convertToModelMessages,
+	createUIMessageStream,
+	createUIMessageStreamResponse,
 	type LanguageModel,
 	pruneMessages,
 	streamText,
@@ -26,6 +25,8 @@ import { fetchAction, fetchMutation, fetchQuery } from "convex/nextjs";
 import { PLAN_ERROR_CODES, planDeniedResponse } from "../lib/plan-denial";
 import { appOrigin } from "../mcp/lib/provider";
 import { loadMcpTools } from "../mcp/lib/session";
+import { makeCaller, surfaceOf } from "../research/lib/caller";
+import { makeResearchTools } from "../research/lib/tools";
 import { isCodeSandboxConfigured } from "./lib/code-sandbox";
 import { classifyChatError } from "./lib/error-classifier";
 import { getGatewayRuntimeConfig } from "./lib/gateway-runtime";
@@ -45,7 +46,7 @@ import { logFinalStreamOptions } from "./lib/stream-logging";
 import { buildStreamOptions, resolveToolRuntime } from "./lib/stream-runtime";
 import { buildToolsAndPrompt } from "./lib/tools-config";
 import type { AiGatewayModel } from "./lib/types";
-import { runKaiWebSearch } from "./lib/web-search/pipeline";
+import { runWebSearch } from "./lib/web-search/pipeline";
 import {
 	resolveWebSearchPolicy,
 	shouldRunRetrievalPipeline,
@@ -133,8 +134,8 @@ export async function POST(req: Request) {
 		// quota — see lib/web-search/policy.ts.
 		//
 		// K-AI routes through OpenRouter, which can't use the Vercel-gateway
-		// Perplexity tool, so it searches through our own pipeline instead
-		// (`runKaiWebSearch`); Kode has no search path at all.
+		// search tools, so it searches through our own pipeline instead
+		// (`runWebSearch`); Kode has no search path at all.
 		const activeAgent = getAgent(agentId ?? null);
 		const webSearchPolicy: WebSearchPolicy = resolveWebSearchPolicy({
 			toggleOn: requestedWebSearchEnabled,
@@ -259,28 +260,53 @@ export async function POST(req: Request) {
 			{ token: convexToken },
 		);
 
-		const quotaProbePromise = (async (): Promise<boolean> => {
-			if (webSearchPolicy.mode === "off") return false;
+		// Everything web research does this turn goes through this: it knows who is
+		// asking and looks their plan up with Clerk when something is spent.
+		const webCaller = makeCaller({
+			userId,
+			hasPlan,
+			convexToken,
+			surface: surfaceOf(req),
+			chatId,
+		});
+		// Sending the same message again (a retry) isn't counted twice.
+		const turnId = `${chatId ?? "none"}:${messages.findLast((m) => m.role === "user")?.id ?? ""}`;
+		type WebAccess = { exhausted: boolean; available: Set<WebCapability> };
+		const webAccessPromise = (async (): Promise<WebAccess> => {
+			const none: WebAccess = { exhausted: false, available: new Set() };
+			if (webSearchPolicy.mode === "off") return none;
 			try {
-				const quota = await fetchQuery(
-					convexApi.webSearch.checkSearchQuota,
+				const usage = await fetchQuery(
+					convexApi.webResearch.getUsage,
 					{},
 					{ token: convexToken },
 				);
-				console.log("[web-search] quota probe", {
-					used: quota.used,
-					limit: quota.limit,
-					reason: quota.reason,
+				if (!usage) return none;
+				const available = new Set(
+					usage.capabilities.flatMap((item) =>
+						item.remaining > 0 ? [item.id] : [],
+					),
+				);
+				console.log("[web-search] allowance", {
+					used: usage.searches.used,
+					limit: usage.searches.limit,
+					available: [...available],
 				});
-				return !quota.allowed;
+				return {
+					exhausted: usage.configured
+						? !available.has("lite") && !available.has("auto")
+						: usage.searches.remaining <= 0,
+					available: usage.configured ? available : none.available,
+				};
 			} catch (error) {
-				logDetailedError("Web search quota probe failed", error);
-				return false;
+				logDetailedError("Web search allowance check failed", error);
+				return none;
 			}
 		})();
 
 		let memoryContextText: string | null = null;
 		let searchQuotaExhausted = false;
+		let availableResearch: ReadonlySet<WebCapability> = new Set();
 		// Settings → Personalization; best-effort like memory.
 		// Hosted MCP apps the user connected (Linear, Stripe, …); opened in
 		// parallel with the rest and closed when the response ends.
@@ -298,14 +324,15 @@ export async function POST(req: Request) {
 		let personalization: Awaited<typeof personalizationPromise> = null;
 
 		try {
-			const [_, memoryText, quotaExhausted, personal] = await Promise.all([
+			const [_, memoryText, webAccess, personal] = await Promise.all([
 				consumeChatRequestPromise,
 				memoryContextPromise,
-				quotaProbePromise,
+				webAccessPromise,
 				personalizationPromise,
 			]);
 			memoryContextText = memoryText;
-			searchQuotaExhausted = quotaExhausted;
+			searchQuotaExhausted = webAccess.exhausted;
+			availableResearch = webAccess.available;
 			personalization = personal;
 		} catch (error) {
 			const data =
@@ -341,6 +368,8 @@ export async function POST(req: Request) {
 		// chose, from the toggle or the intent heuristic, whether this turn
 		// searches. Results are injected into the prompt with citations.
 		let webSearchContextText: string | null = null;
+		let foundSources: { kind: "search" | "deep"; sources: WebSource[] } | null =
+			null;
 		if (
 			usingKai &&
 			lastUserContent.trim() &&
@@ -360,21 +389,25 @@ export async function POST(req: Request) {
 						: null;
 			} else {
 				try {
-					const result = await runKaiWebSearch({
+					const result = await runWebSearch({
 						query: lastUserContent,
-						convexToken,
+						caller: webCaller,
 						trigger: webSearchPolicy.trigger,
+						operationId: turnId,
 					});
-					if (result && "limited" in result && result.limited) {
-						// Budget ran out between the probe and the search.
+					if (result?.limited) {
+						// Ran out between the check and the search. Only worth a word if
+						// they asked for a search.
 						webSearchContextText =
-							webSearchPolicy.trigger !== "manual"
-								? null
-								: result.reason === "credits_exhausted"
-									? "NOTE: The user turned on Web Search but their AI usage credits are exhausted, so live web results are unavailable for this message. Answer from your existing knowledge and tell them their credits ran out for this month."
-									: "NOTE: The user turned on Web Search but their monthly web-search limit has been reached, so live web results are unavailable for this message. Answer from your existing knowledge and tell them their web-search limit was reached (it resets next month, or they can upgrade).";
-					} else if (result && !("limited" in result)) {
+							webSearchPolicy.trigger === "manual"
+								? `NOTE: The user turned on Web Search, but no live results are available for this message: ${result.message} Answer from your existing knowledge and tell them this.`
+								: null;
+					} else if (result) {
 						webSearchContextText = result.contextText;
+						foundSources = {
+							kind: result.kind === "deep" ? "deep" : "search",
+							sources: result.sources,
+						};
 					}
 				} catch (error) {
 					logDetailedError("Web search failed", error);
@@ -446,7 +479,13 @@ export async function POST(req: Request) {
 				canAccessPlanFeature(planTier, "code-execution") &&
 				isCodeSandboxConfigured(),
 			userId,
-			openRouterKey,
+			researchTools: toolWebSearchEnabled
+				? makeResearchTools({
+						caller: webCaller,
+						turnId,
+						available: availableResearch,
+					})
+				: null,
 		});
 
 		const mcp = await mcpPromise;
@@ -496,6 +535,9 @@ export async function POST(req: Request) {
 			forceImageTool: toolsConfig.forceImageTool,
 			forceWebSearchTool: toolsConfig.forceWebSearchTool,
 			stopWhen: toolRuntime.stopWhen,
+			// Our own tools count themselves in Convex. This is for the gateway's
+			// tool, used when Exa isn't set up.
+			//
 			// The gateway runs perplexity_search on its own; we only learn a search
 			// happened from the step that called it. Charge it here so an
 			// auto-triggered search counts exactly like a toggled one, and so a turn
@@ -555,7 +597,7 @@ export async function POST(req: Request) {
 			messageCount: modelMessages.length,
 		});
 
-		return streamText({
+		const result = streamText({
 			...streamOptions,
 			onFinish: async (event) => {
 				try {
@@ -570,14 +612,27 @@ export async function POST(req: Request) {
 			// so the SDK's default 2 retries (2s + 4s backoff) mostly add dead air
 			// before the first token when the free tier is rate limited.
 			...(usingOpenRouter ? { maxRetries: 1 } : {}),
-		}).toUIMessageStreamResponse({
+		});
+		const uiOptions = {
 			sendReasoning: reasoningEnabled !== false,
-			onError: (error) => {
+			onError: (error: unknown) => {
 				logDetailedError("UI message stream error", error);
 				// Map the real (logged) cause to a stable, user-safe message the client
 				// turns into a friendly toast. Real details stay in the server logs.
 				return classifyChatError(error);
 			},
+		};
+		if (!foundSources) return result.toUIMessageStreamResponse(uiOptions);
+		// The search ran before the model, so its sources are sent alongside.
+		const data = foundSources;
+		return createUIMessageStreamResponse({
+			stream: createUIMessageStream({
+				execute: ({ writer }) => {
+					writer.write({ type: "data-research", data });
+					writer.merge(result.toUIMessageStream(uiOptions));
+				},
+				onError: uiOptions.onError,
+			}),
 		});
 	} catch (error) {
 		logDetailedError("Chat API error", error);

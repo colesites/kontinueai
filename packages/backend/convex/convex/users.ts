@@ -6,6 +6,7 @@ import { FREE_DEFAULT_MODEL_ID } from "@repo/ai/models";
 import { getMemoryLimitBytesForPlan } from "@repo/core/memory";
 import { isPaidPersistedPlan } from "@repo/core/plan-tier";
 import { grantBonusCredits, REFERRAL_REWARD_CREDITS } from "./lib/videoCredits";
+import { requireServerSecret } from "./lib/serverSecret";
 import { whitelistPlanForEmail } from "./whitelist";
 
 // ── Referral helpers ──────────────────────────────────────
@@ -70,6 +71,10 @@ async function maybeRewardReferral(
 	);
 }
 
+/**
+ * The signed-in person's row. Older apps still send a plan and a status; both
+ * are ignored, because a person can send whatever they like. See syncBilling.
+ */
 export const getOrCreateUser = mutation({
 	args: {
 		email: v.string(),
@@ -85,43 +90,17 @@ export const getOrCreateUser = mutation({
 		if (!identity) throw new Error("Not authenticated");
 		const clerkUserId = identity.subject;
 		const now = Date.now();
-		// A whitelist row with a plan beats the plan the client synced from billing.
-		const plan =
-			(await whitelistPlanForEmail(ctx, args.email)) ?? args.plan;
-		const memoryLimitBytes = getMemoryLimitBytesForPlan(plan);
 		const existing = await ctx.db
 			.query("users")
 			.withIndex("by_clerk_id", (q) => q.eq("clerkUserId", clerkUserId))
 			.unique();
 
 		if (existing) {
-			// Update if needed
-			const patches: Partial<
-				Pick<
-					typeof existing,
-					| "name"
-					| "imageUrl"
-					| "subscriptionStatus"
-					| "plan"
-					| "memoryLimitBytes"
-					| "updatedAt"
-				>
-			> = {};
-			if (existing.name !== args.name) patches.name = args.name;
-			if (existing.imageUrl !== args.imageUrl) patches.imageUrl = args.imageUrl;
-			if (existing.subscriptionStatus !== args.subscriptionStatus)
-				patches.subscriptionStatus = args.subscriptionStatus;
-			if (existing.plan !== plan) patches.plan = plan;
-			if (existing.memoryLimitBytes !== memoryLimitBytes) {
-				patches.memoryLimitBytes = memoryLimitBytes;
-			}
-			patches.updatedAt = now;
-
-			if (Object.keys(patches).length > 0) {
-				await ctx.db.patch(existing._id, patches);
-			}
-			// Reward a pending referral if this sync reflects the user becoming paid.
-			await maybeRewardReferral(ctx, existing._id, plan);
+			await ctx.db.patch(existing._id, {
+				name: args.name,
+				imageUrl: args.imageUrl,
+				updatedAt: now,
+			});
 			return existing._id;
 		}
 
@@ -130,21 +109,101 @@ export const getOrCreateUser = mutation({
 			email: args.email,
 			name: args.name,
 			imageUrl: args.imageUrl,
-			subscriptionStatus: args.subscriptionStatus,
-			plan,
+			subscriptionStatus: "inactive",
+			plan: "free",
 			memoryUsedBytes: 0,
-			memoryLimitBytes,
+			memoryLimitBytes: getMemoryLimitBytesForPlan("free"),
 			fileStorageUsedBytes: 0,
 			createdAt: now,
 			updatedAt: now,
 		});
-
-		// Attribute the invite (if any) at creation time, then reward immediately in
-		// the rare case the account is already on a paid plan.
 		await attributeReferralOnSignup(ctx, newUserId, args.referralCode);
-		await maybeRewardReferral(ctx, newUserId, plan);
-
 		return newUserId;
+	},
+});
+
+const REVERIFY_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Save the plan our web server confirmed with Clerk, and return the one that
+ * applies (a whitelist grant beats the subscription). The person comes from
+ * their own token; the plan and email count only with the server's secret.
+ */
+export const syncBilling = mutation({
+	args: {
+		secret: v.string(),
+		plan: v.string(),
+		email: v.optional(v.string()),
+	},
+	handler: async (ctx, args) => {
+		requireServerSecret(args.secret);
+		const identity = await ctx.auth.getUserIdentity();
+		if (!identity) throw new Error("Not authenticated");
+		const plan =
+			(args.email ? await whitelistPlanForEmail(ctx, args.email) : null) ??
+			args.plan;
+		const user = await ctx.db
+			.query("users")
+			.withIndex("by_clerk_id", (q) => q.eq("clerkUserId", identity.subject))
+			.unique();
+		if (!user) return { plan };
+
+		const now = Date.now();
+		const billing = {
+			plan,
+			subscriptionStatus: isPaidPersistedPlan(plan) ? "active" : "inactive",
+			memoryLimitBytes: getMemoryLimitBytesForPlan(plan),
+			verifiedEmail: args.email,
+		};
+		// Called on every chat request, so write only when something changed.
+		const changed = (Object.keys(billing) as (keyof typeof billing)[]).some(
+			(key) => user[key] !== billing[key],
+		);
+		if (changed || (user.planVerifiedAt ?? 0) < now - REVERIFY_AFTER_MS) {
+			await ctx.db.patch(user._id, {
+				...billing,
+				planVerifiedAt: now,
+				updatedAt: now,
+			});
+		}
+		await maybeRewardReferral(ctx, user._id, plan);
+		return { plan };
+	},
+});
+
+/**
+ * Put paid plans the server never confirmed back to free, a page at a time.
+ * Plans saved before syncBilling came from the app, so they could be made up.
+ * Run it once people have opened an updated app:
+ *   npx convex run users:dropUnverifiedPlans '{"dryRun": true}'
+ * Someone who does pay gets their plan back the next time they open the app.
+ */
+export const dropUnverifiedPlans = internalMutation({
+	args: {
+		dryRun: v.optional(v.boolean()),
+		cursor: v.optional(v.union(v.string(), v.null())),
+	},
+	handler: async (ctx, { dryRun = false, cursor = null }) => {
+		const page = await ctx.db
+			.query("users")
+			.paginate({ cursor, numItems: 200 });
+		const unverified = page.page.filter(
+			(user) => isPaidPersistedPlan(user.plan) && !user.planVerifiedAt,
+		);
+		if (!dryRun) {
+			for (const user of unverified) {
+				await ctx.db.patch(user._id, {
+					plan: "free",
+					subscriptionStatus: "inactive",
+					memoryLimitBytes: getMemoryLimitBytesForPlan("free"),
+				});
+			}
+		}
+		return {
+			checked: page.page.length,
+			unverified: unverified.length,
+			nextCursor: page.isDone ? null : page.continueCursor,
+		};
 	},
 });
 
@@ -160,9 +219,10 @@ export const getCurrentUser = query({
 			.query("users")
 			.withIndex("by_clerk_id", (q) => q.eq("clerkUserId", identity.subject))
 			.unique();
-		if (!user?.email) return user;
+		if (!user?.verifiedEmail) return user;
 
-		const granted = await whitelistPlanForEmail(ctx, user.email);
+		// A grant given since the last sync shows right away.
+		const granted = await whitelistPlanForEmail(ctx, user.verifiedEmail);
 		if (!granted || granted === user.plan) return user;
 		return { ...user, plan: granted };
 	},

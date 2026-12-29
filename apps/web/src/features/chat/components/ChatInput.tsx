@@ -42,6 +42,8 @@ export function ChatInput({
 	onModelChange,
 	webSearchEnabled = false,
 	onWebSearchToggle,
+	deepResearch = false,
+	onDeepResearchChange,
 	reasoningEnabled = true,
 	onReasoningToggle,
 	imageAspectRatio = "auto",
@@ -56,6 +58,8 @@ export function ChatInput({
 }: ChatInputProps & {
 	webSearchEnabled?: boolean;
 	onWebSearchToggle?: () => void;
+	deepResearch?: boolean;
+	onDeepResearchChange?: (on: boolean) => void;
 	reasoningEnabled?: boolean;
 	onReasoningToggle?: () => void;
 	imageAspectRatio?: string;
@@ -206,7 +210,9 @@ export function ChatInput({
 								onChange={setInputValue}
 								onSubmit={handleSubmit}
 								onMentionQueryChange={handleMentionQueryChange}
-								placeholder={placeholder}
+								placeholder={
+									deepResearch ? "What should I research?" : placeholder
+								}
 								disabled={disabled}
 							/>
 						</div>
@@ -227,6 +233,8 @@ export function ChatInput({
 								canUsePaidFeatures || isKaiSearch ? webSearchEnabled : false
 							}
 							onWebSearchToggle={onWebSearchToggle}
+							deepResearch={deepResearch}
+							onDeepResearchChange={onDeepResearchChange}
 							canSearch={canSearch}
 							reasoningEnabled={reasoningEnabled}
 							onReasoningToggle={onReasoningToggle}

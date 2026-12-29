@@ -112,7 +112,10 @@ export function useChatState({ chatId }: { chatId: Id<"chats"> }) {
 		return next;
 	}, [getModelAccessClass, modelOptionsByProvider, planTier]);
 
-	const consumeDraft = (onSend: (text: string) => void) => {
+	const consumeDraft = (
+		onSend: (text: string) => void,
+		onResearch: (text: string) => void,
+	) => {
 		if (hasConsumedPendingDraftRef.current) return;
 		hasConsumedPendingDraftRef.current = true;
 
@@ -134,7 +137,8 @@ export function useChatState({ chatId }: { chatId: Id<"chats"> }) {
 			setImageSize(draft.imageSize ?? null);
 		}
 
-		onSend(draft.text);
+		if (draft.deepResearch) onResearch(draft.text);
+		else onSend(draft.text);
 	};
 
 	return {

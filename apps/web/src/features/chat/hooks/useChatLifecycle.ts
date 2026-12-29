@@ -3,27 +3,47 @@
 import type { Id } from "@repo/convex/convex/_generated/dataModel";
 import type { UIMessage } from "ai";
 import { useEffect } from "react";
+import { savedResearchPart } from "../lib/message-transformer";
 import type { DisplayMessage } from "./useChatMessageTransformer";
+
+type SavedMessage = {
+	_id: string;
+	role: "user" | "assistant" | "system";
+	content: string;
+	metadata?: Parameters<typeof savedResearchPart>[0] & {
+		researchRunId?: string;
+	};
+};
+
+function toUiMessage(message: SavedMessage): UIMessage {
+	const research = savedResearchPart(message.metadata);
+	return {
+		id: message._id,
+		role: message.role,
+		parts: [
+			{ type: "text", text: message.content },
+			...(research ? [research] : []),
+		],
+	};
+}
 
 interface UseChatLifecycleProps {
 	chat: { title?: string } | null | undefined;
 	chatId: Id<"chats">;
 	setChatInfo: (id: Id<"chats">, title: string) => void;
 	clearChatInfo: () => void;
-	dbMessages:
-		| Array<{
-				_id: string;
-				role: "user" | "assistant" | "system";
-				content: string;
-		  }>
-		| undefined;
+	dbMessages: SavedMessage[] | undefined;
 	aiMessages: UIMessage[];
 	setMessages: (
 		messages: UIMessage[] | ((prev: UIMessage[]) => UIMessage[]),
 	) => void;
 	status: string;
-	consumeDraft: (onSend: (text: string) => void) => void;
+	consumeDraft: (
+		onSend: (text: string) => void,
+		onResearch: (text: string) => void,
+	) => void;
 	handleSend: (content: string, files?: File[]) => Promise<void>;
+	startResearch: (question: string) => void;
 	displayMessages: DisplayMessage[];
 	selectedModel: string;
 	persistAssistantTurn: (args: {
@@ -48,6 +68,7 @@ export function useChatLifecycle({
 	status,
 	consumeDraft,
 	handleSend,
+	startResearch,
 	displayMessages,
 	selectedModel,
 	persistAssistantTurn,
@@ -60,19 +81,27 @@ export function useChatLifecycle({
 
 	useEffect(() => {
 		if (dbMessages && aiMessages.length === 0) {
-			setMessages(
-				dbMessages.map((m) => ({
-					id: m._id,
-					role: m.role,
-					parts: [{ type: "text" as const, text: m.content }],
-				})),
-			);
+			setMessages(dbMessages.map(toUiMessage));
 		}
 	}, [dbMessages, aiMessages.length, setMessages]);
 
+	// Deep research runs on the server, which writes its question and its report
+	// into the chat. Add them here when they arrive.
 	useEffect(() => {
-		if (status === "ready") consumeDraft(handleSend);
-	}, [status, consumeDraft, handleSend]);
+		if (!dbMessages || aiMessages.length === 0) return;
+		if (status === "submitted" || status === "streaming") return;
+		const shown = new Set(aiMessages.map((message) => message.id));
+		const arrived = dbMessages.filter(
+			(message) => message.metadata?.researchRunId && !shown.has(message._id),
+		);
+		if (arrived.length) {
+			setMessages((current) => [...current, ...arrived.map(toUiMessage)]);
+		}
+	}, [dbMessages, aiMessages, status, setMessages]);
+
+	useEffect(() => {
+		if (status === "ready") consumeDraft(handleSend, startResearch);
+	}, [status, consumeDraft, handleSend, startResearch]);
 
 	useEffect(() => {
 		if (status !== "ready" || aiMessages.length === 0) return;

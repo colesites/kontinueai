@@ -4,7 +4,7 @@
 //
 // The model work happens in the web app (/api/assistant/run and /act), which
 // already holds the connector tools; this file schedules, stores and delivers.
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -23,7 +23,7 @@ import { isValidTimeZone, nextDailyAt, nextWatchAt, parseTime } from "./lib/assi
 // What the user's plan allows (packages/core plan-config): Free has no
 // Assistant, Starter gets briefs, Plus and up also get daytime checks with a
 // shortest interval per plan.
-function assistantAccess(plan?: string | null): { canUse: boolean; minWatchHours: number | null } {
+export function assistantAccess(plan?: string | null): { canUse: boolean; minWatchHours: number | null } {
 	const def = PLAN_DEFINITIONS[getPersistedPlanTier(plan)];
 	return { canUse: def.assistant, minWatchHours: def.assistant ? def.assistantCheckEveryHours : null };
 }
@@ -35,7 +35,7 @@ function allowedWatchHours(requested: number, minHours: number): number {
 	return options.find((h) => h >= requested) ?? options[options.length - 1] ?? 8;
 }
 
-const PLAN_REQUIRED = {
+export const PLAN_REQUIRED = {
 	code: "PLAN_REQUIRED",
 	message: "The Assistant is included with paid plans. Upgrade to turn it on.",
 };
@@ -43,7 +43,7 @@ const MAX_ALERTS = 8;
 const MAX_ACTIONS = 5;
 const RUN_COOLDOWN_MS = 2 * 60_000;
 
-async function currentUser(ctx: QueryCtx | MutationCtx): Promise<Doc<"users"> | null> {
+export async function currentUser(ctx: QueryCtx | MutationCtx): Promise<Doc<"users"> | null> {
 	const identity = await ctx.auth.getUserIdentity();
 	if (!identity) return null;
 	return await ctx.db
@@ -52,20 +52,20 @@ async function currentUser(ctx: QueryCtx | MutationCtx): Promise<Doc<"users"> | 
 		.unique();
 }
 
-async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Doc<"users">> {
+export async function requireUser(ctx: QueryCtx | MutationCtx): Promise<Doc<"users">> {
 	const user = await currentUser(ctx);
 	if (!user) throw new ConvexError({ code: "UNAUTHENTICATED", message: "Sign in first." });
 	return user;
 }
 
-async function assistantFor(ctx: QueryCtx | MutationCtx, ownerId: Id<"users">) {
+export async function assistantFor(ctx: QueryCtx | MutationCtx, ownerId: Id<"users">) {
 	return await ctx.db
 		.query("assistants")
 		.withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
 		.unique();
 }
 
-const settingsFields = {
+export const settingsFields = {
 	enabled: v.boolean(),
 	timezone: v.string(),
 	briefEnabled: v.boolean(),
@@ -101,7 +101,7 @@ const itemValidator = v.object({
 	createdAt: v.number(),
 });
 
-function defaults(timezone = "UTC") {
+export function defaults(timezone = "UTC") {
 	return {
 		enabled: false,
 		timezone,
@@ -114,6 +114,22 @@ function defaults(timezone = "UTC") {
 		notes: "",
 		deliverEmail: false,
 		deliverPush: true,
+	};
+}
+
+export function settingsOf(row: Doc<"assistants">): Settings {
+	return {
+		enabled: row.enabled,
+		timezone: row.timezone,
+		briefEnabled: row.briefEnabled,
+		briefTime: row.briefTime,
+		briefDays: row.briefDays,
+		watchEnabled: row.watchEnabled,
+		watchEveryHours: row.watchEveryHours,
+		sources: row.sources,
+		notes: row.notes ?? "",
+		deliverEmail: row.deliverEmail,
+		deliverPush: row.deliverPush,
 	};
 }
 
@@ -137,21 +153,7 @@ export const get = query({
 		const user = await currentUser(ctx);
 		if (!user) return null;
 		const row = await assistantFor(ctx, user._id);
-		const settings = row
-			? {
-					enabled: row.enabled,
-					timezone: row.timezone,
-					briefEnabled: row.briefEnabled,
-					briefTime: row.briefTime,
-					briefDays: row.briefDays,
-					watchEnabled: row.watchEnabled,
-					watchEveryHours: row.watchEveryHours,
-					sources: row.sources,
-					notes: row.notes ?? "",
-					deliverEmail: row.deliverEmail,
-					deliverPush: row.deliverPush,
-				}
-			: defaults();
+		const settings = row ? settingsOf(row) : defaults();
 		return {
 			settings,
 			...(() => {
@@ -169,11 +171,10 @@ export const get = query({
 	},
 });
 
-export const save = mutation({
-	args: { settings: settingsValidator },
-	returns: v.null(),
-	handler: async (ctx, { settings }) => {
-		const user = await requireUser(ctx);
+type Settings = Infer<typeof settingsValidator>;
+
+/** Checks settings against the plan, works out what is next, and keeps them. */
+export async function storeSettings(ctx: MutationCtx, user: Doc<"users">, settings: Settings) {
 		const access = assistantAccess(user.plan);
 		if (!access.canUse && settings.enabled) throw new ConvexError(PLAN_REQUIRED);
 		if (!isValidTimeZone(settings.timezone)) {
@@ -207,6 +208,13 @@ export const save = mutation({
 		const existing = await assistantFor(ctx, user._id);
 		if (existing) await ctx.db.patch(existing._id, row);
 		else await ctx.db.insert("assistants", { ownerId: user._id, ...row });
+}
+
+export const save = mutation({
+	args: { settings: settingsValidator },
+	returns: v.null(),
+	handler: async (ctx, { settings }) => {
+		await storeSettings(ctx, await requireUser(ctx), settings);
 		return null;
 	},
 });
@@ -225,8 +233,13 @@ export const inbox = query({
 			.withIndex("by_owner_created", (q) => q.eq("ownerId", user._id))
 			.order("desc")
 			.take(limit * 2);
+		// Apps from before the conversation only know these three.
 		return rows
-			.filter((row) => row.status !== "dismissed")
+			.flatMap((row) =>
+				row.status !== "dismissed" && (row.kind === "brief" || row.kind === "alert" || row.kind === "action")
+					? [{ ...row, kind: row.kind }]
+					: [],
+			)
 			.slice(0, limit)
 			.map((row) => ({
 				_id: row._id,
@@ -277,7 +290,7 @@ export const markAllSeen = mutation({
 	},
 });
 
-async function ownedItem(ctx: MutationCtx, itemId: Id<"assistantItems">) {
+export async function ownedItem(ctx: MutationCtx, itemId: Id<"assistantItems">) {
 	const user = await requireUser(ctx);
 	const item = await ctx.db.get(itemId);
 	if (!item || item.ownerId !== user._id) {
@@ -306,12 +319,17 @@ export const approve = mutation({
 		if (item.kind !== "action" || !item.proposal) {
 			throw new ConvexError({ code: "NOT_AN_ACTION", message: "There's nothing to run here." });
 		}
-		if (item.status !== "pending" && item.status !== "failed") return null;
-		await ctx.db.patch(item._id, { status: "running", updatedAt: Date.now() });
-		await ctx.scheduler.runAfter(0, internal.assistant.executeAction, { itemId: item._id });
+		await startAction(ctx, item);
 		return null;
 	},
 });
+
+/** Runs an action the user said yes to. */
+export async function startAction(ctx: MutationCtx, item: Doc<"assistantItems">) {
+	if (item.status !== "pending" && item.status !== "failed") return;
+	await ctx.db.patch(item._id, { status: "running", updatedAt: Date.now() });
+	await ctx.scheduler.runAfter(0, internal.assistant.executeAction, { itemId: item._id });
+}
 
 export const runNow = mutation({
 	args: { mode: v.union(v.literal("brief"), v.literal("watch")) },
@@ -388,7 +406,11 @@ export const dispatchDue = internalMutation({
 
 export const getRunContext = internalQuery({
 	args: { ownerId: v.id("users") },
-	handler: async (ctx, { ownerId }) => {
+	handler: async (ctx, { ownerId }) => await runContext(ctx, ownerId),
+});
+
+/** What a run needs to know: apps, what to watch for, what was said and told. */
+export async function runContext(ctx: QueryCtx | MutationCtx, ownerId: Id<"users">) {
 		const row = await assistantFor(ctx, ownerId);
 		if (!row) return null;
 		const settings = await ctx.db
@@ -417,6 +439,12 @@ export const getRunContext = internalQuery({
 			deliverEmail: row.deliverEmail,
 			deliverPush: row.deliverPush,
 			personalization: settings?.personalization ?? null,
+			// What the two of them said lately, oldest first.
+			talk: recent
+				.filter((item) => (item.kind === "user" || item.kind === "reply") && item.body.trim())
+				.slice(0, 12)
+				.reverse()
+				.map((item) => ({ who: item.kind === "user" ? ("user" as const) : ("you" as const), text: item.body.slice(0, 600) })),
 			// What it already told the user, so watch runs don't repeat themselves.
 			seen: recent
 				.filter((item) => item.dedupeKey)
@@ -426,8 +454,7 @@ export const getRunContext = internalQuery({
 				.slice(0, 25)
 				.map((task) => ({ title: task.title, due: task.dueDate ?? null, priority: task.priority })),
 		};
-	},
-});
+}
 
 const alertInput = v.object({
 	title: v.string(),
@@ -436,7 +463,7 @@ const alertInput = v.object({
 	url: v.optional(v.string()),
 	dedupeKey: v.optional(v.string()),
 });
-const actionInput = v.object({
+export const actionInput = v.object({
 	title: v.string(),
 	body: v.string(),
 	source: v.optional(v.string()),

@@ -1,7 +1,8 @@
-// Perplexity search tool results, summarised into citation-ready entries.
+// Web research in a chat message: what is being looked up, and the sources found.
 // Shared by the web and Expo chat screens.
 
 import type { MessagePart } from "./chat-message-parts";
+import type { ResearchKind, WebSource } from "./web-research";
 
 export type SearchResultSummary = {
 	title: string;
@@ -129,7 +130,12 @@ export function collectPerplexitySearchResults(
 	for (const part of parts as ReadonlyArray<
 		MessagePart & Record<string, unknown>
 	>) {
-		if (part.type === "tool-perplexity_search" && "output" in part) {
+		if (
+			(part.type === "tool-perplexity_search" ||
+				part.type === "tool-web_search" ||
+				part.type === "tool-deep_search") &&
+			"output" in part
+		) {
 			searchResults.push(...collectSearchResults(part.output));
 			continue;
 		}
@@ -187,4 +193,106 @@ export function buildSearchFallbackContent(
 		"Top sources:",
 		...lines,
 	].join("\n");
+}
+
+export type MessageResearch = {
+	kind: ResearchKind;
+	sources: WebSource[];
+	/** What is being looked up right now. */
+	activity?: string;
+	/** Why the last lookup gave nothing. */
+	error?: string;
+};
+
+const RESEARCH_TOOLS: Record<string, "search" | "deep" | "read"> = {
+	"tool-web_search": "search",
+	"tool-perplexity_search": "search",
+	"tool-deep_search": "deep",
+	"tool-read_page": "read",
+};
+
+const cut = (text: string, max: number) =>
+	text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
+
+function activityFor(tool: "search" | "deep" | "read", input: unknown): string {
+	const { query, urls } = (input ?? {}) as { query?: unknown; urls?: unknown };
+	if (tool === "read") {
+		const count = Array.isArray(urls) ? urls.length : 1;
+		return count > 1 ? `Reading ${count} pages` : "Reading a page";
+	}
+	const verb = tool === "deep" ? "Searching in depth" : "Searching the web";
+	return typeof query === "string" && query
+		? `${verb} for “${cut(query, 80)}”`
+		: verb;
+}
+
+/** The web research behind a message, or null if it came from the model alone.
+ *  Reads the tools' results and the `data-research` part (searches the server
+ *  made, and saved messages). */
+export function collectResearch(
+	parts: ReadonlyArray<MessagePart>,
+): MessageResearch | null {
+	let kind: ResearchKind | null = null;
+	let activity: string | undefined;
+	let error: string | undefined;
+	const sources = new Map<string, WebSource>();
+	const add = (list: unknown) => {
+		if (!Array.isArray(list)) return;
+		for (const item of list as Partial<WebSource>[]) {
+			const url = typeof item?.url === "string" ? item.url : "";
+			if (!/^https?:\/\//i.test(url) || sources.has(url)) continue;
+			sources.set(url, {
+				title: item.title?.trim() || url,
+				url,
+				...(item.snippet ? { snippet: item.snippet } : {}),
+			});
+		}
+	};
+	for (const part of parts as ReadonlyArray<
+		MessagePart & Record<string, unknown>
+	>) {
+		if (part.type === "data-research") {
+			const data = part.data as Partial<MessageResearch> | undefined;
+			kind = data?.kind ?? "search";
+			add(data?.sources);
+			continue;
+		}
+		const tool = RESEARCH_TOOLS[part.type];
+		if (!tool) continue;
+		if (tool === "deep") kind = "deep";
+		else kind ??= "search";
+		if (part.state === "output-available") {
+			const output = part.output as { results?: unknown; error?: unknown };
+			add(output?.results);
+			activity = undefined;
+			error = typeof output?.error === "string" ? output.error : undefined;
+		} else if (part.state === "output-error") {
+			activity = undefined;
+			error = "The search didn't work.";
+		} else {
+			activity = activityFor(tool, part.input);
+		}
+	}
+	if (!kind) return null;
+	return {
+		kind,
+		sources: [...sources.values()],
+		...(activity ? { activity } : {}),
+		// One failed lookup among good ones isn't worth a line.
+		...(error && sources.size === 0 ? { error } : {}),
+	};
+}
+
+/** A saved message's sources, as the part `collectResearch` reads. */
+export function savedResearchPart(
+	metadata:
+		| { sources?: WebSource[]; research?: ResearchKind }
+		| null
+		| undefined,
+): { type: "data-research"; data: MessageResearch } | null {
+	if (!metadata?.sources?.length) return null;
+	return {
+		type: "data-research",
+		data: { kind: metadata.research ?? "search", sources: metadata.sources },
+	};
 }

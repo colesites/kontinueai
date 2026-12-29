@@ -2,6 +2,8 @@ export interface PendingChatDraft {
   text: string;
   model?: string;
   webSearchEnabled?: boolean;
+  /** Answer the first message with a deep research report. */
+  deepResearch?: boolean;
   imageAspectRatio?: string;
   imageSize?: string | null;
 }

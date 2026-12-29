@@ -1,7 +1,7 @@
 import { persistedPlanForTier, type PlanTier } from "@repo/core/plan-tier";
 import { v } from "convex/values";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 type DbReader = QueryCtx["db"] | MutationCtx["db"];
 
@@ -66,7 +66,10 @@ export async function whitelistPlanForEmail(
 	return entry?.plan ? canonicalPersistedPlan(entry.plan) : null;
 }
 
-export const isWhitelisted = query({
+// Internal on purpose: these grant paid plans. Run them from the Convex
+// dashboard or `npx convex run whitelist:addEmail`.
+
+export const isWhitelisted = internalQuery({
 	args: { email: v.string() },
 	handler: async (ctx, args) => {
 		const plan = await whitelistPlanForEmail(ctx, args.email);
@@ -80,7 +83,7 @@ export const isWhitelisted = query({
 	},
 });
 
-export const addEmail = mutation({
+export const addEmail = internalMutation({
 	args: {
 		email: v.string(),
 		plan: planArg,
@@ -109,7 +112,7 @@ export const addEmail = mutation({
 	},
 });
 
-export const removeEmail = mutation({
+export const removeEmail = internalMutation({
 	args: { email: v.string() },
 	handler: async (ctx, args) => {
 		const email = normalizeEmail(args.email);
@@ -124,7 +127,7 @@ export const removeEmail = mutation({
 	},
 });
 
-export const listEmails = query({
+export const listEmails = internalQuery({
 	args: {},
 	handler: async (ctx) => {
 		return await ctx.db.query("whitelistedEmails").collect();

@@ -19,9 +19,14 @@ const identity = (subject: string) => ({
 	tokenIdentifier: `https://clerk.test|${subject}`,
 });
 
-const FREE = { subscriptionStatus: "inactive", plan: "free" };
-const STARTER = { subscriptionStatus: "active", plan: "starter_plan" };
-const PRO = { subscriptionStatus: "active", plan: "pro_plan" };
+process.env.KODE_SERVER_SECRET = "test-secret";
+const STARTER = "starter_plan";
+const PRO = "pro_plan";
+
+type Caller = ReturnType<Harness["withIdentity"]>;
+/** What our server does after asking Clerk. */
+const pays = (who: Caller, plan: string) =>
+	who.mutation(api.users.syncBilling, { secret: "test-secret", plan });
 
 async function userIdFor(
 	t: Harness,
@@ -55,15 +60,14 @@ describe("referral attribution + reward", () => {
 		const asA = t.withIdentity(identity("user_a"));
 		const asB = t.withIdentity(identity("user_b"));
 
-		await asA.mutation(api.users.getOrCreateUser, { email: "a@test", ...FREE });
+		await asA.mutation(api.users.getOrCreateUser, { email: "a@test" });
 		const code = await asA.mutation(api.referrals.ensureReferralCode, {});
 		expect(code).toBeTruthy();
 
 		// B signs up via A's invite link, still free → pending referral.
 		await asB.mutation(api.users.getOrCreateUser, {
 			email: "b@test",
-			...FREE,
-			referralCode: code,
+					referralCode: code,
 		});
 
 		let summary = await asA.query(api.referrals.getReferralSummary, {});
@@ -72,10 +76,7 @@ describe("referral attribution + reward", () => {
 		expect(summary.bonusRemaining).toBe(0);
 
 		// B upgrades to a paid plan → A is rewarded 100 credits.
-		await asB.mutation(api.users.getOrCreateUser, {
-			email: "b@test",
-			...STARTER,
-		});
+		await pays(asB, STARTER);
 
 		summary = await asA.query(api.referrals.getReferralSummary, {});
 		expect(summary.convertedCount).toBe(1);
@@ -83,7 +84,7 @@ describe("referral attribution + reward", () => {
 		expect(summary.bonusRemaining).toBe(100);
 
 		// A repeat paid sync (e.g. Starter → Pro) must NOT grant again.
-		await asB.mutation(api.users.getOrCreateUser, { email: "b@test", ...PRO });
+		await pays(asB, PRO);
 		summary = await asA.query(api.referrals.getReferralSummary, {});
 		expect(summary.convertedCount).toBe(1);
 		expect(summary.bonusTotal).toBe(100);
@@ -94,12 +95,11 @@ describe("referral attribution + reward", () => {
 		const asA = t.withIdentity(identity("user_a"));
 		const asB = t.withIdentity(identity("user_b"));
 
-		await asA.mutation(api.users.getOrCreateUser, { email: "a@test", ...FREE });
+		await asA.mutation(api.users.getOrCreateUser, { email: "a@test" });
 		const code = await asA.mutation(api.referrals.ensureReferralCode, {});
 		await asB.mutation(api.users.getOrCreateUser, {
 			email: "b@test",
-			...FREE,
-			referralCode: code,
+					referralCode: code,
 		});
 
 		const summary = await asA.query(api.referrals.getReferralSummary, {});
@@ -114,7 +114,7 @@ describe("referral attribution + reward", () => {
 		const asB = t.withIdentity(identity("user_b"));
 		const asC = t.withIdentity(identity("user_c"));
 
-		await asA.mutation(api.users.getOrCreateUser, { email: "a@test", ...FREE });
+		await asA.mutation(api.users.getOrCreateUser, { email: "a@test" });
 		const code = await asA.mutation(api.referrals.ensureReferralCode, {});
 
 		for (const [who, email] of [
@@ -123,10 +123,9 @@ describe("referral attribution + reward", () => {
 		] as const) {
 			await who.mutation(api.users.getOrCreateUser, {
 				email,
-				...FREE,
-				referralCode: code,
+							referralCode: code,
 			});
-			await who.mutation(api.users.getOrCreateUser, { email, ...PRO });
+			await pays(who, PRO);
 		}
 
 		const summary = await asA.query(api.referrals.getReferralSummary, {});
@@ -141,11 +140,10 @@ describe("referral attribution + reward", () => {
 		const asB = t.withIdentity(identity("user_b"));
 		await asB.mutation(api.users.getOrCreateUser, {
 			email: "b@test",
-			...FREE,
-			referralCode: "NOPE1234",
+					referralCode: "NOPE1234",
 		});
 		// Becoming paid with no valid referral grants nothing and doesn't error.
-		await asB.mutation(api.users.getOrCreateUser, { email: "b@test", ...PRO });
+		await pays(asB, PRO);
 		const summary = await asB.query(api.referrals.getReferralSummary, {});
 		expect(summary.invitedCount).toBe(0);
 		expect(summary.bonusRemaining).toBe(0);
@@ -156,7 +154,8 @@ describe("video credit spend order", () => {
 	test("Pro draws the monthly video allowance before the bonus pool", async () => {
 		const t = convexTest(schema, modules);
 		const asP = t.withIdentity(identity("user_p"));
-		await asP.mutation(api.users.getOrCreateUser, { email: "p@test", ...PRO });
+		await asP.mutation(api.users.getOrCreateUser, { email: "p@test" });
+		await pays(asP, PRO);
 		await seedBonus(t, await userIdFor(t, "user_p"), 400);
 
 		// Pro includes 60 seconds, represented by a 900-credit monthly video pool.
@@ -185,7 +184,7 @@ describe("video credit spend order", () => {
 	test("Free cannot generate video even when referral credits are available", async () => {
 		const t = convexTest(schema, modules);
 		const asF = t.withIdentity(identity("user_f"));
-		await asF.mutation(api.users.getOrCreateUser, { email: "f@test", ...FREE });
+		await asF.mutation(api.users.getOrCreateUser, { email: "f@test" });
 		await seedBonus(t, await userIdFor(t, "user_f"), 50);
 
 		// Shared or bonus credits never override a plan's product-specific cap.
@@ -198,7 +197,7 @@ describe("video credit spend order", () => {
 				modelId: "veo3",
 				resolution: "480p",
 			}),
-		).rejects.toThrow("Free K-Video limit reached");
+		).rejects.toThrow("Video generation needs an upgrade");
 		const credits1 = await asF.query(api.canvas.getCredits, {});
 		expect(credits1.bonus.remaining).toBe(50);
 	});

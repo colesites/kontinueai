@@ -13,6 +13,11 @@ mock.module("server-only", () => ({}));
 afterAll(() => mock.restore());
 
 describe("protected API authentication", () => {
+	test("the desktop model list needs a session", async () => {
+		const { GET } = await import("../app/api/desktop/models/route");
+		expect((await GET()).status).toBe(401);
+	});
+
 	test("AUTH-004: an invalid or expired session returns 401", async () => {
 		const { DELETE } = await import("../app/api/files/delete/route");
 		const response = await DELETE(

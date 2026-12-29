@@ -18,6 +18,8 @@ import {
 	ChevronRight,
 	Plug,
 	Plus,
+	Telescope,
+	X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ChangeEvent, type RefObject, useState } from "react";
@@ -28,6 +30,7 @@ import {
 	PromptInputButton,
 	PromptInputTools,
 } from "../../../components/ai-elements/prompt-input";
+import { useResearchAllowance } from "../hooks/useDeepResearch";
 import { ChatInputImageOptions } from "./ChatInputImageOptions";
 import { ChatInputModelSelector } from "./ChatInputModelSelector";
 
@@ -40,6 +43,8 @@ type ChatInputToolsProps = {
 	canUsePaidFeatures: boolean;
 	webSearchEnabled: boolean;
 	onWebSearchToggle?: () => void;
+	deepResearch?: boolean;
+	onDeepResearchChange?: (on: boolean) => void;
 	canSearch: boolean;
 	reasoningEnabled?: boolean;
 	onReasoningToggle?: () => void;
@@ -65,6 +70,8 @@ export function ChatInputTools({
 	canUsePaidFeatures,
 	webSearchEnabled,
 	onWebSearchToggle,
+	deepResearch = false,
+	onDeepResearchChange,
 	canSearch,
 	reasoningEnabled = true,
 	onReasoningToggle,
@@ -98,6 +105,19 @@ export function ChatInputTools({
 			return;
 		}
 		onWebSearchToggle?.();
+	};
+	const reports = useResearchAllowance();
+	const handleDeepResearchClick = () => {
+		if (deepResearch) return onDeepResearchChange?.(false);
+		if (reports.remaining > 0) return onDeepResearchChange?.(true);
+		toast.error(
+			reports.included
+				? "You've used this month's deep research reports."
+				: "Deep research isn't in your plan.",
+			{
+				action: { label: "See plans", onClick: () => router.push("/pricing") },
+			},
+		);
 	};
 	const handleAttachClick = () => {
 		onAttachClick();
@@ -139,6 +159,21 @@ export function ChatInputTools({
 										{isWebSearchEnabled
 											? "Web Search (On)"
 											: "Web Search (Off)"}
+									</span>
+								</DropdownMenuItem>
+							)}
+							{onDeepResearchChange && reports.offered && (
+								<DropdownMenuItem
+									onClick={handleDeepResearchClick}
+									className={cn(
+										"cursor-pointer gap-2",
+										deepResearch && "text-primary focus:text-primary",
+									)}
+								>
+									<Telescope className="h-4 w-4" />
+									<span>Deep research</span>
+									<span className="ml-auto text-xs tabular-nums text-muted-foreground">
+										{reports.included ? `${reports.remaining} left` : "Upgrade"}
 									</span>
 								</DropdownMenuItem>
 							)}
@@ -250,6 +285,19 @@ export function ChatInputTools({
 					)}
 				</DropdownMenuContent>
 			</DropdownMenu>
+
+			{deepResearch ? (
+				<PromptInputButton
+					type="button"
+					onClick={() => onDeepResearchChange?.(false)}
+					className="h-8 shrink-0 gap-1.5 rounded-full bg-primary/12 px-3 text-xs font-medium text-primary hover:bg-primary/18"
+					aria-label="Turn off deep research"
+				>
+					<Telescope className="h-3.5 w-3.5" />
+					<span className="max-sm:hidden">Deep research</span>
+					<X className="h-3 w-3" />
+				</PromptInputButton>
+			) : null}
 
 			{showModelSelector ? (
 				<ChatInputModelSelector

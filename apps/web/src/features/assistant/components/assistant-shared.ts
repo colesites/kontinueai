@@ -39,3 +39,24 @@ export function timeAgo(at: number): string {
 	if (hours < 24) return `${hours}h ago`;
 	return `${Math.round(hours / 24)}d ago`;
 }
+
+/** "09:41" or "9:41 AM", as this device writes it. */
+export function clock(at: number): string {
+	return new Intl.DateTimeFormat(undefined, {
+		hour: "numeric",
+		minute: "2-digit",
+	}).format(at);
+}
+
+/** The line between two days: "Today", "Yesterday", "Monday 28 December". */
+export function dayLabel(at: number, now = Date.now()): string {
+	const start = (moment: number) => new Date(moment).setHours(0, 0, 0, 0);
+	const days = Math.round((start(now) - start(at)) / 86_400_000);
+	if (days <= 0) return "Today";
+	if (days === 1) return "Yesterday";
+	return new Intl.DateTimeFormat(undefined, {
+		weekday: "long",
+		day: "numeric",
+		month: "long",
+	}).format(at);
+}

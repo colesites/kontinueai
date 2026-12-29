@@ -1,6 +1,6 @@
 # Web → mobile parity contract
 
-Last audited: 2026-11-18 against `apps/web`.
+Last audited: 2026-12-26 against `apps/web`.
 
 The web app is the current product reference. A web feature is not complete
 until its Expo implementation, shared backend calls, loading/empty/error
@@ -12,7 +12,7 @@ This file is the regression checklist for future web changes.
 | Web reference           | Expo route          | Native parity                                                                                                                                                                 |
 | ----------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/`                     | `/`                 | New chat (provider from the model, like web), model selection, agents, search, attachments, voice dictation, shared-link import with failure toasts, provider detection |
-| `/chat/[chatId]`        | `/chat/[id]`        | Streaming, persistence (image-only and search-only turns included), Thinking toggle + accordion, retry / switch model on retry / edit / copy / speak, image lightbox with save, run_code file cards, citation links, image aspect/size options, prompt navigator + jump to latest, structured error card, memory-limit toast, connector mentions, web search, voice dictation, clock and Gmail tool cards, import progress |
+| `/chat/[chatId]`        | `/chat/[id]`        | Streaming, persistence (image-only and search-only turns included), Thinking toggle + accordion, retry / switch model on retry / edit / copy / speak, image lightbox with save, run_code file cards, citation links, image aspect/size options, prompt navigator + jump to latest, structured error card, memory-limit toast, connector mentions, web search, deep research (start, progress, stop, retry), sources under each answer, voice dictation, clock and Gmail tool cards, import progress |
 | Kontinue Live sheet     | global modal (`/live` entry) | Transparent native sheet over the current screen; secured realtime gateway, native PCM capture/playback, transcripts, mute/interrupt/end, Convex allowance and metering                                      |
 | `/agents`               | `/agents`           | Shared agent catalog, capabilities, suggested actions, agent-scoped chat                                                                                                      |
 | `/canvas`               | `/canvas`           | Pro/Max gate via `canAccessPlanFeature` (K-Image free for all), video also on referral-bonus credits, credits charged server-side only, uploaded multi-reference images (plan x model cap), model-aware ratios/durations/resolutions, async jobs, gallery, lightbox with creator, metadata, save, share, publish/delete |

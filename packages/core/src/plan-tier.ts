@@ -8,7 +8,6 @@ type BillingMetadata = {
 export type BillingUserLike = {
 	entitlements?: Entitlement[] | null;
 	publicMetadata?: BillingMetadata | null;
-	unsafeMetadata?: BillingMetadata | null;
 };
 
 export const PLAN_TIERS = ["free", "starter", "plus", "pro", "max"] as const;
@@ -96,7 +95,7 @@ export function resolvePlanTierFromBillingSignals({
 	persistedPlan,
 }: PlanResolutionInput): PlanTier {
 	const planFromMetadata =
-		billingUser?.publicMetadata?.plan ?? billingUser?.unsafeMetadata?.plan;
+		billingUser?.publicMetadata?.plan;
 
 	const entitlementTier = parsePlanTierFromEntitlements(
 		billingUser?.entitlements,
@@ -104,8 +103,7 @@ export function resolvePlanTierFromBillingSignals({
 
 	const persistedTier = planTierFromPersisted(persistedPlan);
 	const subscriptionStatusFromMetadata = normalizePlanLike(
-		billingUser?.publicMetadata?.subscriptionStatus ??
-			billingUser?.unsafeMetadata?.subscriptionStatus,
+		billingUser?.publicMetadata?.subscriptionStatus,
 	);
 
 	// Clerk flags and metadata describe the billed subscription. The persisted

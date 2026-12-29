@@ -1,22 +1,24 @@
-// K-AI web-search pipeline orchestrator.
+// Web search for models that can't call tools: search first, then put what was
+// found in the prompt.
 //
-// Flow: cache lookup → monthly quota → provider search (Tavily→Brave) → content
-// processing → build prompt context → cache store. Returns a structured outcome
-// the route injects into the prompt and surfaces as citations. Any failure
-// degrades gracefully (returns null → the route answers model-only).
+// Exa answers when it is set up (Convex webResearch.ts does its own counting).
+// If it isn't, or it is down, the older chain takes over: cache, monthly quota,
+// Tavily then Serper. Both count against the same monthly searches. Any failure
+// returns null and the model answers on its own.
 
 import { api as convexApi } from "@repo/convex/convex/_generated/api";
+import {
+	type ResearchKind,
+	type SearchCapability,
+	searchCapabilityFor,
+	type WebDenial,
+	webDenialMessage,
+} from "@repo/core/web-research";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
+import { searchWeb, type WebCaller } from "../../../research/lib/caller";
 import type { WebSearchTrigger } from "./policy";
 import { isAnyProviderConfigured, searchWithFallback } from "./providers";
 import type { WebSearchOutcome, WebSearchSource } from "./types";
-
-// Mirrors the union returned by `webSearch.consumeSearchQuota`.
-type SearchQuotaReason =
-	| "ok"
-	| "unauthenticated"
-	| "monthly_limit"
-	| "credits_exhausted";
 
 const PER_SOURCE_CHARS = 1200;
 const MAX_CONTEXT_CHARS = 6000;
@@ -91,24 +93,63 @@ export function buildContext(
 
 export interface RunWebSearchArgs {
 	query: string;
-	convexToken: string;
+	caller: WebCaller;
 	// Whether the user asked for this search (toggle on) or we decided the query
-	// needed live data. Both are charged the same; this is telemetry only.
+	// needed live data. Both are charged the same.
 	trigger?: WebSearchTrigger;
+	// Defaults to what suits the trigger.
+	capability?: SearchCapability;
+	// The message being answered: sending it again isn't counted twice.
+	operationId: string;
 }
 
 export type RunWebSearchResult =
-	| (WebSearchOutcome & { limited?: false })
-	| { limited: true; reason: SearchQuotaReason } // quota / credits exhausted
+	| (WebSearchOutcome & { limited?: false; kind: ResearchKind })
+	| { limited: true; reason: WebDenial; message: string }
 	| null; // no providers / no results / error
 
-export async function runKaiWebSearch({
-	query,
-	convexToken,
-	trigger = "manual",
-}: RunWebSearchArgs): Promise<RunWebSearchResult> {
-	const trimmed = query.trim();
-	if (!trimmed) return null;
+export async function runWebSearch(
+	args: RunWebSearchArgs,
+): Promise<RunWebSearchResult> {
+	const query = args.query.trim();
+	if (!query) return null;
+	const trigger = args.trigger ?? "manual";
+	const reply = await searchWeb(args.caller, {
+		query,
+		capability: args.capability ?? searchCapabilityFor(trigger === "manual"),
+		operationId: args.operationId,
+		automatic: trigger === "auto",
+	});
+	if (reply.ok) {
+		const { contextText, sources } = buildContext(
+			null,
+			reply.results.map(({ title, url, text, publishedDate }) => ({
+				title,
+				url,
+				content: publishedDate ? `Published ${publishedDate}. ${text}` : text,
+			})),
+		);
+		if (!contextText) return null;
+		return {
+			contextText,
+			sources,
+			provider: "exa",
+			cached: reply.cached,
+			kind: reply.capability === "deep" ? "deep" : "search",
+		};
+	}
+	// Nothing was counted for these, so another provider may try.
+	if (reply.reason === "not_configured" || reply.reason === "provider_error") {
+		return await searchWithoutExa(query, args.caller.convexToken, trigger);
+	}
+	return { limited: true, reason: reply.reason, message: reply.message };
+}
+
+async function searchWithoutExa(
+	trimmed: string,
+	convexToken: string,
+	trigger: WebSearchTrigger,
+): Promise<RunWebSearchResult> {
 	if (!isAnyProviderConfigured()) return null;
 
 	const queryKey = queryKeyFor(trimmed);
@@ -126,6 +167,7 @@ export async function runKaiWebSearch({
 				sources: cached.sources,
 				provider: cached.provider,
 				cached: true,
+				kind: "search",
 			};
 		}
 	} catch (error) {
@@ -142,7 +184,17 @@ export async function runKaiWebSearch({
 			{ token: convexToken },
 		);
 		if (!quota.allowed) {
-			return { limited: true, reason: quota.reason };
+			const reason: WebDenial =
+				quota.reason === "credits_exhausted"
+					? "credits"
+					: quota.reason === "unauthenticated"
+						? "unauthenticated"
+						: "limit";
+			return {
+				limited: true,
+				reason,
+				message: webDenialMessage(reason, "auto"),
+			};
 		}
 	} catch (error) {
 		console.error("[web-search] quota check failed", error);
@@ -161,22 +213,31 @@ export async function runKaiWebSearch({
 	if (!contextText) return null;
 
 	// 5) Cache store (best-effort).
+	const secret = process.env.KODE_SERVER_SECRET;
 	try {
-		await fetchMutation(
-			convexApi.webSearch.store,
-			{
-				queryKey,
-				query: trimmed,
-				contextText,
-				sources,
-				provider: response.provider,
-				ttlMs: CACHE_TTL_MS,
-			},
-			{ token: convexToken },
-		);
+		if (secret)
+			await fetchMutation(
+				convexApi.webSearch.store,
+				{
+					secret,
+					queryKey,
+					query: trimmed,
+					contextText,
+					sources,
+					provider: response.provider,
+					ttlMs: CACHE_TTL_MS,
+				},
+				{ token: convexToken },
+			);
 	} catch (error) {
 		console.error("[web-search] cache store failed", error);
 	}
 
-	return { contextText, sources, provider: response.provider, cached: false };
+	return {
+		contextText,
+		sources,
+		provider: response.provider,
+		cached: false,
+		kind: "search",
+	};
 }

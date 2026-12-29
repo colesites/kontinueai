@@ -120,7 +120,7 @@ export const GOOGLE_MODELS: ModelOption[] = [
     description: "Upgraded multimodal model for responsive image generation and vision understanding",
   },
   {
-    id: "google/gemini-3.1-flash-image-preview",
+    id: "google/gemini-3.1-flash-image",
     name: "Nano Banana 2",
     provider: "google",
     description: "Fast, cost-efficient model for image generation and understanding",

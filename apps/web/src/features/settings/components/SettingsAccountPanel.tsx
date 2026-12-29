@@ -13,6 +13,7 @@ import {
 	SelectValue,
 } from "@repo/ui/components/ui/select";
 import { SettingsUsagePanel } from "./SettingsUsagePanel";
+import { WebResearchUsage } from "./WebResearchUsage";
 
 type SettingsAccountPanelProps = {
 	selectedLanguage: string;
@@ -108,6 +109,8 @@ export function SettingsAccountPanel({
 					<SettingsUsagePanel usage={usage} aiUsage={aiUsage} />
 				</div>
 			</div>
+
+			<WebResearchUsage />
 		</div>
 	);
 }

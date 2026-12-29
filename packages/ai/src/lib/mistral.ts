@@ -26,12 +26,6 @@ export const MISTRAL_MODELS: ModelOption[] = [
     description: "State-of-the-art generative model purpose-built for code generation and completion",
   },
   {
-    id: "mistral/devstral-2",
-    name: "Devstral 2",
-    provider: "mistral",
-    description: "Enterprise-grade text model",
-  },
-  {
     id: "mistral/ministral-14b",
     name: "Ministral 14B",
     provider: "mistral",

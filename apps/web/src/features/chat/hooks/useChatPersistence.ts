@@ -117,6 +117,14 @@ export function useChatPersistence({
 					role: "assistant",
 					content,
 					model: selectedModel,
+					...(displayMessage.research?.sources.length
+						? {
+								research: displayMessage.research.kind,
+								sources: displayMessage.research.sources
+									.slice(0, 30)
+									.map(({ title, url, snippet }) => ({ title, url, snippet })),
+							}
+						: {}),
 				});
 
 				if (

@@ -2,9 +2,9 @@ import { useEffect } from "react";
 import { useAuth, useUser } from "@clerk/expo";
 import { useMutation } from "convex/react";
 import { api } from "@repo/convex/convex/_generated/api";
-import { persistedPlanForTier } from "@repo/core/plan-tier";
 
 import { usePlanTier } from "@/hooks/use-plan-tier";
+import { API_BASE_URL } from "@/lib/chat-api";
 import {
   clearPendingReferralCode,
   readPendingReferralCode,
@@ -18,7 +18,7 @@ import { getDisplayName } from "@/lib/user-display";
  */
 export function UserSync() {
   const { user, isLoaded } = useUser();
-  const { isLoaded: isAuthLoaded } = useAuth();
+  const { isLoaded: isAuthLoaded, getToken } = useAuth();
   const getOrCreateUser = useMutation(api.users.getOrCreateUser);
   const planTier = usePlanTier();
 
@@ -35,16 +35,22 @@ export function UserSync() {
           email: user.primaryEmailAddress?.emailAddress ?? "",
           name: getDisplayName(user, "") || undefined,
           imageUrl: user.imageUrl ?? undefined,
-          subscriptionStatus: planTier === "free" ? "inactive" : "active",
-          plan: persistedPlanForTier(planTier),
           ...(referralCode ? { referralCode } : {}),
         });
         if (referralCode) await clearPendingReferralCode();
+        // The server asks Clerk for the plan and saves it; an app can't.
+        const token = await getToken();
+        if (token) {
+          await fetch(`${API_BASE_URL}/api/billing/sync`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        }
       } catch (error) {
         console.warn("[user-sync] failed to sync user", error);
       }
     })();
-  }, [getOrCreateUser, isAuthLoaded, isLoaded, planTier, user]);
+  }, [getOrCreateUser, getToken, isAuthLoaded, isLoaded, planTier, user]);
 
   return null;
 }

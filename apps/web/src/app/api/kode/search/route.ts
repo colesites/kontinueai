@@ -1,28 +1,29 @@
-import { runKaiWebSearch } from "../../chat/lib/web-search/pipeline";
-import { getAuthContext } from "../../chat/lib/route-input";
+import { runWebSearch } from "../../chat/lib/web-search/pipeline";
+import { callerFrom, readBody, textField } from "../../research/lib/caller";
 import { jsonError } from "../lib/gateway-stream";
 
-// Web search for the Kode agent's `web_search` tool. Same pipeline as K-AI
-// (Tavily → Serper, 24h cache, monthly search quota); returns text + sources.
+// Web search for the Kode agent's `web_search` tool, in every desktop version.
+// Same search and the same monthly allowance as chat; returns text + sources.
+
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
-	const { userId, getToken } = await getAuthContext();
-	if (!userId) return jsonError(401, "unauthorized", "Sign in to search the web.");
-	const convexToken = (await getToken?.({ template: "convex" })) ?? undefined;
-	if (!convexToken) return jsonError(401, "unauthorized", "Your session expired. Sign in again.");
+	const caller = await callerFrom("desktop");
+	if (!caller)
+		return jsonError(401, "unauthorized", "Sign in to search the web.");
+	const query = textField((await readBody(request))?.query, 400);
+	if (!query) return jsonError(400, "bad_request", "Missing search query.");
 
-	let query = "";
-	try {
-		query = String(((await request.json()) as { query?: unknown }).query ?? "").slice(0, 400);
-	} catch {
-		// handled below
-	}
-	if (!query.trim()) return jsonError(400, "bad_request", "Missing search query.");
-
-	const result = await runKaiWebSearch({ query, convexToken, trigger: "auto" });
+	const result = await runWebSearch({
+		query,
+		caller,
+		trigger: "manual",
+		operationId: crypto.randomUUID(),
+	});
 	if (!result) return Response.json({ results: "", sources: [] });
-	if (result.limited) {
-		return jsonError(429, "search_limit", "You've used this month's web searches.");
-	}
-	return Response.json({ results: result.contextText, sources: result.sources });
+	if (result.limited) return jsonError(429, "search_limit", result.message);
+	return Response.json({
+		results: result.contextText,
+		sources: result.sources,
+	});
 }

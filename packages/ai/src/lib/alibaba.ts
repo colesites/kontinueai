@@ -56,12 +56,6 @@ export const ALIBABA_MODELS: ModelOption[] = [
     description: "Specialized open-weight model fine-tuned for repository-level agentic coding",
   },
   {
-    id: "alibaba/qwen-3.6-max-preview",
-    name: "Qwen 3.6 Max Preview",
-    provider: "alibaba",
-    description: "More efficient coding agent execution",
-  },
-  {
     id: "alibaba/qwen3.6-27b",
     name: "Qwen 3.6 27B",
     provider: "alibaba",

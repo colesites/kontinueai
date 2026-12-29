@@ -3,6 +3,12 @@ import type { AiGatewayModel } from "@repo/ai/lib/model-pricing";
 import type { LanguageModel, ModelMessage, StopCondition, ToolSet } from "ai";
 import { shouldStopAfterAnswer } from "./request-utils";
 
+/** The attached tool that searches the web: Exa's, or the gateway's. */
+export function searchToolName(tools: ToolSet): string | null {
+	if (tools.web_search) return "web_search";
+	return tools.perplexity_search ? "perplexity_search" : null;
+}
+
 type ToolRuntimeOptions = {
 	modelId: string;
 	webSearchEnabled: boolean;
@@ -201,8 +207,8 @@ export function buildStreamOptions(options: BuildStreamOptionsInput) {
 	const forcedToolName =
 		forceImageTool && toolNames.includes("image_generation")
 			? "image_generation"
-			: forceWebSearchTool && toolNames.includes("perplexity_search")
-				? "perplexity_search"
+			: forceWebSearchTool
+				? searchToolName(tools)
 				: null;
 
 	// Claude refuses a forced tool call while it thinks, and the newest ones
@@ -247,7 +253,10 @@ export function buildStreamOptions(options: BuildStreamOptionsInput) {
 			modelId?.startsWith("google/") ||
 			isKaiModel(modelId)
 				? {
-						google: geminiThinking(reasoningOptions, reasoningEnabled !== false),
+						google: geminiThinking(
+							reasoningOptions,
+							reasoningEnabled !== false,
+						),
 					}
 				: {}),
 			openrouter: {

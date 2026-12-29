@@ -8,7 +8,6 @@ type BillingMetadata = {
 export type BillingUserLike = {
     entitlements?: Entitlement[] | null;
     publicMetadata?: BillingMetadata | null;
-    unsafeMetadata?: BillingMetadata | null;
 };
 
 export type PlanTier = "free" | "starter" | "pro";
@@ -75,7 +74,7 @@ export function resolvePlanTierFromBillingSignals({
     if (hasStarterPlan) return "starter";
 
     const planFromMetadata =
-        billingUser?.publicMetadata?.plan ?? billingUser?.unsafeMetadata?.plan;
+        billingUser?.publicMetadata?.plan;
     const metadataTier = parsePlanTierFromValue(planFromMetadata);
     if (metadataTier) return metadataTier;
 
@@ -85,8 +84,7 @@ export function resolvePlanTierFromBillingSignals({
     if (entitlementTier) return entitlementTier;
 
     const subscriptionStatusFromMetadata = normalizePlanLike(
-        billingUser?.publicMetadata?.subscriptionStatus ??
-        billingUser?.unsafeMetadata?.subscriptionStatus,
+        billingUser?.publicMetadata?.subscriptionStatus,
     );
     if (subscriptionStatusFromMetadata === "active") {
         const persistedTier = parsePlanTierFromValue(persistedPlan);

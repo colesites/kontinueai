@@ -15,6 +15,7 @@ import { GeneratedFiles } from "./GeneratedFiles";
 import { GeneratedImages } from "./GeneratedImages";
 import { MessageAttachments } from "./MessageAttachments";
 import { MessageContent } from "./MessageContent";
+import { ResearchActivity, ResearchSources } from "./ResearchInfo";
 
 const EMPTY_IMAGE_PARTS: string[] = [];
 const EMPTY_ATTACHMENTS: MessageAttachment[] = [];
@@ -146,6 +147,7 @@ export function ChatMessage({
 	clockData,
 	emailDraft,
 	generatedFiles = EMPTY_GENERATED_FILES,
+	research,
 	isImported,
 	isStreaming,
 	reasoningEnabled = true,
@@ -300,6 +302,9 @@ export function ChatMessage({
 										turnStartTime={turnStartTime}
 									/>
 								)}
+							{research && isStreaming ? (
+								<ResearchActivity research={research} />
+							) : null}
 							{isUser && <MessageAttachments attachments={attachments} />}
 							{content ? (
 								<MessageContent content={content} isStreaming={isStreaming} />
@@ -325,6 +330,9 @@ export function ChatMessage({
 							)}
 							{!isUser && emailDraft && <EmailComposer draft={emailDraft} />}
 							{!isUser && <GeneratedFiles files={generatedFiles} />}
+							{research && !isStreaming ? (
+								<ResearchSources research={research} />
+							) : null}
 						</div>
 					)}
 				</div>

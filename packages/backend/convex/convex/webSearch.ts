@@ -12,6 +12,7 @@ import {
 	consumeAiUsageCredits,
 	readAiUsageCredits,
 } from "./lib/aiUsageCredits";
+import { requireServerSecret } from "./lib/serverSecret";
 
 function utcMonthStart(nowMs: number): number {
 	const date = new Date(nowMs);
@@ -42,8 +43,10 @@ export const getCached = query({
 	},
 });
 
+// Everyone's searches read this cache, so only the web server may write to it.
 export const store = mutation({
 	args: {
+		secret: v.string(),
 		queryKey: v.string(),
 		query: v.string(),
 		contextText: v.string(),
@@ -52,6 +55,7 @@ export const store = mutation({
 		ttlMs: v.optional(v.number()),
 	},
 	handler: async (ctx, args) => {
+		requireServerSecret(args.secret);
 		const now = Date.now();
 		const existing = await ctx.db
 			.query("webSearchCache")

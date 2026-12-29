@@ -5,7 +5,7 @@ import { v } from "convex/values";
 import { api } from "./_generated/api";
 import { action } from "./_generated/server";
 
-const FIRECRAWL_API_BASE = "https://api.firecrawl.dev/v1";
+const FIRECRAWL_API_BASE = "https://api.firecrawl.dev/v2";
 const FIRECRAWL_WAIT_FOR_MS = 5000;
 const SCRAPE_MAX_RETRIES = 3;
 const SCRAPE_RETRY_DELAY_MS = 3000;

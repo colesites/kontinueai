@@ -19,11 +19,7 @@ import {
 } from "ai";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { z } from "zod";
-import {
-	isCodeSandboxConfigured,
-	runPythonForFiles,
-	SANDBOX_OUTPUT_DIR,
-} from "./code-sandbox";
+import { runPythonForFiles, SANDBOX_OUTPUT_DIR } from "./code-sandbox";
 import { type ConnectorTokens, userConnectorTokens } from "./connector-tokens";
 import { makeGoogleSheetsTool } from "./google-sheets-tool";
 import {
@@ -33,6 +29,7 @@ import {
 } from "./microsoft-tools";
 import { modelSupportsTools } from "./model-utils";
 import { toOpenAIImageSize } from "./request-utils";
+import { searchToolName } from "./stream-runtime";
 import type { AiGatewayModel, OpenAIImageSize } from "./types";
 
 const TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const;
@@ -1870,18 +1867,19 @@ function makeVercelTool(tokens: ConnectorTokens) {
 
 /**
  * Build the todoist tool. Available when the user has connected Todoist.
- * Creates, lists and completes tasks via the Todoist REST v2 API on the user's
+ * Creates, lists and completes tasks via the Todoist API v1 on the user's
  * behalf. Todoist access tokens do not expire, so no refresh logic is needed.
  */
 function makeTodoistTool(tokens: ConnectorTokens) {
-	// Todoist REST priority is inverted from the label: 4 = highest, 1 = normal.
+	// Todoist priority is inverted from the label: 4 = highest, 1 = normal.
 	const PRIORITY_MAP: Record<string, number> = {
 		low: 1,
 		medium: 2,
 		high: 3,
 		urgent: 4,
 	};
-	const BASE = "https://api.todoist.com/rest/v2";
+	const BASE = "https://api.todoist.com/api/v1";
+	const taskUrl = (id: string) => `https://app.todoist.com/app/task/${id}`;
 	return tool({
 		description: [
 			"Read AND modify the user's connected Todoist account.",
@@ -1989,47 +1987,51 @@ function makeTodoistTool(tokens: ConnectorTokens) {
 				});
 
 				if (action === "list_projects") {
-					const res = await fetch(`${BASE}/projects`, { headers });
+					const res = await fetch(`${BASE}/projects?limit=200`, { headers });
 					if (!res.ok) return apiError(res);
-					const projects = (await res.json()) as Array<{
-						id: string;
-						name: string;
-						is_inbox_project?: boolean;
-						url?: string;
-					}>;
+					const { results: projects } = (await res.json()) as {
+						results: Array<{
+							id: string;
+							name: string;
+							inbox_project?: boolean;
+						}>;
+					};
 					return {
 						connected: true,
 						projects: projects.map((p) => ({
 							id: p.id,
 							name: p.name,
-							isInbox: p.is_inbox_project ?? false,
-							url: p.url,
+							isInbox: p.inbox_project ?? false,
 						})),
 					};
 				}
 
 				if (action === "list_tasks") {
-					const url = new URL(`${BASE}/tasks`);
+					// Filters have their own address, which also takes a project.
+					const url = new URL(`${BASE}/tasks${filter ? "/filter" : ""}`);
+					url.searchParams.set("limit", "200");
 					if (projectId) url.searchParams.set("project_id", projectId);
-					if (filter) url.searchParams.set("filter", filter);
+					if (filter) url.searchParams.set("query", filter);
 					const res = await fetch(url, { headers });
 					if (!res.ok) return apiError(res);
-					const tasks = (await res.json()) as Array<{
-						id: string;
-						content: string;
-						priority?: number;
-						project_id?: string;
-						url?: string;
-						due?: { datetime?: string; date?: string; string?: string };
-					}>;
+					const { results: tasks, next_cursor } = (await res.json()) as {
+						results: Array<{
+							id: string;
+							content: string;
+							project_id?: string;
+							due?: { date?: string; string?: string } | null;
+						}>;
+						next_cursor?: string | null;
+					};
 					return {
 						connected: true,
+						more: Boolean(next_cursor),
 						tasks: tasks.map((t) => ({
 							id: t.id,
 							content: t.content,
-							due: t.due?.datetime ?? t.due?.date ?? t.due?.string,
+							due: t.due?.date ?? t.due?.string,
 							projectId: t.project_id,
-							url: t.url,
+							url: taskUrl(t.id),
 						})),
 					};
 				}
@@ -2053,8 +2055,13 @@ function makeTodoistTool(tokens: ConnectorTokens) {
 						body: JSON.stringify(body),
 					});
 					if (!res.ok) return apiError(res);
-					const task = (await res.json()) as { id: string; url?: string };
-					return { connected: true, created: true, id: task.id, url: task.url };
+					const task = (await res.json()) as { id: string };
+					return {
+						connected: true,
+						created: true,
+						id: task.id,
+						url: taskUrl(task.id),
+					};
 				}
 
 				if (action === "update_task") {
@@ -2888,7 +2895,8 @@ export function buildToolsAndPrompt(options: {
 	// K-AI user whose plan has no image generations: explain instead of
 	// improvising (no web search, no "try another site").
 	kaiImagePlanRequired?: boolean;
-	openRouterKey?: string | null;
+	// Web research tools (Exa). Without them, search uses the gateway's.
+	researchTools?: ToolSet | null;
 }): ToolsConfigResult {
 	const {
 		requestedModel,
@@ -2913,7 +2921,7 @@ export function buildToolsAndPrompt(options: {
 		agentId,
 		enableKaiImageGeneration = false,
 		kaiImagePlanRequired = false,
-		openRouterKey,
+		researchTools = null,
 	} = options;
 
 	// "auto" and "forced" both attach the tool; they differ only in how firmly the
@@ -2979,11 +2987,14 @@ export function buildToolsAndPrompt(options: {
 
 	if (webSearchMode === "forced" && !hasWebSearch) {
 		console.warn(
-			`[chat-debug] model metadata does not report web-search capability for ${modelId}; attaching perplexity_search tool optimistically`,
+			`[chat-debug] model metadata does not report web-search capability for ${modelId}; attaching a search tool anyway`,
 		);
 	}
 
-	if (shouldAttachWebSearchTool) {
+	const researchToolNames = Object.keys(researchTools ?? {});
+	if (shouldAttachWebSearchTool && researchTools?.web_search) {
+		Object.assign(tools, researchTools);
+	} else if (shouldAttachWebSearchTool) {
 		// `gateway.tools.perplexitySearch` is typed against @ai-sdk/gateway's own
 		// copy of the AI SDK Tool type, which doesn't line up with `ai`'s ToolSet
 		// (missing internal schema symbol). Cast through unknown to bridge the two
@@ -3035,6 +3046,7 @@ export function buildToolsAndPrompt(options: {
 		shouldAttachWebSearchTool,
 		limitReached: webSearchLimitReached,
 		intentLikely: webSearchIntentLikely,
+		researchTools: tools.web_search ? researchToolNames : [],
 	});
 	const responseBudgetContext = buildResponseBudgetContext({ maxOutputTokens });
 	const imageGenContext =
@@ -3163,7 +3175,7 @@ export function buildToolsAndPrompt(options: {
 	const forceWebSearchTool =
 		webSearchMode === "forced" &&
 		shouldAttachWebSearchTool &&
-		!!tools.perplexity_search &&
+		!!searchToolName(tools) &&
 		isLikelyWebSearchRequest(lastUserContent);
 
 	return {
