@@ -40,9 +40,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.systems == 'all' && '["macos","windows","linux"]' || format('["{0}"]', inputs.systems)) }}
+        system: ${{ fromJSON(inputs.systems == 'all' && '["mac-silicon","mac-intel","windows","linux"]' || inputs.systems == 'macos' && '["mac-silicon","mac-intel"]' || format('["{0}"]', inputs.systems)) }}
     # The oldest Ubuntu there is, so the app starts on older systems too.
-    runs-on: ${{ matrix.system == 'macos' && 'macos-latest' || matrix.system == 'windows' && 'windows-latest' || 'ubuntu-22.04' }}
+    runs-on: ${{ startsWith(matrix.system, 'mac') && 'macos-latest' || matrix.system == 'windows' && 'windows-latest' || 'ubuntu-22.04' }}
     timeout-minutes: 120
     defaults:
       run:
@@ -68,13 +68,22 @@ jobs:
         if: matrix.system == 'linux'
         run: sudo apt-get update && sudo apt-get install -y $(cat package/linux-libraries.txt) rpm
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - if: matrix.system == 'macos'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - if: matrix.system == 'mac-intel'
+        run: rustup target add x86_64-apple-darwin
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop-native -> target
-          key: release
-      - run: command -v cargo-packager || cargo install cargo-packager --version 0.11.8 --locked
+          key: release-${{ matrix.system }}
+          # A second try after a failure doesn't start from nothing.
+          cache-on-failure: true
+      # Before the long part: a key that doesn't fit would only show at its end.
+      - name: The signing key fits
+        run: cargo run --release --locked --quiet -p kontinue-sign -- --check
+        env:
+          KONTINUE_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          KONTINUE_SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - if: ${{ !startsWith(matrix.system, 'mac') }}
+        run: command -v cargo-packager || cargo install cargo-packager --version 0.11.8 --locked
       - name: Build the installers
         env:
           KONTINUE_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -85,7 +94,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: package/build.sh
+        run: package/build.sh ${{ matrix.system == 'mac-silicon' && 'aarch64' || matrix.system == 'mac-intel' && 'x86_64' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: kontinue-${{ matrix.system }}

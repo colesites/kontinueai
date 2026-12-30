@@ -12,7 +12,7 @@ use serde_json::Value;
 
 const LIST: &str = "https://github.com/colesites/kontinueai/releases/latest/download/latest.json";
 /// The public half of the key releases are signed with.
-const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCM0I0OEU3Q0RCRDEzNkYKUldSdkU3M041MGc3cTFFYVBZWlp6NlNlVUE3bDdZQ3EzLzZ4U05GazJBaUtzSUxDbmdGY21Ga3UK";
+const KEY: &str = include_str!("../package/update-key.pub");
 /// Far more than the app is; anything larger isn't it.
 const MOST: u64 = 600_000_000;
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -73,7 +73,7 @@ pub async fn look() -> State {
 
 /// Whether it is ours: signed with our key, and whole.
 fn ours(bytes: &[u8], signature: &str, key: &str) -> Result<()> {
-    let open = |text: &str| -> Result<String> { Ok(String::from_utf8(base64::engine::general_purpose::STANDARD.decode(text)?)?) };
+    let open = |text: &str| -> Result<String> { Ok(String::from_utf8(base64::engine::general_purpose::STANDARD.decode(text.trim())?)?) };
     let key = minisign_verify::PublicKey::decode(&open(key)?)?;
     let signature = minisign_verify::Signature::decode(&open(signature)?)?;
     key.verify(bytes, &signature, true).context("The download isn't signed by Kontinue, so it wasn't used.")
