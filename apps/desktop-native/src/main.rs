@@ -125,8 +125,10 @@ fn main() -> Result<()> {
     }
     reached("system ready");
     let window = ui::MainWindow::new()?;
+    // Once the app has started: that is when macOS gives a program outside a
+    // bundle its place in the Dock, with a plain picture.
     #[cfg(target_os = "macos")]
-    dock_icon();
+    slint::invoke_from_event_loop(dock_icon)?;
     reached("window made");
     let connect: core::Connect = {
         let (url, clerk) = (config.convex_url.clone(), clerk.clone());
@@ -295,4 +297,21 @@ fn dock_icon() {
     let Some(icon) = objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &picture) else { return };
     // SAFETY: on the main thread, with a picture that is there.
     unsafe { objc2_app_kit::NSApplication::sharedApplication(here).setApplicationIconImage(Some(&icon)) };
+}
+
+#[cfg(all(test, windows))]
+mod icon {
+    use windows::{Win32::System::LibraryLoader::{FindResourceW, LoadResource, LockResource, SizeofResource}, core::PCWSTR};
+
+    /// Without them, shortcuts show an empty window and Task Manager the file's name.
+    #[test]
+    fn the_program_carries_our_icon_and_name() {
+        // Number 1 among the icons (kind 14) and versions (kind 16), in the program that runs this.
+        let [icon, version] = [14, 16].map(|kind: usize| unsafe { FindResourceW(None, PCWSTR(1 as _), PCWSTR(kind as _)) });
+        assert!(!icon.is_invalid() && !version.is_invalid());
+        // SAFETY: it stays in memory as long as the program runs, and is that long.
+        let bytes = unsafe { std::slice::from_raw_parts(LockResource(LoadResource(None, version).unwrap()) as *const u8, SizeofResource(None, version) as usize) };
+        let words: Vec<u16> = bytes.chunks_exact(2).map(|two| u16::from_le_bytes([two[0], two[1]])).collect();
+        assert!(String::from_utf16_lossy(&words).contains("FileDescription\0\0Kontinue AI"));
+    }
 }
