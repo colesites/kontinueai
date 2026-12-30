@@ -1,0 +1,263 @@
+// The model picker of Workspaces. The rail says whose models you see
+// (Kontinue's own, or an agent on this computer), the list picks one, and the
+// strip below sets how hard it thinks and how much it keeps in mind.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { App, Over, Page } from "state.slint";
+import { Work, PickRow } from "workstate.slint";
+import { Icon, IconButton, Logo, Button, Field, Segmented, Press, Card } from "parts.slint";
+import { Tip } from "tip.slint";
+
+component Rail inherits Rectangle {
+    in property <image> icon;
+    in property <string> logo;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.round;
+    background: on ? Theme.selected : (touch.has-hover ? Theme.hover : transparent);
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    if root.logo != "": Logo { provider: root.logo; size: 17px; }
+    if root.logo == "": Icon { source: root.icon; size: 15px; tint: root.on || touch.has-hover ? Theme.text : Theme.muted; }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        changed has-hover => { if (self.has-hover) { Tip.over(root.label, "", root.absolute-position, root.width, root.height, 2); } else { Tip.out(root.label, root.absolute-position); } }
+    }
+}
+
+component Line {
+    in property <PickRow> one;
+    in property <bool> active;
+    callback over();
+    callback picked();
+    height: one.heading != "" ? 28px : 32px;
+    if one.heading != "": Text { x: 10px; height: 100%; text: one.heading; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+    if one.heading == "": Rectangle {
+        accessible-role: list-item;
+        accessible-label: one.name + (one.note != "" ? ", " + one.note : "");
+        accessible-description: one.about;
+        accessible-item-selected: one.chosen;
+        accessible-enabled: !one.off;
+        accessible-action-default => { root.picked(); }
+        border-radius: Theme.round;
+        background: root.active ? Theme.hover : transparent;
+        touch := TouchArea {
+            clicked => { root.picked(); }
+            moved => { root.over(); }
+            changed has-hover => { if (self.has-hover) { root.over(); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 10px;
+                if one.logo != "": VerticalLayout { alignment: center; Logo { provider: one.logo; size: 14px; opacity: one.locked ? 0.5 : 1; } }
+                HorizontalLayout {
+                    spacing: 8px;
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    Text { text: one.name; color: one.off ? Theme.faint : one.locked ? Theme.muted : Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; max-width: 230px; }
+                    if one.chosen: VerticalLayout { alignment: center; Icon { source: Icons.check; size: 13px; } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 20px;
+                        icon-size: 12px;
+                        icon: Icons.star;
+                        tint: one.starred ? Theme.text : Theme.faint;
+                        opacity: one.starred || touch.has-hover || self.hover ? 1 : 0;
+                        label: one.starred ? "Remove the star" : "Star";
+                        clicked => { Work.star(one.id); }
+                    }
+                }
+                if one.note != "": HorizontalLayout {
+                    spacing: 4px;
+                    if one.locked: VerticalLayout { alignment: center; Icon { source: Icons.locked; size: 10px; tint: Theme.faint; } }
+                    Text { text: one.note; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                }
+                Text { min-width: 24px; text: one.keys; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; horizontal-alignment: right; }
+            }
+        }
+    }
+}
+
+/// One of a few to choose from, with a tick on the one that is on.
+component Option inherits Press {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> on;
+    label: root.text;
+    checkable: true;
+    checked: root.on;
+    height: 28px;
+    around: Theme.medium;
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 9px; spacing: 8px;
+            if root.icon.width > 0: VerticalLayout { alignment: center; Icon { source: root.icon; size: 13px; tint: root.on || root.hover ? Theme.text : Theme.muted; } }
+            Text { text: root.text; color: root.on || root.hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+            if root.on: VerticalLayout { alignment: center; Icon { source: Icons.check; size: 13px; tint: Theme.text; } }
+        }
+    }
+}
+
+component Head inherits Text { x: 0; height: 26px; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+
+/// How much of a thread it keeps in mind, side by side.
+component Sizes inherits Rectangle {
+    height: 30px;
+    border-radius: Theme.medium;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 1px;
+        for size[at] in Work.windows: one := Press {
+            label: size == "All" ? "Everything" : size + " tokens";
+            tip: size == "All" ? "Everything it can" : "";
+            horizontal-stretch: 1;
+            around: Theme.small;
+            checkable: true;
+            checked: Work.window == at;
+            clicked => { Work.set-window(at); }
+            Rectangle {
+                border-radius: Theme.small;
+                background: Work.window == at ? Theme.selected : one.hover ? Theme.hover : transparent;
+                Text { width: 100%; height: 100%; text: size; color: Work.window == at || one.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-alignment: center; }
+            }
+        }
+    }
+}
+
+/// How the chosen model works: how hard it thinks, how much it keeps in mind.
+component Ways inherits VerticalLayout {
+    padding: 6px;
+    alignment: start;
+    HorizontalLayout { padding-left: 10px; Head { text: "Reasoning"; } }
+    for level[at] in Work.levels: Option { text: level; on: !Work.ultra && Work.level == at; clicked => { Work.set-level(at); } }
+    if Work.levels.length == 0: HorizontalLayout { padding-left: 10px; padding-right: 10px; padding-bottom: 6px; Text { text: Work.level-note; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; horizontal-stretch: 1; min-width: 0px; } }
+    if Work.can-ultra: Option { text: "Ultra"; icon: Icons.steps; on: Work.ultra; tip: "Plans, splits the work across agents and checks it. Uses many times the tokens."; clicked => { Work.set-ultra(!Work.ultra); } }
+    if Work.can-fast: HorizontalLayout { padding-left: 10px; padding-top: 4px; Head { text: "Speed"; } }
+    if Work.can-fast: Option { text: "Fast"; icon: Icons.bolt; on: Work.fast; tip: "About twice as fast, for about twice the usage"; clicked => { Work.set-fast(!Work.fast); } }
+    if Work.windows.length > 1 || Work.window-note != "": HorizontalLayout { padding-left: 10px; padding-top: 4px; Head { text: "Remembers up to"; } }
+    if Work.windows.length > 1: HorizontalLayout { padding: 4px; padding-top: 2px; Sizes { } }
+    if Work.windows.length <= 1 && Work.window-note != "": HorizontalLayout { padding-left: 10px; Text { height: 28px; text: Work.window-note; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; } }
+}
+
+export component WorkPicker inherits Rectangle {
+    property <int> active: -1;
+    /// A bot keeps only which model it is.
+    property <bool> tunes: Work.level-name != "" || Work.level-note != "";
+    property <length> tall: 426px;
+    property <length> above: App.over-y - tall - 8px;
+    /// In a dialog it opens below its button when there is room.
+    property <bool> below: (Work.menu-for == "bot" || Work.menu-for.starts-with("set:")) && App.over-y + 36px + tall <= root.height - 6px;
+    /// A click leaves it open, to set how hard the model thinks. The one that is on closes it.
+    function choose(at: int, stays: bool) {
+        if (at < 0 || at >= Work.picks.length || Work.picks[at].heading != "" || Work.picks[at].off) { return; }
+        if (!stays || !root.tunes || Work.picks[at].chosen || Work.picks[at].locked) { App.over = Over.none; }
+        Work.pick-model(Work.picks[at].id);
+    }
+    function step(by: int) {
+        if (root.active + by >= 0 && root.active + by < Work.picks.length) {
+            root.active += by;
+            if (Work.picks[root.active].heading != "" && root.active + by >= 0 && root.active + by < Work.picks.length) { root.active += by; }
+        }
+    }
+    init => { Work.show-models("", ""); words.take-keyboard(); }
+    TouchArea { clicked => { App.over = Over.none; } }
+    Card {
+        x: clamp(App.over-x - self.width, 6px, root.width - self.width - 6px);
+        y: !root.below && root.above >= 6px ? root.above : max(6px, min(App.over-y + 36px, root.height - self.height - 6px));
+        width: root.tunes ? 588px : 404px;
+        height: root.tall;
+        border-radius: 18px;
+        clip: true;
+        TouchArea { }
+        VerticalLayout {
+            padding: 1px;
+            HorizontalLayout {
+                height: 40px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+                VerticalLayout { alignment: center; Icon { source: Icons.search; size: 14px; } }
+                words := Field {
+                    bare: true;
+                    tall: 40px;
+                    placeholder: "Search all models and agents";
+                    edited(text) => { Work.show-models(Work.shelf, text); root.active = Work.picks.length > 1 && Work.picks[0].heading != "" ? 1 : 0; }
+                    escaped => { App.over = Over.none; }
+                    down => { root.step(1); }
+                    up => { root.step(-1); }
+                    accepted => { root.choose(root.active, false); }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.edge; }
+            HorizontalLayout {
+                height: 383px;
+                VerticalLayout {
+                    width: 48px;
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: list.preferred-height;
+                        mouse-drag-pan-enabled: false;
+                        list := VerticalLayout {
+                            padding: 8px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 4px;
+                            alignment: start;
+                            Rail { icon: Icons.star; label: "Starred"; on: !Work.pick-search && Work.shelf == "*"; clicked => { words.text = ""; Work.show-models("*", ""); } }
+                            Rectangle { height: 1px; Rectangle { width: 24px; background: Theme.edge; } }
+                            for one in Work.shelves: Rail { logo: one.logo; label: one.name; on: !Work.pick-search && Work.shelf == one.id; clicked => { words.text = ""; Work.show-models(one.id, ""); } }
+                        }
+                    }
+                    HorizontalLayout { height: 44px; padding: 8px; padding-top: 6px; padding-bottom: 6px; Rail { icon: Icons.add; label: "Add or manage agents"; clicked => { App.over = Over.none; App.section = "providers"; App.page = Page.settings; } } }
+                }
+                Rectangle { width: 1px; background: Theme.edge; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 6px;
+                    if Work.trouble != "": HorizontalLayout {
+                        min-height: 32px;
+                        padding-left: 10px;
+                        padding-right: 4px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 8px;
+                        Text { text: Work.trouble; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; min-width: 0px; }
+                        VerticalLayout { alignment: center; Button { tall: 24px; text: Work.trouble-action; clicked => { Work.mend-agent(); } } }
+                    }
+                    if Work.picks.length > 0: ListView {
+                        vertical-stretch: 1;
+                        for pick[at] in Work.picks: Line { width: parent.visible-width; one: pick; active: root.active == at; over => { root.active = at; } picked => { root.choose(at, true); } }
+                    }
+                    if Work.picks.length == 0: VerticalLayout {
+                        vertical-stretch: 1;
+                        alignment: start;
+                        padding: 10px;
+                        Text { text: Work.pick-search ? "No models match." : Work.shelf == "*" ? "Star a model to keep it here." : "No models here yet."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+                    }
+                    if Work.older > 0: age := TouchArea {
+                        height: 28px;
+                        accessible-role: button;
+                        accessible-label: age-text.text;
+                        accessible-action-default => { self.clicked(); }
+                        clicked => { Work.all-ages = !Work.all-ages; Work.show-models(Work.shelf, ""); }
+                        age-text := Text { x: 10px; height: 100%; text: Work.all-ages ? "Show less" : "Show " + Work.older + " older"; color: age.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                    }
+                }
+                if root.tunes: Rectangle { width: 1px; background: Theme.edge; }
+                if root.tunes: Flickable { width: 183px; mouse-drag-pan-enabled: false; content-height: ways.preferred-height; ways := Ways { width: 183px; } }
+            }
+        }
+    }
+}

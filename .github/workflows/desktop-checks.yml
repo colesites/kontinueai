@@ -1,0 +1,55 @@
+# Compiles the desktop app and runs its tests on all three systems. Uploads nothing.
+name: Desktop checks
+
+on:
+  pull_request:
+    paths:
+      - apps/desktop-native/**
+      - .github/workflows/desktop-checks.yml
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: apps/desktop-native
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $(cat package/linux-libraries.txt)
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-native -> target
+      - run: cargo test --locked
+      # Even when those fail, so that one run shows everything.
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p kontinue-engine
+
+  # Antigravity and Gemini CLI must start and answer. Catches Google shipping a
+  # build that hangs on one system, as the Intel Mac one did.
+  agents:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: node package/smoke-agents.mjs

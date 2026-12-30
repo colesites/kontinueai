@@ -1,0 +1,441 @@
+// Kontinue's colours, sizes and motion: the same values as globals.css in the
+// current desktop app.
+import { Palette } from "std-widgets.slint";
+
+/// What turns or pulses follows this beat and not every frame of the screen:
+/// each frame draws the whole window again. `src/ui/motion.rs` keeps the time,
+/// and only while something that moves is on screen.
+export global Motion {
+    in property <int> beat;
+    pure callback at(int) -> float;
+    /// Milliseconds.
+    public pure function now() -> float { return at(beat); }
+}
+
+export global Theme {
+    /// 0 follows the system, 1 is light, 2 is dark.
+    in-out property <int> mode;
+    out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
+    /// Settings, Appearance: 0 small, 1 default, 2 large.
+    in-out property <int> text-size: 1;
+    in-out property <bool> still;
+
+    out property <color> chrome: dark ? #000000 : #fafafa;
+    out property <color> pane: dark ? #000000 : #ffffff;
+    /// Line heights of the web app (1.5 and 1.625), counted from the system font's own.
+    out property <float> snug: 1.257;
+    out property <float> relaxed: 1.362;
+    out property <color> raised: dark ? #0e0e0e : #ffffff;
+    out property <color> card: dark ? #0b0b0b : #ffffff;
+    out property <color> popover: dark ? #111111 : #ffffff;
+    /// What floats over the words, with those blurred behind it.
+    out property <color> glass: dark ? #16161694 : #ffffffa8;
+    /// Menus and dialogs: the same, with a little more of their own colour to read on.
+    out property <color> pane-glass: dark ? #131313b0 : #ffffffc4;
+    out property <color> tip: dark ? #1c1c1c : #ffffff;
+    out property <color> stop: dark ? #e5484d : #d13438;
+    out property <color> bubble: dark ? #1a1a1a : #f0f0f0;
+    out property <color> code: dark ? #121213 : #f7f7f8;
+    out property <color> hover: dark ? #ffffff0f : #0000000b;
+    out property <color> code-text: dark ? #e6e6ea : #1f1f23;
+    out property <color> selected: dark ? #ffffff1b : #00000013;
+    out property <color> edge: dark ? #ffffff18 : #00000017;
+    out property <color> edge-strong: dark ? #ffffff24 : #00000026;
+    out property <color> edge-focus: dark ? #f2f2f257 : #17171757;
+    out property <color> scrim: dark ? #0000008f : #14141852;
+    out property <color> faint: dark ? #7d7d7d : #737373;
+    out property <color> muted: dark ? #9c9c9c : #5c5c5c;
+    out property <color> text: dark ? #f2f2f2 : #171717;
+    out property <color> primary: dark ? #f2f2f2 : #171717;
+    out property <color> on-primary: dark ? #0a0a0a : #ffffff;
+    out property <color> link: dark ? #7ab8ff : #0b5fbd;
+    out property <color> live: dark ? #62aeff : #0b6bd3;
+    out property <color> ring: dark ? #62aeff : #4a90e2;
+    out property <color> danger: dark ? #ff6b63 : #c92a22;
+    out property <color> warning: dark ? #f7994a : #b4540a;
+    out property <color> caution: dark ? #f2b84b : #96610a;
+    out property <color> success: dark ? #2fc78c : #0a7f55;
+    out property <color> selection: dark ? #3a73b0 : #b5d3f6;
+    out property <color> shadow: dark ? #000000d0 : #0000003a;
+
+    out property <length> caption: 11px;
+    out property <length> label: 12px;
+    out property <length> body: 13px;
+    out property <length> lead: 14px;
+    out property <length> small: 8px;
+    out property <length> medium: 10px;
+    out property <length> round: 10px;
+    out property <length> large: 14px;
+    out property <duration> quick: still ? 0ms : 90ms;
+    out property <duration> slow: still ? 0ms : 220ms;
+    in property <string> mono: "Menlo";
+    /// The system font spaced for reading, and the same with a message's line height (src/fonts.rs).
+    in property <string> sans;
+    /// The same letters on lines 1.5 apart, for fields of several lines.
+    in property <string> loose;
+    in property <string> reading;
+    /// For titles of 22px and more.
+    in property <string> title;
+    /// The traffic lights sit on our own background.
+    in property <bool> overlay;
+}
+
+export global Icons {
+    out property <image> workspaces: @image-url("../assets/icons/layers.svg");
+    out property <image> chat: @image-url("../assets/icons/message-circle.svg");
+    out property <image> task-add: @image-url("../assets/icons/task-add.svg");
+    out property <image> tasks: @image-url("../assets/icons/list-todo.svg");
+    out property <image> settings: @image-url("../assets/icons/settings.svg");
+    out property <image> new: @image-url("../assets/icons/square-pen.svg");
+    out property <image> search: @image-url("../assets/icons/search.svg");
+    out property <image> sidebar: @image-url("../assets/icons/panel-left.svg");
+    out property <image> unlocked: @image-url("../assets/icons/lock-open.svg");
+    out property <image> puzzle: @image-url("../assets/icons/puzzle.svg");
+    out property <image> hard-drive: @image-url("../assets/icons/hard-drive.svg");
+    out property <image> megaphone: @image-url("../assets/icons/megaphone.svg");
+    out property <image> calendar-check: @image-url("../assets/icons/calendar-check.svg");
+    out property <image> monitor: @image-url("../assets/icons/monitor.svg");
+    out property <image> back: @image-url("../assets/icons/arrow-left.svg");
+    out property <image> forward: @image-url("../assets/icons/arrow-right.svg");
+    out property <image> import: @image-url("../assets/icons/arrow-down-to-line.svg");
+    /// The app itself.
+    out property <image> all-read: @image-url("../assets/icons/check-check.svg");
+    out property <image> app: @image-url("../assets/icon.png");
+    out property <image> restart: @image-url("../assets/icons/rotate-cw.svg");
+    out property <image> about: @image-url("../assets/icons/info.svg");
+    out property <image> send: @image-url("../assets/icons/arrow-up.svg");
+    out property <image> stop: @image-url("../assets/icons/square.svg");
+    out property <image> add: @image-url("../assets/icons/plus.svg");
+    out property <image> think: @image-url("../assets/icons/brain.svg");
+    out property <image> web: @image-url("../assets/icons/globe.svg");
+    out property <image> copy: @image-url("../assets/icons/copy.svg");
+    out property <image> again: @image-url("../assets/icons/refresh-cw.svg");
+    out property <image> rename: @image-url("../assets/icons/pencil.svg");
+    out property <image> edit: @image-url("../assets/icons/pencil-line.svg");
+    out property <image> rewind: @image-url("../assets/icons/undo-2.svg");
+    out property <image> fork: @image-url("../assets/icons/git-fork.svg");
+    out property <image> worktree: @image-url("../assets/icons/split.svg");
+    out property <image> snooze: @image-url("../assets/icons/alarm-clock.svg");
+    out property <image> dashed: @image-url("../assets/icons/circle-dashed.svg");
+    out property <image> agents: @image-url("../assets/icons/users.svg");
+    out property <image> to-end: @image-url("../assets/icons/arrow-down.svg");
+    out property <image> share: @image-url("../assets/icons/share.svg");
+    out property <image> share-chat: @image-url("../assets/icons/share-2.svg");
+    out property <image> pin: @image-url("../assets/icons/pin.svg");
+    out property <image> unpin: @image-url("../assets/icons/pin-off.svg");
+    out property <image> delete: @image-url("../assets/icons/trash-2.svg");
+    out property <image> down: @image-url("../assets/icons/chevron-down.svg");
+    out property <image> right: @image-url("../assets/icons/chevron-right.svg");
+    out property <image> check: @image-url("../assets/icons/check.svg");
+    out property <image> left: @image-url("../assets/icons/chevron-left.svg");
+    out property <image> repository: @image-url("../assets/icons/folder-git-2.svg");
+    out property <image> board: @image-url("../assets/icons/columns-3.svg");
+    out property <image> calendar: @image-url("../assets/icons/calendar-days.svg");
+    out property <image> bell-off: @image-url("../assets/icons/bell-off.svg");
+    out property <image> close: @image-url("../assets/icons/x.svg");
+    out property <image> locked: @image-url("../assets/icons/lock.svg");
+    out property <image> latest: @image-url("../assets/icons/arrow-down.svg");
+    out property <image> leave: @image-url("../assets/icons/log-out.svg");
+    out property <image> attach: @image-url("../assets/icons/paperclip.svg");
+    out property <image> picture: @image-url("../assets/icons/image.svg");
+    out property <image> file: @image-url("../assets/icons/file-text.svg");
+    out property <image> research: @image-url("../assets/icons/telescope.svg");
+    out property <image> archive: @image-url("../assets/icons/archive.svg");
+    out property <image> more: @image-url("../assets/icons/ellipsis.svg");
+    out property <image> star: @image-url("../assets/icons/star.svg");
+    out property <image> all: @image-url("../assets/icons/layout-grid.svg");
+    out property <image> folder: @image-url("../assets/icons/folder.svg");
+    out property <image> folder-open: @image-url("../assets/icons/folder-open.svg");
+    out property <image> folder-new: @image-url("../assets/icons/folder-plus.svg");
+    out property <image> link: @image-url("../assets/icons/link-2.svg");
+    out property <image> asked: @image-url("../assets/icons/message-circle-question-mark.svg");
+    out property <image> open-thread: @image-url("../assets/icons/arrow-up-right.svg");
+    out property <image> outside: @image-url("../assets/icons/external-link.svg");
+    out property <image> away: @image-url("../assets/icons/arrow-up-right.svg");
+    out property <image> person: @image-url("../assets/icons/circle-user.svg");
+    out property <image> account: @image-url("../assets/icons/user-round.svg");
+    out property <image> usage: @image-url("../assets/icons/gauge.svg");
+    out property <image> keyboard: @image-url("../assets/icons/keyboard.svg");
+    out property <image> help: @image-url("../assets/icons/circle-question-mark.svg");
+    out property <image> news: @image-url("../assets/icons/scroll-text.svg");
+    out property <image> feedback: @image-url("../assets/icons/message-square-text.svg");
+    out property <image> thread: @image-url("../assets/icons/message-square.svg");
+    out property <image> system: @image-url("../assets/icons/laptop.svg");
+    out property <image> sun: @image-url("../assets/icons/sun.svg");
+    out property <image> moon: @image-url("../assets/icons/moon.svg");
+    out property <image> home: @image-url("../assets/icons/house.svg");
+    out property <image> personal: @image-url("../assets/icons/message-square-text.svg");
+    out property <image> looks: @image-url("../assets/icons/palette.svg");
+    out property <image> command: @image-url("../assets/icons/command.svg");
+    out property <image> due: @image-url("../assets/icons/calendar-clock.svg");
+    out property <image> flag: @image-url("../assets/icons/flag.svg");
+    out property <image> bell: @image-url("../assets/icons/bell.svg");
+    out property <image> repeat: @image-url("../assets/icons/repeat.svg");
+    out property <image> bot: @image-url("../assets/icons/bot.svg");
+    out property <image> stop-solid: @image-url("../assets/icons/stop-solid.svg");
+    out property <image> plugins: @image-url("../assets/icons/blocks.svg");
+    out property <image> design: @image-url("../assets/icons/pen-tool.svg");
+    out property <image> assistant: @image-url("../assets/icons/sunrise.svg");
+    out property <image> devices: @image-url("../assets/icons/monitor-smartphone.svg");
+    out property <image> arrange: @image-url("../assets/icons/list-filter.svg");
+    out property <image> fold-all: @image-url("../assets/icons/chevrons-down-up.svg");
+    out property <image> unfold-all: @image-url("../assets/icons/chevrons-up-down.svg");
+    out property <image> no-folder: @image-url("../assets/icons/folder-x.svg");
+    out property <image> split-right: @image-url("../assets/icons/square-split-horizontal.svg");
+    out property <image> split-down: @image-url("../assets/icons/square-split-vertical.svg");
+    out property <image> panel-bottom: @image-url("../assets/icons/panel-bottom.svg");
+    out property <image> panel-right: @image-url("../assets/icons/panel-right.svg");
+    out property <image> tree: @image-url("../assets/icons/folder-tree.svg");
+    out property <image> branch: @image-url("../assets/icons/git-branch.svg");
+    out property <image> review: @image-url("../assets/icons/scan-search.svg");
+    out property <image> pull: @image-url("../assets/icons/git-pull-request.svg");
+    out property <image> sliders: @image-url("../assets/icons/sliders-horizontal.svg");
+    out property <image> diff: @image-url("../assets/icons/file-diff.svg");
+    out property <image> plug: @image-url("../assets/icons/plug.svg");
+    out property <image> apps: @image-url("../assets/icons/plug-2.svg");
+    out property <image> steps: @image-url("../assets/icons/list-checks.svg");
+    out property <image> spinner: @image-url("../assets/icons/loader-circle.svg");
+    out property <image> speak: @image-url("../assets/icons/volume-2.svg");
+    out property <image> mic: @image-url("../assets/icons/mic.svg");
+    out property <image> awake: @image-url("../assets/icons/coffee.svg");
+    out property <image> activity: @image-url("../assets/icons/activity.svg");
+    out property <image> file-new: @image-url("../assets/icons/file-plus.svg");
+    out property <image> write: @image-url("../assets/icons/pen-line.svg");
+    out property <image> reload: @image-url("../assets/icons/rotate-cw.svg");
+    out property <image> comment: @image-url("../assets/icons/message-square-plus.svg");
+    out property <image> panel-bottom-close: @image-url("../assets/icons/panel-bottom-close.svg");
+    out property <image> terminal: @image-url("../assets/icons/square-terminal.svg");
+    out property <image> shell: @image-url("../assets/icons/terminal.svg");
+    out property <image> files: @image-url("../assets/icons/files.svg");
+    out property <image> wrench: @image-url("../assets/icons/wrench.svg");
+    out property <image> up: @image-url("../assets/icons/chevron-up.svg");
+    out property <image> play: @image-url("../assets/icons/play.svg");
+    out property <image> clock: @image-url("../assets/icons/clock.svg");
+    out property <image> history: @image-url("../assets/icons/history.svg");
+    out property <image> by-name: @image-url("../assets/icons/arrow-down-a-z.svg");
+    out property <image> move-to: @image-url("../assets/icons/folder-input.svg");
+    out property <image> warn: @image-url("../assets/icons/circle-alert.svg");
+    out property <image> failed: @image-url("../assets/icons/circle-x.svg");
+    out property <image> undo: @image-url("../assets/icons/undo.svg");
+    out property <image> minus: @image-url("../assets/icons/minus.svg");
+    out property <image> upload: @image-url("../assets/icons/cloud-upload.svg");
+    out property <image> hand: @image-url("../assets/icons/hand.svg");
+    out property <image> bug: @image-url("../assets/icons/bug.svg");
+    out property <image> shield: @image-url("../assets/icons/shield-check.svg");
+    out property <image> bolt: @image-url("../assets/icons/zap.svg");
+    out property <image> code: @image-url("../assets/icons/code-xml.svg");
+    out property <image> pilcrow: @image-url("../assets/icons/pilcrow.svg");
+    out property <image> stacked: @image-url("../assets/icons/rows-2.svg");
+    out property <image> columns: @image-url("../assets/icons/columns-2.svg");
+    out property <image> note: @image-url("../assets/icons/message-square-plus.svg");
+    out property <image> snippet: @image-url("../assets/icons/square-dashed-bottom-code.svg");
+    out property <image> good: @image-url("../assets/icons/circle-check.svg");
+    out property <image> adjust: @image-url("../assets/icons/settings-2.svg");
+    out property <image> eye: @image-url("../assets/icons/eye.svg");
+    out property <image> eye-off: @image-url("../assets/icons/eye-off.svg");
+    out property <image> skill: @image-url("../assets/icons/box.svg");
+    out property <image> slash: @image-url("../assets/icons/slash-command.svg");
+    out property <image> function: @image-url("../assets/icons/box.svg");
+    out property <image> shape: @image-url("../assets/icons/variable.svg");
+    out property <image> words: @image-url("../assets/icons/a-large-small.svg");
+    out property <image> warning: @image-url("../assets/icons/triangle-alert.svg");
+    out property <image> file-search: @image-url("../assets/icons/file-search.svg");
+    out property <image> snapshot: @image-url("../assets/icons/camera.svg");
+    out property <image> reset: @image-url("../assets/icons/rotate-ccw.svg");
+    out property <image> server: @image-url("../assets/icons/server.svg");
+    out property <image> merged: @image-url("../assets/icons/git-merge.svg");
+    out property <image> issue: @image-url("../assets/icons/circle-dot.svg");
+    out property <image> list: @image-url("../assets/icons/list.svg");
+    out property <image> pull-draft: @image-url("../assets/icons/git-pull-request-draft.svg");
+    out property <image> pull-closed: @image-url("../assets/icons/git-pull-request-closed.svg");
+    out property <image> pointer: @image-url("../assets/icons/mouse-pointer-2.svg");
+    out property <image> frame: @image-url("../assets/icons/frame.svg");
+    out property <image> letters: @image-url("../assets/icons/type.svg");
+    out property <image> phone: @image-url("../assets/icons/smartphone.svg");
+    out property <image> tablet: @image-url("../assets/icons/tablet.svg");
+    out property <image> align-start: @image-url("../assets/icons/align-horizontal-justify-start.svg");
+    out property <image> align-center: @image-url("../assets/icons/align-horizontal-justify-center.svg");
+    out property <image> align-end: @image-url("../assets/icons/align-horizontal-justify-end.svg");
+    out property <image> align-between: @image-url("../assets/icons/align-horizontal-space-between.svg");
+    out property <image> align-top: @image-url("../assets/icons/align-vertical-justify-start.svg");
+    out property <image> align-middle: @image-url("../assets/icons/align-vertical-justify-center.svg");
+    out property <image> align-bottom: @image-url("../assets/icons/align-vertical-justify-end.svg");
+    out property <image> align-apart: @image-url("../assets/icons/align-vertical-space-between.svg");
+    out property <image> stretch-across: @image-url("../assets/icons/stretch-horizontal.svg");
+    out property <image> stretch-down: @image-url("../assets/icons/stretch-vertical.svg");
+    out property <image> text-left: @image-url("../assets/icons/text-align-start.svg");
+    out property <image> text-middle: @image-url("../assets/icons/text-align-center.svg");
+    out property <image> text-right: @image-url("../assets/icons/text-align-end.svg");
+    out property <image> point-at: @image-url("../assets/icons/square-dashed-mouse-pointer.svg");
+    out property <image> fit: @image-url("../assets/icons/maximize.svg");
+    out property <image> expand: @image-url("../assets/icons/maximize-2.svg");
+    out property <image> shrink: @image-url("../assets/icons/minimize-2.svg");
+    out property <image> discord: @image-url("../assets/icons/brand-discord.svg");
+    out property <image> instagram: @image-url("../assets/icons/brand-instagram.svg");
+    out property <image> docs: @image-url("../assets/icons/book-open.svg");
+    out property <image> onboarding: @image-url("../assets/icons/graduation-cap.svg");
+    out property <image> compare: @image-url("../assets/icons/git-compare-arrows.svg");
+    out property <image> component: @image-url("../assets/icons/component.svg");
+    out property <image> grid: @image-url("../assets/icons/grid-2x2.svg");
+    out property <image> tokens: @image-url("../assets/icons/swatch-book.svg");
+    out property <image> corner: @image-url("../assets/icons/square-round-corner.svg");
+    out property <image> sees-through: @image-url("../assets/icons/blend.svg");
+    out property <image> redo: @image-url("../assets/icons/redo-2.svg");
+    out property <image> across: @image-url("../assets/icons/arrow-right.svg");
+    out property <image> square: @image-url("../assets/icons/square.svg");
+    out property <image> environment: @image-url("../assets/icons/environment.svg");
+    out property <image> reply: @image-url("../assets/icons/corner-up-left.svg");
+    out property <image> radar: @image-url("../assets/icons/radar.svg");
+    out property <image> heart-full: @image-url("../assets/icons/heart-full.svg");
+    out property <image> credits: @image-url("../assets/icons/coins.svg");
+    out property <image> film: @image-url("../assets/icons/film.svg");
+    out property <image> sound: @image-url("../assets/icons/volume-2.svg");
+    out property <image> sound-off: @image-url("../assets/icons/volume-x.svg");
+    out property <image> pause: @image-url("../assets/icons/pause.svg");
+    out property <image> heart: @image-url("../assets/icons/heart.svg");
+    out property <image> download: @image-url("../assets/icons/download.svg");
+    out property <image> package: @image-url("../assets/icons/package.svg");
+}
+
+/// Logos for connected third-party apps on Plugins and Assistant.
+export global ConnectorLogos {
+    pure public function of(provider: string, dark: bool) -> image {
+        provider == "github" ? (dark ? @image-url("../assets/connectors/GitHub_dark.svg") : @image-url("../assets/connectors/GitHub_light.svg")) :
+        provider == "gmail" ? @image-url("../assets/connectors/gmail.svg") :
+        provider == "google_calendar" ? @image-url("../assets/connectors/google-calendar.svg") :
+        provider == "google_drive" ? @image-url("../assets/connectors/google-drive.svg") :
+        provider == "notion" ? @image-url("../assets/connectors/notion.svg") :
+        provider == "vercel" ? (dark ? @image-url("../assets/connectors/Vercel_dark.svg") : @image-url("../assets/connectors/Vercel_light.svg")) :
+        provider == "todoist" ? @image-url("../assets/connectors/todoist.svg") :
+        @image-url("../assets/icons/plug.svg")
+    }
+}
+
+/// The mark of a lab or an agent, by its name. Marks the app doesn't bring are
+/// fetched; until then, or without one, a plain box stands there.
+export global Logos {
+    in property <int> known;
+    pure callback far(name: string, known: int) -> image;
+    /// The picture of a GitHub account; empty when it has none, or not yet.
+    pure callback maker(owner: string, known: int) -> image;
+    pure public function of(name: string) -> image {
+        name == "anthropic" || name == "claude" ? @image-url("../assets/logos/claude-ai.svg") :
+        name == "openai" || name == "chatgpt" ? @image-url("../assets/logos/openai.svg") :
+        name == "google" || name == "gemini" ? @image-url("../assets/logos/gemini.svg") :
+        name == "xai" || name == "grok" ? @image-url("../assets/logos/grok.svg") :
+        name == "deepseek" ? @image-url("../assets/logos/deepseek.svg") :
+        name == "minimax" ? @image-url("../assets/logos/minimax.svg") :
+        name == "alibaba" ? @image-url("../assets/logos/qwen.svg") :
+        name == "zai" ? @image-url("../assets/logos/zai.svg") :
+        name == "moonshotai" ? @image-url("../assets/logos/moonshotai.svg") :
+        name == "mistral" ? @image-url("../assets/logos/mistral.svg") :
+        name == "cursor" ? (Theme.dark ? @image-url("../assets/logos/cursor-dark.svg") : @image-url("../assets/logos/cursor-light.svg")) :
+        name == "github" ? (Theme.dark ? @image-url("../assets/connectors/GitHub_dark.svg") : @image-url("../assets/connectors/GitHub_light.svg")) :
+        name == "x" ? (Theme.dark ? @image-url("../assets/logos/x-dark.svg") : @image-url("../assets/logos/x-light.svg")) :
+        name == "antigravity" ? @image-url("../assets/logos/antigravity.svg") :
+        name == "perplexity" ? @image-url("../assets/logos/perplexity.svg") :
+        name == "" || name == "kontinue" ? @image-url("../assets/logos/kontinue.png") :
+        far(name, known).width > 0 ? far(name, known) : @image-url("../assets/icons/box.svg")
+    }
+}
+
+/// A bot's face, told apart by colour and eyes.
+export global Faces {
+    pure public function of(face: int) -> image {
+        mod(face, 8) == 1 ? @image-url("../assets/faces/1.svg") : mod(face, 8) == 2 ? @image-url("../assets/faces/2.svg") :
+        mod(face, 8) == 3 ? @image-url("../assets/faces/3.svg") : mod(face, 8) == 4 ? @image-url("../assets/faces/4.svg") :
+        mod(face, 8) == 5 ? @image-url("../assets/faces/5.svg") : mod(face, 8) == 6 ? @image-url("../assets/faces/6.svg") :
+        mod(face, 8) == 7 ? @image-url("../assets/faces/7.svg") : @image-url("../assets/faces/0.svg")
+    }
+}
+
+/// A file's icon by its kind, which Rust works out from its name.
+export global FileIcons {
+    pure public function of(kind: int) -> image {
+        kind == 1 ? @image-url("../assets/icons/file-code-2.svg") : kind == 2 ? @image-url("../assets/icons/braces.svg") :
+        kind == 3 ? @image-url("../assets/icons/file-text.svg") : kind == 4 ? @image-url("../assets/icons/file-image.svg") :
+        kind == 5 ? @image-url("../assets/icons/file-type-2.svg") : kind == 6 ? @image-url("../assets/icons/film.svg") :
+        kind == 7 ? @image-url("../assets/icons/music.svg") : kind == 8 ? @image-url("../assets/icons/terminal.svg") :
+        kind == 9 ? @image-url("../assets/icons/file-lock-2.svg") : @image-url("../assets/icons/file.svg")
+    }
+}
+
+/// Icons of the plugin catalogue, by their place in `GROUPS` (src/market.rs).
+export global PlugIcons {
+    pure public function of(at: int) -> image {
+        at == 0 ? @image-url("../assets/icons/code-xml.svg") : at == 1 ? @image-url("../assets/icons/briefcase.svg") : at == 2 ? @image-url("../assets/icons/pen-tool.svg") :
+        at == 3 ? @image-url("../assets/icons/database.svg") : at == 4 ? @image-url("../assets/icons/rocket.svg") : at == 5 ? @image-url("../assets/icons/activity.svg") :
+        at == 6 ? @image-url("../assets/icons/shield-check.svg") : at == 7 ? @image-url("../assets/icons/braces.svg") : at == 8 ? @image-url("../assets/icons/repeat.svg") :
+        at == 9 ? @image-url("../assets/icons/coins.svg") : at == 10 ? @image-url("../assets/icons/scale.svg") : at == 11 ? @image-url("../assets/icons/flask-conical.svg") :
+        at == 12 ? @image-url("../assets/icons/blocks.svg") : at == 20 ? @image-url("../assets/icons/compass.svg") : at == 21 ? @image-url("../assets/icons/store.svg") : @image-url("../assets/icons/layout-grid.svg")
+    }
+}
+
+/// Icons Rust picks for a menu, by their place in `ICONS` (src/ui/menus.rs).
+export global WorkIcons {
+    pure public function of(at: int) -> image {
+        at == 61 ? Icons.design :
+        at == 60 ? Icons.snapshot :
+        at == 0 ? Icons.new :
+        at == 1 ? Icons.rename :
+        at == 2 ? Icons.delete :
+        at == 3 ? Icons.folder :
+        at == 4 ? Icons.folder-new :
+        at == 5 ? Icons.branch :
+        at == 6 ? Icons.worktree :
+        at == 7 ? Icons.split-right :
+        at == 8 ? Icons.split-down :
+        at == 9 ? Icons.close :
+        at == 10 ? Icons.pin :
+        at == 11 ? Icons.unpin :
+        at == 12 ? Icons.archive :
+        at == 13 ? Icons.move-to :
+        at == 14 ? Icons.terminal :
+        at == 15 ? Icons.web :
+        at == 16 ? Icons.search :
+        at == 17 ? Icons.attach :
+        at == 18 ? Icons.locked :
+        at == 19 ? Icons.edit :
+        at == 20 ? Icons.bolt :
+        at == 21 ? Icons.steps :
+        at == 22 ? Icons.copy :
+        at == 23 ? Icons.play :
+        at == 24 ? Icons.add :
+        at == 25 ? Icons.system :
+        at == 26 ? Icons.clock :
+        at == 27 ? Icons.by-name :
+        at == 28 ? Icons.tree :
+        at == 29 ? Icons.history :
+        at == 30 ? Icons.send :
+        at == 31 ? Icons.check :
+        at == 32 ? Icons.upload :
+        at == 33 ? Icons.pull :
+        at == 34 ? Icons.picture :
+        at == 35 ? Icons.import :
+        at == 36 ? Icons.bot :
+        at == 37 ? Icons.settings :
+        at == 38 ? Icons.usage :
+        at == 39 ? Icons.stop-solid :
+        at == 40 ? Icons.outside :
+        at == 41 ? Icons.code :
+        at == 42 ? Icons.file-new :
+        at == 43 ? Icons.file-search :
+        at == 44 ? Icons.snapshot :
+        at == 45 ? Icons.slash :
+        at == 46 ? Icons.comment :
+        at == 47 ? Icons.plugins :
+        at == 48 ? Icons.right :
+        at == 49 ? Icons.chat :
+        at == 50 ? Icons.bell :
+        at == 51 ? Icons.tasks :
+        at == 52 ? Icons.due :
+        at == 53 ? Icons.reload :
+        at == 54 ? Icons.repository :
+        at == 55 ? Icons.flag :
+        at == 56 ? Icons.snooze :
+        at == 57 ? Icons.good :
+        at == 58 ? Icons.rewind :
+        at == 59 ? Icons.assistant :
+        Icons.more
+    }
+}

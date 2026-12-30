@@ -1,0 +1,681 @@
+// Plugins: a catalogue of packages of commands, skills and connectors, what you
+// have of them, and each of these on its own.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons, PlugIcons, ConnectorLogos } from "theme.slint";
+import { App, Over, Page } from "state.slint";
+import { Work } from "workstate.slint";
+import { Plug, MarketPlugin, PlugLine, InstalledPluginRow, SkillOffer, InstalledSkillRow, ConnectorRow, McpServerRow } from "plugstate.slint";
+import { Icon, IconButton, Button, Press, Field, BoxField, Area, Segmented, Switch, Spinner, Dialog, Buttons } from "parts.slint";
+import { PageFrame, PageTop, PageSources, PageSearch, SideLine, Maker, Boxed, BoxLine, Tag } from "page.slint";
+
+/// Gets something, or says that you have it.
+component Get inherits Rectangle {
+    in property <string> name;
+    in property <bool> installed;
+    in property <bool> busy;
+    /// The pointer is over its card.
+    in property <bool> near;
+    out property <bool> hover: button.hover;
+    callback get();
+    width: root.busy || root.installed ? 28px : button.preferred-width;
+    height: 28px;
+    if root.busy: Spinner { size: 14px; }
+    if root.installed && !root.busy: Icon { source: Icons.good; size: 16px; tint: Theme.success; accessible-role: image; accessible-label: "Installed"; }
+    button := Press {
+        visible: !root.installed && !root.busy;
+        height: 28px;
+        label: "Install " + root.name;
+        clicked => { root.get(); }
+        Rectangle { border-radius: Theme.medium; background: button.hover ? Theme.primary : root.near ? Theme.selected : Theme.hover; animate background { duration: Theme.quick; } }
+        HorizontalLayout { padding-left: 11px; padding-right: 11px; Text { text: "Install"; color: button.hover ? Theme.on-primary : Theme.text; font-size: Theme.label; font-weight: 500; vertical-alignment: center; } }
+    }
+}
+
+/// A plugin or a skill you can get: whose it is, what it does, and Install.
+component OfferCard inherits Rectangle {
+    in property <string> name;
+    in property <string> about;
+    in property <string> from;
+    in property <string> many;
+    in property <string> owner;
+    in property <int> rank;
+    in property <image> icon: Icons.plugins;
+    in property <bool> installed;
+    in property <bool> busy;
+    in property <bool> opens: true;
+    callback install();
+    callback open();
+    property <bool> near: touch.has-hover || get.hover;
+    height: 116px;
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: root.near ? Theme.edge-strong : Theme.edge;
+    background: root.near ? Theme.raised : Theme.card;
+    animate background, border-color { duration: Theme.quick; }
+    touch := TouchArea {
+        mouse-cursor: root.opens ? pointer : default;
+        accessible-role: button;
+        accessible-label: root.name + ", " + root.about;
+        accessible-action-default => { self.clicked(); }
+        clicked => { root.open(); }
+    }
+    Maker { x: 14px; y: 14px; size: 36px; owner: root.owner; icon: root.icon; }
+    VerticalLayout {
+        x: 62px;
+        y: 13px;
+        width: root.width - self.x - get.width - 24px;
+        height: 38px;
+        spacing: 1px;
+        HorizontalLayout {
+            height: 19px;
+            spacing: 6px;
+            if root.rank > 0: Text { text: root.rank; color: Theme.faint; font-size: Theme.body; font-weight: 600; vertical-alignment: center; }
+            Text { text: root.name; color: Theme.text; font-size: Theme.body; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+        }
+        HorizontalLayout {
+            height: 17px;
+            spacing: 5px;
+            Text { text: root.from; color: Theme.muted; font-size: Theme.label; overflow: elide; vertical-alignment: center; min-width: 0px; }
+            if root.many != "": VerticalLayout { alignment: center; padding-left: 3px; Icon { source: Icons.download; size: 11px; tint: Theme.faint; } }
+            if root.many != "": Text { text: root.many; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+    }
+    get := Get { x: parent.width - self.width - 12px; y: 18px; name: root.name; installed: root.installed; busy: root.busy; near: root.near; get => { root.install(); } }
+    Text { x: 14px; y: 62px; width: parent.width - 28px; height: 40px; text: root.about; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+}
+
+/// Cards side by side, as many as fit.
+component Grid inherits Rectangle {
+    in property <int> many;
+    out property <int> columns: root.width >= 860px ? 3 : root.width >= 540px ? 2 : 1;
+    out property <length> wide: (root.width - (root.columns - 1) * 12px) / root.columns;
+    height: ceil(root.many / root.columns) * 128px;
+    public pure function left(at: int) -> length { return mod(at, root.columns) * (root.wide + 12px); }
+    public pure function top(at: int) -> length { return floor(at / root.columns) * 128px; }
+}
+
+/// A heading of the catalogue, or a row of its cards.
+component PlugRow inherits Rectangle {
+    in property <PlugLine> line;
+    in property <length> inner;
+    property <length> wide: (root.inner - (Plug.columns - 1) * 12px) / Plug.columns;
+    height: line.heading != "" ? 48px : 128px;
+    if line.heading != "": HorizontalLayout {
+        x: 24px;
+        width: root.inner;
+        padding-top: 14px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        Text { text: line.heading; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        if line.group != "": all := Press {
+            label: "See all of " + line.heading;
+            clicked => { Plug.group = line.group; Plug.plugin-drawn(); }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 4px;
+                Text { text: "See all " + line.count; color: all.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Icon { source: Icons.right; size: 12px; tint: all.hover ? Theme.text : Theme.muted; } }
+            }
+        }
+    }
+    for at in line.many: OfferCard {
+        property <MarketPlugin> one: Plug.cards[line.from + at];
+        x: 24px + at * (root.wide + 12px);
+        y: 0px;
+        width: root.wide;
+        name: one.title;
+        about: one.about;
+        from: one.maker;
+        many: one.installs;
+        owner: one.owner;
+        rank: one.rank;
+        installed: one.installed;
+        busy: one.busy;
+        open => { Plug.plugin-open(one.key); }
+        install => { Plug.plugin-open(one.key); }
+    }
+}
+
+component InstalledPluginLine inherits VerticalLayout {
+    in property <InstalledPluginRow> one;
+    in property <bool> first;
+    if !first: BoxLine { }
+    HorizontalLayout {
+        padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 12px;
+        spacing: 12px;
+        VerticalLayout { alignment: center; Maker { size: 32px; owner: one.owner; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Text { text: one.name; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+                if one.version != "": Text { text: one.version; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                if one.hook-count > 0: Tag { text: one.hooks-allowed ? "Hooks on" : "Hooks off"; tone: one.hooks-allowed ? 2 : 1; }
+            }
+            Text { text: one.description != "" ? one.description : one.source; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+            if one.status != "": Text { text: one.status; color: Theme.muted; font-size: Theme.caption; wrap: word-wrap; }
+        }
+        if one.hook-count > 0: VerticalLayout { alignment: center; Button { tall: 28px; text: one.expanded ? "Hide hooks" : "Hooks"; clicked => { Plug.plugin-toggle-hooks(one.name); } } }
+        VerticalLayout { alignment: center; Switch { label: "Enable " + one.name; on: one.enabled; clicked => { Plug.plugin-set-enabled(one.name, !one.enabled); } } }
+        if one.busy: VerticalLayout { alignment: center; Rectangle { width: 28px; Spinner { size: 13px; } } }
+        if !one.busy: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.again; tint: Theme.muted; label: "Update " + one.name; clicked => { Plug.plugin-update(one.name); } } }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 14px; icon: Icons.delete; tint: Theme.muted; label: "Remove " + one.name; clicked => { Plug.plugin-remove(one.name); } } }
+    }
+    if one.expanded && one.hook-count > 0: Rectangle {
+        background: Theme.pane;
+        BoxLine { x: 0; y: 0; width: 100%; }
+        VerticalLayout {
+            padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text { text: "Allow this plugin's hooks to run commands on your computer"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                Switch { label: "Allow hooks"; on: one.hooks-allowed; clicked => { Plug.plugin-set-hooks-allowed(one.name, !one.hooks-allowed); } }
+            }
+            Rectangle {
+                border-radius: Theme.medium; border-width: 1px; border-color: Theme.edge; background: Theme.card;
+                VerticalLayout {
+                    padding: 10px;
+                    Text { text: one.hooks-text; color: Theme.muted; font-family: Theme.mono; font-size: Theme.caption; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+}
+
+component EmptyLine inherits VerticalLayout {
+    in property <string> title;
+    in property <string> about;
+    padding: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 2px;
+    Text { text: root.title; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+    Text { text: root.about; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+}
+
+component InstalledSkillLine inherits VerticalLayout {
+    in property <InstalledSkillRow> one;
+    in property <bool> first;
+    if !root.first: BoxLine { }
+    HorizontalLayout {
+        padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Text { text: one.name; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+                Text { text: one.source; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            }
+            Text { text: one.description; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; Button { tall: 28px; text: "View"; clicked => { Plug.skill-read(one.path); App.show(Over.skill-view, { x: 0px, y: 0px }); } } }
+        VerticalLayout { alignment: center; Switch { label: "Enable " + one.name; on: one.enabled; clicked => { Plug.skill-set-enabled(one.name, !one.enabled); } } }
+        if one.user-owned: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 14px; icon: Icons.delete; tint: Theme.muted; label: "Delete " + one.name; clicked => { Plug.skill-remove(one.path); } } }
+    }
+}
+
+/// The column beside a catalogue: what it is narrowed to.
+component Beside inherits Rectangle {
+    in property <length> wide: 208px;
+    width: wide;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.edge; }
+    side := Flickable {
+        width: parent.width - 1px;
+        content-height: max(self.height, inside.preferred-height);
+        mouse-drag-pan-enabled: false;
+        inside := VerticalLayout { alignment: start; padding: 12px; spacing: 2px; @children }
+    }
+}
+
+component BesideName inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> add;
+    callback added();
+    height: 34px;
+    padding-left: 9px;
+    padding-top: 6px;
+    Text { text: root.text; color: Theme.faint; font-size: Theme.label; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+    if root.add != "": VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; tint: Theme.muted; icon: Icons.add; label: root.add; clicked => { root.added(); } } }
+}
+
+component Loading inherits HorizontalLayout {
+    in property <string> text;
+    alignment: center;
+    spacing: 9px;
+    VerticalLayout { alignment: center; Spinner { size: 15px; } }
+    Text { text: root.text; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+}
+
+component Nothing inherits VerticalLayout {
+    in property <string> title;
+    in property <string> about;
+    in property <image> icon: Icons.plugins;
+    alignment: center;
+    spacing: 6px;
+    HorizontalLayout { alignment: center; Icon { source: root.icon; size: 22px; tint: Theme.faint; } }
+    Text { text: root.title; color: Theme.text; font-size: Theme.body; font-weight: 500; horizontal-alignment: center; }
+    if root.about != "": Text { text: root.about; color: Theme.muted; font-size: Theme.label; horizontal-alignment: center; }
+}
+
+component PluginsTab inherits HorizontalLayout {
+    property <bool> roomy: root.width >= 900px;
+    if root.roomy: Beside {
+        for group in Plug.groups: SideLine { text: group.label; count: group.count; icon: PlugIcons.of(group.icon); on: Plug.group == group.id && Plug.plugin-filter == ""; clicked => { Plug.group = group.id; Plug.plugin-filter = ""; Plug.plugin-drawn(); } }
+        BesideName { text: "Marketplaces"; add: "Add a marketplace or plugin"; added => { Plug.plugin-adding = !Plug.plugin-adding; } }
+        for market in Plug.markets: SideLine { pictured: true; owner: market.owner; text: market.label; count: market.count; removable: !market.built-in; on: Plug.group == "in:" + market.source; clicked => { Plug.group = "in:" + market.source; Plug.plugin-filter = ""; Plug.plugin-drawn(); } removed => { Plug.plugin-remove-market(market.source); } }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        HorizontalLayout {
+            height: 56px;
+            padding: 12px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 8px;
+            if !root.roomy: Button { icon: Icons.arrange; text: Plug.group-name; clicked => { Work.list-menu("plugin-groups", ""); App.show(Over.work, { x: self.absolute-position.x, y: self.absolute-position.y + 36px }); } }
+            PageSearch { placeholder: Plug.plugin-total > 0 ? "Search " + Plug.plugin-total + " plugins" : "Search plugins"; text <=> Plug.plugin-filter; edited => { Plug.plugin-drawn(); } }
+            VerticalLayout { alignment: center; Segmented { options: ["All", Plug.installed-count > 0 ? "Installed " + Plug.installed-count : "Installed", "Not installed"]; value: Plug.plugin-view; picked(at) => { Plug.plugin-view = at; Plug.plugin-drawn(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon-size: 14px; icon: Icons.again; tint: Theme.muted; enabled: !Plug.plugin-loading; label: "Refresh"; clicked => { Plug.plugin-refresh(); } } }
+        }
+        if Plug.plugin-adding: HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            BoxField { init => { self.take-keyboard(); } horizontal-stretch: 1; tall: 34px; placeholder: "owner/repo, a git address, or a folder on this computer"; text <=> Plug.plugin-source-input; accepted => { Plug.plugin-open-source(Plug.plugin-source-input); } escaped => { Plug.plugin-adding = false; } }
+            Button { tall: 34px; primary: true; text: "Open"; enabled: Plug.plugin-source-input != "" && !Plug.plugin-loading; clicked => { Plug.plugin-open-source(Plug.plugin-source-input); } }
+        }
+        if Plug.plugin-can-save-market: HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            Text { text: "Keep " + Plug.group-name + " in your marketplaces?"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            Button { tall: 28px; text: "Keep it"; clicked => { Plug.plugin-save-market(); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if Plug.plugin-error != "": HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 12px; Text { text: Plug.plugin-error; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; } }
+        area := Rectangle {
+            vertical-stretch: 1;
+            property <int> fits: self.width >= 1000px ? 3 : self.width >= 620px ? 2 : 1;
+            changed fits => { Plug.columns = self.fits; Plug.plugin-drawn(); }
+            init => { Plug.columns = self.fits; }
+            if Plug.plugin-view == 1 && Plug.installed-plugins.length == 0: Nothing { title: Plug.plugin-filter != "" ? "Nothing you have matches" : "No plugins yet"; about: Plug.plugin-filter != "" ? "" : "A plugin brings commands, skills and MCP servers in one go, for every agent."; }
+            if Plug.plugin-view == 1 && Plug.installed-plugins.length > 0: mine := Flickable {
+                content-height: max(self.height, have.preferred-height);
+                mouse-drag-pan-enabled: false;
+                have := VerticalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 40px; alignment: start; Boxed { VerticalLayout { for one[at] in Plug.installed-plugins: InstalledPluginLine { one: one; first: at == 0; } } } }
+            }
+            if Plug.plugin-view != 1 && Plug.lines.length == 0 && Plug.plugin-loading: Loading { text: "Reading the marketplaces"; }
+            if Plug.plugin-view != 1 && Plug.lines.length == 0 && !Plug.plugin-loading: Nothing { title: Plug.plugin-filter != "" ? "No plugin matches" : "Nothing here"; }
+            if Plug.plugin-view != 1 && Plug.lines.length > 0: list := ListView { for line in Plug.lines: PlugRow { width: list.visible-width; line: line; inner: area.width - 48px; } }
+        }
+    }
+}
+
+component SkillsTab inherits HorizontalLayout {
+    property <bool> roomy: root.width >= 900px;
+    if root.roomy: Beside {
+        BesideName { text: "From"; add: "Add a repository"; added => { Plug.skill-view = 0; Plug.skill-adding = !Plug.skill-adding; } }
+        for repo in Plug.skill-repos: SideLine { pictured: true; owner: repo.owner; text: repo.label; on: repo.active && Plug.skill-view == 0; clicked => { Plug.skill-open-repo(repo.source); } }
+    }
+    scroll := Flickable {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        property <length> inner: max(0px, self.width - 48px);
+        content-height: max(self.height, body.preferred-height);
+        mouse-drag-pan-enabled: false;
+        body := VerticalLayout {
+            x: 24px;
+            width: scroll.inner;
+            alignment: start;
+            padding-top: 12px;
+            padding-bottom: 40px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                if !root.roomy: Button { icon: Icons.repository; text: "From"; clicked => { Work.list-menu("skill-repos", ""); App.show(Over.work, { x: self.absolute-position.x, y: self.absolute-position.y + 36px }); } }
+                PageSearch { placeholder: Plug.skill-view == 0 ? "Search every skill on skills.sh" : "Search your skills"; text <=> Plug.skill-filter; edited => { Plug.skill-filtered(); } }
+                VerticalLayout { alignment: center; Segmented { options: ["All", Plug.skill-count > 0 ? "Yours " + Plug.skill-count : "Yours"]; value: Plug.skill-view; picked(at) => { Plug.skill-view = at; Plug.skill-viewed(at); } } }
+                VerticalLayout { alignment: center; IconButton { size: 32px; icon-size: 14px; icon: Icons.again; tint: Theme.muted; enabled: !Plug.skill-loading; label: "Refresh"; clicked => { Plug.skill-refresh(); } } }
+            }
+            if Plug.skill-adding: HorizontalLayout {
+                spacing: 8px;
+                BoxField { init => { self.take-keyboard(); } horizontal-stretch: 1; tall: 34px; placeholder: "owner/repo"; text <=> Plug.skill-repo-input; accepted => { Plug.skill-open-repo(Plug.skill-repo-input); } escaped => { Plug.skill-adding = false; } }
+                Button { tall: 34px; primary: true; text: "Open"; enabled: Plug.skill-repo-input != ""; clicked => { Plug.skill-open-repo(Plug.skill-repo-input); } }
+            }
+            if Plug.skill-error != "": Text { text: Plug.skill-error; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+            if Plug.skill-view == 1 && Plug.installed-skills.length == 0: Nothing { height: 220px; icon: Icons.bolt; title: Plug.skill-filter != "" ? "Nothing you have matches" : "No skills yet"; about: Plug.skill-filter != "" ? "" : "A skill is a set of instructions an agent reads when a task calls for it."; }
+            if Plug.skill-view == 1 && Plug.installed-skills.length > 0: Boxed {
+                VerticalLayout {
+                    for one[at] in Plug.installed-skills: InstalledSkillLine { one: one; first: at == 0; }
+                }
+            }
+            if Plug.skill-view == 0 && Plug.skill-loading: Loading { height: 220px; text: "Reading the skills"; }
+            if Plug.skill-view == 0 && !Plug.skill-loading && Plug.skill-offers.length == 0: Nothing { height: 220px; icon: Icons.bolt; title: "No skill matches"; }
+            if Plug.skill-view == 0 && !Plug.skill-loading && Plug.skill-offers.length > 0: skills := Grid {
+                many: Plug.skill-offers.length;
+                for one[at] in Plug.skill-offers: OfferCard { x: skills.left(at); y: skills.top(at); width: skills.wide; opens: false; icon: Icons.bolt; name: one.name; about: one.description != "" ? one.description : "From " + one.from; from: one.from; many: one.detail; owner: one.owner; installed: one.installed; busy: one.busy; install => { Plug.skill-install(one.key); } }
+            }
+        }
+    }
+}
+
+/// What you have, in Settings: switch it off, update it, take it away.
+export component PluginSettings inherits VerticalLayout {
+    alignment: start;
+    spacing: 28px;
+    VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            height: 28px;
+            spacing: 8px;
+            Text { text: "Plugins"; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; }
+            if Plug.installed-count > 0: Text { text: Plug.installed-count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Button { tall: 28px; icon: Icons.search; icon-size: 12px; text: "Find plugins"; clicked => { Plug.tab = 0; Plug.plugin-view = 0; App.page = Page.plugins; } }
+        }
+        if Plug.plugin-error != "": Text { text: Plug.plugin-error; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+        Boxed { VerticalLayout {
+            if Plug.installed-plugins.length == 0: EmptyLine { title: "No plugins yet"; about: "A plugin brings commands, skills and MCP servers in one go, for every agent."; }
+            for one[at] in Plug.installed-plugins: InstalledPluginLine { one: one; first: at == 0; }
+        } }
+    }
+    VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            height: 28px;
+            spacing: 8px;
+            Text { text: "Skills"; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; }
+            if Plug.skill-count > 0: Text { text: Plug.skill-count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Button { tall: 28px; icon: Icons.search; icon-size: 12px; text: "Find skills"; clicked => { Plug.tab = 1; Plug.skill-view = 0; App.page = Page.plugins; } }
+            Button { tall: 28px; icon: Icons.add; icon-size: 12px; text: "New skill"; clicked => { Plug.skill-new-open(); App.show(Over.skill-new, { x: 0px, y: 0px }); } }
+        }
+        Boxed { VerticalLayout {
+            if Plug.installed-skills.length == 0: EmptyLine { title: "No skills yet"; about: "A skill is a set of instructions an agent reads when a task calls for it."; }
+            for one[at] in Plug.installed-skills: InstalledSkillLine { one: one; first: at == 0; }
+        } }
+    }
+}
+
+export component ConnectorsTab inherits VerticalLayout {
+    alignment: start;
+    spacing: 24px;
+    // Apps.
+    VerticalLayout {
+        spacing: 8px;
+        Text { text: "Apps"; color: Theme.muted; font-size: Theme.label; font-weight: 500; }
+        Boxed {
+            VerticalLayout {
+                for one[at] in Plug.connectors: VerticalLayout {
+                    if at > 0: BoxLine { }
+                    HorizontalLayout {
+                        padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 12px;
+                        spacing: 14px;
+                        VerticalLayout { alignment: center; Image { width: 18px; height: 18px; source: ConnectorLogos.of(one.provider, Theme.dark); image-fit: contain; } }
+                        VerticalLayout {
+                            horizontal-stretch: 1; spacing: 1px;
+                            Text { text: one.name; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+                            Text { text: one.description; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+                        }
+                        if one.known && one.connected: HorizontalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                VerticalLayout { alignment: center; Icon { source: Icons.check; size: 12px; tint: Theme.success; } }
+                                Text { text: "Connected"; color: Theme.success; font-size: Theme.label; vertical-alignment: center; }
+                            }
+                            VerticalLayout { alignment: center; Button { tall: 28px; text: "Disconnect"; clicked => { Plug.connector-disconnect(one.provider); } } }
+                        }
+                        if one.known && !one.connected: VerticalLayout { alignment: center; Button { tall: 28px; text: "Connect"; clicked => { Plug.connector-connect(one.provider); } } }
+                    }
+                }
+            }
+        }
+    }
+    // MCP servers.
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "MCP servers"; color: Theme.muted; font-size: Theme.label; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+            bring := Button { tall: 28px; text: "Import"; clicked => { Work.list-menu("mcp-import", ""); App.show(Over.work-before, { x: bring.absolute-position.x + bring.width, y: bring.absolute-position.y + 32px }); } }
+            Button { tall: 28px; text: "Reset permissions"; clicked => { Plug.mcp-forget(); } }
+            Button { tall: 28px; primary: true; icon: Icons.add; icon-size: 12px; text: "Add server"; clicked => { Plug.mcp-add-open(); App.show(Over.mcp-server, { x: 0px, y: 0px }); } }
+        }
+        if Plug.mcp-error != "": Text { text: Plug.mcp-error; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+        Boxed {
+            VerticalLayout {
+                if Plug.mcp-servers.length == 0: VerticalLayout {
+                    padding-left: 20px; padding-right: 20px; padding-top: 16px; padding-bottom: 16px;
+                    Text {
+                        text: "None yet. Add one, or bring over the ones you use in Claude Code, Cursor or Codex.";
+                        color: Theme.muted; font-size: Theme.body; wrap: word-wrap;
+                    }
+                }
+                for server[at] in Plug.mcp-servers: VerticalLayout {
+                    if at > 0: BoxLine { }
+                    HorizontalLayout {
+                        padding-left: 16px; padding-right: 20px; padding-top: 12px; padding-bottom: 12px;
+                        spacing: 10px;
+                        VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; tint: Theme.faint; icon: server.expanded ? Icons.down : Icons.right; label: "Show tools for " + server.name; clicked => { Plug.mcp-expand(server.id); } } }
+                        VerticalLayout {
+                            horizontal-stretch: 1; spacing: 1px;
+                            HorizontalLayout {
+                                spacing: 8px; alignment: start;
+                                Text { text: server.name; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+                                if server.plugin != "": Tag { text: server.plugin; }
+                            }
+                            Text { text: server.address; color: Theme.muted; font-family: Theme.mono; font-size: Theme.label; overflow: elide; }
+                            if server.error != "": Text { text: server.error; color: Theme.danger; font-size: Theme.caption; wrap: word-wrap; }
+                        }
+                        if server.plugin == "": VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.rename; tint: Theme.muted; label: "Edit " + server.name; clicked => { Plug.mcp-edit-open(server.id); App.show(Over.mcp-server, { x: 0px, y: 0px }); } } }
+                        if server.access == 1: VerticalLayout { alignment: center; Button { tall: 28px; text: "Sign out"; clicked => { Plug.mcp-sign(server.id); } } }
+                        if server.access >= 2: VerticalLayout { alignment: center; Button { tall: 28px; text: server.access == 3 ? "Waiting for your browser" : "Sign in"; enabled: server.access == 2; clicked => { Plug.mcp-sign(server.id); } } }
+                        if server.access < 2: VerticalLayout { alignment: center; Switch { label: "Enable " + server.name; on: server.enabled; clicked => { Plug.mcp-toggle(server.id, server.plugin, !server.enabled); } } }
+                        if server.plugin == "": VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 14px; icon: Icons.delete; tint: Theme.muted; label: "Remove " + server.name; clicked => { Plug.mcp-remove(server.id); } } }
+                    }
+                    if server.expanded: VerticalLayout {
+                            padding-left: 50px; padding-right: 20px; padding-bottom: 14px; spacing: 5px;
+                            if server.loading: Text { text: "Loading tools"; color: Theme.muted; font-size: Theme.label; }
+                            if !server.loading && server.tools.length == 0 && server.error == "": Text { text: "No tools reported."; color: Theme.faint; font-size: Theme.label; }
+                            for tool in server.tools: Text { text: tool; color: Theme.muted; font-family: Theme.mono; font-size: Theme.label; wrap: word-wrap; }
+                    }
+                }
+            }
+        }
+    }
+    // Outside agents.
+    if Plug.has-outside: VerticalLayout {
+        spacing: 8px;
+        Text { text: "Reach Kode from other agents"; color: Theme.muted; font-size: Theme.label; font-weight: 500; }
+        Boxed {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { text: "They can list your projects, start threads and hand work over."; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                    Segmented { options: ["Claude Code", "Codex", "Any other"]; value: Plug.outside-client; picked(at) => { Plug.outside-client = at; Plug.outside-picked(at); } }
+                }
+                Rectangle {
+                    border-radius: Theme.large; border-width: 1px; border-color: Theme.edge; background: Theme.pane;
+                    HorizontalLayout {
+                        padding: 12px; spacing: 8px;
+                        Text { text: Plug.outside-snippet; color: Theme.text; font-family: Theme.mono; font-size: Theme.label; horizontal-stretch: 1; wrap: word-wrap; }
+                        VerticalLayout { alignment: start; IconButton { size: 28px; icon-size: 13px; tint: Plug.outside-copied ? Theme.success : Theme.faint; icon: Plug.outside-copied ? Icons.check : Icons.copy; label: "Copy snippet"; clicked => { Plug.outside-copy(); } } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PluginsPage inherits PageFrame {
+    init => { Plug.tabbed(Plug.tab); }
+    PageTop {
+        title: "Plugins";
+        PageSources { sources: [{ label: "Plugins", icon: Icons.plugins }, { label: "Skills", icon: Icons.bolt }, { label: "Apps and MCP", icon: Icons.plug }]; at <=> Plug.tab; picked(at) => { Plug.tabbed(at); } }
+        Rectangle { horizontal-stretch: 1; }
+        if Plug.tab == 0: VerticalLayout { alignment: center; Button { primary: true; icon: Icons.add; icon-size: 13px; text: "Add plugin"; clicked => { Plug.plugin-adding = !Plug.plugin-adding; } } }
+        if Plug.tab == 1: HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout { alignment: center; bring := Button { text: "Import"; clicked => { Work.list-menu("skill-import", ""); App.show(Over.work-before, { x: bring.absolute-position.x + bring.width, y: bring.absolute-position.y + 36px }); } } }
+            VerticalLayout { alignment: center; Button { primary: true; icon: Icons.add; icon-size: 13px; text: "New skill"; clicked => { Plug.skill-new-open(); App.show(Over.skill-new, { x: 0px, y: 0px }); } } }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        if Plug.tab == 0: PluginsTab { width: parent.width; height: parent.height; }
+        if Plug.tab == 1: SkillsTab { width: parent.width; height: parent.height; }
+        if Plug.tab == 2: scroll := Flickable {
+            content-height: max(self.height, body.preferred-height);
+            mouse-drag-pan-enabled: false;
+            body := VerticalLayout {
+                padding-top: 24px;
+                padding-bottom: 48px;
+                alignment: start;
+                HorizontalLayout { alignment: center; ConnectorsTab { width: min(840px, scroll.width - 48px); } }
+            }
+        }
+    }
+}
+
+/// One plugin: what it is, whose, and what it brings, before you install it.
+export component PluginDialog inherits Dialog {
+    wide: 560px;
+    no-header: true;
+    takes-keys: true;
+    title: Plug.look.title;
+    close => { App.over = Over.none; Plug.plugin-shut(); }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout { alignment: start; Maker { size: 48px; owner: Plug.look.owner; } }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+                Text { text: Plug.look.title; color: Theme.text; font-size: 17px; font-weight: 600; overflow: elide; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 10px;
+                    Text { text: Plug.look.maker; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                    Text { text: Plug.look.group; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                    if Plug.look.installs != "": Text { text: Plug.look.installs + " installs"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                }
+            }
+            VerticalLayout { alignment: start; IconButton { size: 24px; icon: Icons.close; label: "Close"; clicked => { root.close(); } } }
+        }
+        Text { text: Plug.look.about; color: Theme.text; font-size: Theme.body; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            if Plug.look.home != "": Button { tall: 28px; outside: true; icon: Icons.outside; text: "Website"; clicked => { App.open-link(Plug.look.home); } }
+            Button { tall: 28px; outside: true; icon: Icons.outside; text: "Source"; clicked => { App.open-link(Plug.look.repository); } }
+        }
+        Boxed {
+            VerticalLayout {
+                padding: 14px;
+                spacing: 9px;
+                Text { text: "What it brings"; color: Theme.muted; font-size: Theme.label; font-weight: 500; }
+                if Plug.look.looking: HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    VerticalLayout { alignment: center; Spinner { size: 13px; } }
+                    Text { text: "Looking inside"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                }
+                if Plug.look.problem != "": Text { text: Plug.look.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+                if !Plug.look.looking && Plug.look.problem == "" && Plug.look.holds.length == 0: Text { text: "It doesn't say."; color: Theme.muted; font-size: Theme.label; }
+                for part in Plug.look.holds: HorizontalLayout {
+                    spacing: 12px;
+                    Text { width: 104px; text: part.label; color: Theme.text; font-size: Theme.label; font-weight: 500; vertical-alignment: top; }
+                    Text { horizontal-stretch: 1; min-width: 0px; text: part.names; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+                }
+            }
+        }
+        if Plug.look.hooks != "": Rectangle {
+            border-radius: Theme.medium;
+            background: Theme.caution.with-alpha(0.08);
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                Text { text: "It wants to run commands by itself while an agent works. That stays off until you allow it."; color: Theme.caution; font-size: Theme.label; wrap: word-wrap; }
+                Text { text: Plug.look.hooks; color: Theme.muted; font-family: Theme.mono; font-size: Theme.caption; wrap: word-wrap; }
+            }
+        }
+    }
+    Buttons {
+        if Plug.look.installed: Button { text: "Manage"; clicked => { App.over = Over.none; Plug.plugin-shut(); Plug.plugin-view = 1; Plug.plugin-drawn(); } }
+        if Plug.look.installed: HorizontalLayout { spacing: 6px; padding-left: 4px; VerticalLayout { alignment: center; Icon { source: Icons.good; size: 14px; tint: Theme.success; } } Text { text: "Installed"; color: Theme.success; font-size: Theme.label; font-weight: 500; vertical-alignment: center; } }
+        if !Plug.look.installed: Button { primary: true; text: Plug.look.busy ? "Installing" : "Install"; enabled: !Plug.look.busy && !Plug.look.looking && Plug.look.problem == ""; clicked => { Plug.plugin-install(Plug.look.key); } }
+    }
+}
+
+export component SkillViewDialog inherits Dialog {
+    wide: 640px;
+    title: Plug.view-skill-name;
+    takes-keys: true;
+    close => { App.over = Over.none; }
+    VerticalLayout {
+        padding: 20px; padding-top: 12px;
+        Flickable {
+            height: 400px;
+            content-height: max(self.height, content.preferred-height);
+            content := Text { width: parent.width; text: Plug.view-skill-body; color: Theme.text; font-family: Theme.mono; font-size: Theme.label; wrap: word-wrap; }
+        }
+    }
+}
+
+export component SkillNewDialog inherits Dialog {
+    wide: 540px;
+    title: "New skill";
+    close => { App.over = Over.none; }
+    function save() { if (Plug.new-skill-name != "") { Plug.skill-new-save(); } }
+    VerticalLayout {
+        padding: 20px; padding-top: 12px; spacing: 8px;
+        BoxField { init => { self.take-keyboard(); } tall: 36px; placeholder: "Name, for example release-notes"; text <=> Plug.new-skill-name; accepted => { root.save(); } }
+        BoxField { tall: 36px; placeholder: "When should an agent use it?"; text <=> Plug.new-skill-desc; accepted => { root.save(); } }
+        Area { tall: 200px; soft: true; placeholder: "Instructions, in Markdown"; text <=> Plug.new-skill-body; }
+        if Plug.new-skill-error != "": Text { text: Plug.new-skill-error; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { root.close(); } }
+        Button { primary: true; text: "Create skill"; enabled: Plug.new-skill-name != ""; clicked => { root.save(); } }
+    }
+}
+
+export component McpServerDialog inherits Dialog {
+    wide: 500px;
+    title: Plug.mcp-edit-id == "" ? "Add MCP server" : "Edit MCP server";
+    close => { App.over = Over.none; }
+    function save() { if (Plug.mcp-edit-name != "") { Plug.mcp-save(); } }
+    VerticalLayout {
+        padding: 20px; padding-top: 12px; spacing: 8px;
+        BoxField { init => { self.take-keyboard(); } tall: 36px; placeholder: "Name, for example github"; text <=> Plug.mcp-edit-name; accepted => { root.save(); } }
+        HorizontalLayout {
+            alignment: start;
+            Segmented { options: ["Command", "Web address"]; value: Plug.mcp-edit-kind; picked(at) => { Plug.mcp-edit-kind = at; } }
+        }
+        if Plug.mcp-edit-kind == 0: BoxField { tall: 36px; mono: true; placeholder: "Command, for example npx"; text <=> Plug.mcp-edit-command; accepted => { root.save(); } }
+        if Plug.mcp-edit-kind == 0: BoxField { tall: 36px; mono: true; placeholder: "Arguments, with spaces between them"; text <=> Plug.mcp-edit-args; accepted => { root.save(); } }
+        if Plug.mcp-edit-kind == 1: BoxField { tall: 36px; mono: true; placeholder: "https://example.com/mcp"; text <=> Plug.mcp-edit-url; accepted => { root.save(); } }
+        if Plug.mcp-edit-kind == 0: Area { tall: 80px; soft: true; placeholder: "Environment variables, one KEY=VALUE on each line"; text <=> Plug.mcp-edit-env; }
+        if Plug.mcp-edit-kind == 1: Text { text: "If it needs you to sign in, you can do that after you save."; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+        if Plug.mcp-edit-error != "": Text { text: Plug.mcp-edit-error; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { root.close(); } }
+        Button { primary: true; text: "Save"; enabled: Plug.mcp-edit-name != ""; clicked => { root.save(); } }
+    }
+}

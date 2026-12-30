@@ -1,0 +1,64 @@
+// A page of the system's web view, laid over a space the window leaves free.
+// Rust puts it there and takes it away (src/ui/web.rs).
+import { Theme } from "theme.slint";
+
+/// A page open in a tab of a pane.
+export struct WebPage {
+    id: string, title: string, address: string,
+    loading: bool, problem: string,
+    /// Nowhere yet: it offers places to go.
+    blank: bool,
+    can-back: bool, can-forward: bool,
+    pointing: bool,
+    /// How wide the page thinks it is; 0 is as wide as there is room.
+    wide: int,
+    /// What an agent does in it now.
+    driven: string,
+    /// What it looked like, while something lies over it.
+    stilled: bool, still: image,
+}
+/// A server on this computer that answers.
+export struct WebServer { port: string, name: string, where: string }
+
+export global Web {
+    /// The tab's id, or "canvas" for Design's.
+    callback placed(id: string, x: length, y: length, width: length, height: length);
+    /// What of ours can hold pages now, 0 for nothing, 1 the panes, 2 Design's
+    /// canvas, and whether something lies over them.
+    callback turned(holds: int, covered: bool);
+    /// The app went light or dark.
+    callback dark(on: bool);
+    in property <bool> canvas-stilled;
+    in property <image> canvas-still;
+    /// Notices keep this far from the right edge, to stand clear of the pages.
+    in property <length> aside;
+    /// There is no such place: they cover a page.
+    in property <bool> crowded;
+
+    in property <[WebPage]> pages;
+    in property <[WebServer]> servers;
+    in property <[WebServer]> visited;
+    callback go(id: string, address: string);
+    callback step(id: string, back: bool);
+    callback reload(id: string);
+    callback stop(id: string);
+    callback point(id: string);
+    callback look();
+}
+
+export component WebSlot inherits Rectangle {
+    in property <string> page;
+    in property <bool> stilled;
+    in property <image> still;
+    property <Point> at: self.absolute-position;
+    property <length> wide: self.width;
+    property <length> tall: self.height;
+    function tell() { Web.placed(root.page, root.at.x, root.at.y, root.wide, root.tall); }
+    init => { root.tell(); }
+    changed page => { root.tell(); }
+    changed at => { root.tell(); }
+    changed wide => { root.tell(); }
+    changed tall => { root.tell(); }
+    background: Theme.pane;
+    if root.stilled: Image { width: 100%; height: 100%; source: root.still; image-fit: fill; }
+}

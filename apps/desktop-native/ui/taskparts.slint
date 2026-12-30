@@ -1,0 +1,206 @@
+// What the list, the board and the details of a task have in common, and the
+// line that adds one.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { Tasks, TaskRow, TaskFields } from "taskstate.slint";
+import { Icon, IconButton, Press, Field, Area, KeyCap } from "parts.slint";
+
+export global TaskInk {
+    pure public function flag(priority: int) -> color { priority == 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.muted : Theme.caution }
+}
+
+/// The round box that finishes a task.
+export component TaskCheck inherits Rectangle {
+    in property <TaskRow> task;
+    width: 18px;
+    height: 18px;
+    accessible-role: checkbox;
+    accessible-label: task.title;
+    accessible-checkable: true;
+    accessible-checked: task.done;
+    accessible-action-default => { Tasks.toggle(task.id); }
+    Rectangle {
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: task.done || touch.has-hover ? Theme.primary : Theme.text.with-alpha(0.3);
+        background: task.done ? Theme.primary : transparent;
+        if task.done || touch.has-hover: Icon { source: Icons.check; size: 11px; tint: task.done ? Theme.on-primary : Theme.text; }
+        if task.started && !task.done && !touch.has-hover: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.primary; }
+    }
+    touch := TouchArea { clicked => { Tasks.toggle(task.id); } }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> text;
+    in property <color> ink: Theme.muted;
+    spacing: 4px;
+    VerticalLayout { alignment: center; Icon { source: root.icon; size: 11px; tint: root.ink; } }
+    if root.text != "": Text { text: root.text; color: root.ink; font-size: Theme.caption; vertical-alignment: center; }
+}
+
+/// One line of facts under a task's title.
+export component TaskMeta inherits HorizontalLayout {
+    in property <TaskRow> task;
+    /// Beside the title, where the date has a place of its own.
+    in property <bool> quiet;
+    min-height: 16.5px;
+    spacing: root.quiet ? 14px : 10px;
+    alignment: start;
+    if task.due != "" && !root.quiet: Fact { icon: Icons.due; text: task.due; ink: task.late ? Theme.danger : Theme.muted; }
+    if task.started: HorizontalLayout {
+        horizontal-stretch: 0;
+        spacing: 5px;
+        VerticalLayout { alignment: center; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.primary; } }
+        Text { text: "In progress"; color: Theme.text; font-size: Theme.caption; vertical-alignment: center; }
+    }
+    if task.priority != 0: Fact { icon: Icons.flag; text: task.priority-name; ink: TaskInk.flag(task.priority); }
+    if task.reminder != "": Fact { icon: Icons.bell; }
+    if task.repeat != "": Fact { icon: Icons.repeat; text: task.repeat; }
+    if task.agent: Fact { icon: Icons.bot; text: "K-AI"; ink: Theme.text; }
+}
+
+component Chip inherits Press {
+    in property <image> icon;
+    in property <string> text;
+    in property <color> tint;
+    in property <bool> tinted;
+    in property <bool> filled;
+    in property <bool> lit;
+    /// Room at the end for a second button.
+    in property <length> after;
+    property <color> ink: root.tinted && root.after > 0px ? root.tint : root.filled || root.lit || root.hover ? Theme.text : Theme.muted;
+    label: text;
+    around: Theme.small;
+    height: 24px;
+    horizontal-stretch: 0;
+    opacity: root.enabled ? 1 : 0.45;
+    Rectangle {
+        border-radius: Theme.small;
+        background: root.lit ? Theme.selected : root.hover ? Theme.selected : Theme.hover;
+        HorizontalLayout {
+            padding-left: 11px;
+            padding-right: root.after > 0px ? root.after : 11px;
+            spacing: 6px;
+            VerticalLayout { alignment: center; Icon { source: root.icon; size: 13px; tint: root.tinted ? root.tint : root.ink; } }
+            Text { text: root.text; color: root.ink; font-size: Theme.label; font-weight: root.lit ? 500 : 400; vertical-alignment: center; overflow: elide; }
+        }
+    }
+}
+
+export component DueChip inherits Rectangle {
+    in property <string> owner;
+    in property <TaskFields> fields;
+    in property <string> hint: "Due date";
+    /// Its calendar lines up with its right edge.
+    in property <bool> before;
+    height: 24px;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        chip := Chip {
+            icon: Icons.due;
+            text: fields.has-due ? fields.due : root.hint;
+            filled: fields.has-due;
+            tinted: fields.late;
+            tint: Theme.danger;
+            after: fields.has-due ? 28px : 0px;
+            clicked => {
+                Tasks.ask-due(root.owner);
+                App.show(Over.due, { x: root.absolute-position.x + (root.before ? root.width - 272px : 0px), y: root.absolute-position.y + 30px });
+            }
+        }
+    }
+    if fields.has-due: IconButton { x: parent.width - 25px; y: 2px; size: 20px; icon-size: 11px; icon: Icons.close; tint: Theme.muted; label: "Clear due date"; clicked => { Tasks.clear-due(root.owner); } }
+}
+
+component MenuChip inherits Chip {
+    in property <string> owner;
+    in property <string> field;
+    clicked => { Work.list-menu("task", root.owner + ":" + root.field); App.show(Over.work, { x: self.absolute-position.x, y: self.absolute-position.y + 28px }); }
+}
+export component PriorityChip inherits MenuChip { in property <TaskFields> fields; field: "priority"; icon: Icons.flag; text: fields.priority-name; tinted: true; tint: TaskInk.flag(fields.priority); filled: fields.priority != 0; }
+export component ReminderChip inherits MenuChip { in property <TaskFields> fields; field: "reminder"; icon: Icons.bell; text: fields.has-reminder ? fields.reminder : "Remind me"; filled: fields.has-reminder; enabled: fields.has-due; }
+export component RepeatChip inherits MenuChip { in property <TaskFields> fields; field: "repeat"; icon: Icons.repeat; text: fields.has-repeat ? fields.repeat : "Repeat"; filled: fields.has-repeat; }
+
+export component TaskComposer inherits Rectangle {
+    in property <int> asked: Tasks.new-focus;
+    /// Opened by you, and not folded away again.
+    in-out property <bool> open;
+    out property <bool> busy-typing: title.focused || body.focused;
+    callback left();
+    property <bool> shows: open || Tasks.new-dirty;
+    public function begin() { root.open = true; title.take-keyboard(); }
+    changed asked => { root.open = true; title.take-keyboard(); }
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: title.focused || body.focused ? Theme.edge-focus : Theme.edge-strong;
+    background: Theme.raised;
+    VerticalLayout {
+        padding: 1px;
+        HorizontalLayout {
+            height: 48px;
+            padding-left: 16px;
+            padding-right: 8px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { source: Icons.add; size: 15px; tint: Theme.muted; } }
+            title := Field {
+                bare: true;
+                tall: 48px;
+                text-size: Theme.lead;
+                placeholder: "Add a task";
+                text <=> Tasks.new-title;
+                property <bool> here: self.focused;
+                changed here => { if (self.here) { root.open = true; } }
+                edited => { Tasks.new-typed(); }
+                accepted => { Tasks.add(); }
+                escaped => { if (!Tasks.new-dirty) { root.open = false; } root.left(); }
+            }
+            if !root.shows: VerticalLayout { alignment: center; KeyCap { text: "N"; } }
+            VerticalLayout {
+                alignment: center;
+                send := Press {
+                    width: 28px;
+                    height: 28px;
+                    label: "Add task";
+                    enabled: Tasks.new-title != "" && !Tasks.new-busy;
+                    clicked => { Tasks.add(); }
+                    Rectangle { border-radius: Theme.medium; background: Theme.primary; opacity: send.enabled ? 1 : 0.35; Icon { source: Icons.send; size: 15px; tint: Theme.on-primary; } }
+                }
+            }
+        }
+        if root.shows: Rectangle { height: 1px; background: Theme.edge; }
+        if root.shows: HorizontalLayout {
+            height: 46px;
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 12px;
+            spacing: 6px;
+            alignment: start;
+            DueChip { owner: "new"; fields: Tasks.new; }
+            PriorityChip { owner: "new"; fields: Tasks.new; }
+            ReminderChip { owner: "new"; fields: Tasks.new; }
+            RepeatChip { owner: "new"; fields: Tasks.new; }
+            Chip { icon: Icons.bot; text: "Run with K-AI"; checkable: true; checked: Tasks.new-agent; lit: Tasks.new-agent; clicked => { Tasks.new-agent-flip(); } }
+        }
+        VerticalLayout {
+            visible: Tasks.new-agent;
+            padding-left: 12px;
+            padding-right: 12px;
+            body := Area {
+                visible: Tasks.new-agent;
+                soft: true;
+                tall: Tasks.new-agent ? 60px : 0px;
+                beside: 13px;
+                over: 9px;
+                placeholder: Tasks.new-agent ? "What should K-AI do? For example: summarise my unread email and list anything urgent." : "";
+                text <=> Tasks.new-instruction;
+                edited => { Tasks.new-typed(); }
+                escaped => { root.left(); }
+            }
+            Rectangle { height: Tasks.new-agent ? 18px : 0px; }
+        }
+        if Tasks.new-problem != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 12px; Text { text: Tasks.new-problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; } }
+    }
+}

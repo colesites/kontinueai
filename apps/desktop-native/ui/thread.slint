@@ -1,0 +1,626 @@
+// A thread: what you asked, what the agents did, and what they said.
+import { Theme, Icons, Motion } from "theme.slint";
+import { App } from "state.slint";
+import { Work, WorkTurn, Sent, Pictures, Part, PartKind, StepLine, StepGroup, WorkEntry, AgentGroup, TodoLine, AgentLine, Mood } from "workstate.slint";
+import { Icon, IconButton, Logo, Spinner, Button } from "parts.slint";
+import { ReadButton } from "speech.slint";
+import { BlockView, CopyButton, ReplyMenu } from "message.slint";
+import { Said } from "words.slint";
+import { ChangesCard } from "around.slint";
+
+export global PullMark {
+    public pure function tint(state: int) -> color { return state == 1 ? Theme.success : state == 2 ? Theme.live : Theme.danger; }
+}
+
+export component MoodDot inherits Rectangle {
+    in property <Mood> mood;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.chrome;
+    background: mood == Mood.needs ? Theme.caution : mood == Mood.working ? Theme.live : mood == Mood.failed ? Theme.danger : mood == Mood.stopped ? Theme.faint : Theme.success;
+}
+
+component Act inherits IconButton { size: 24px; icon-size: 13px; }
+
+export component TodoMark inherits Rectangle {
+    in property <int> state;
+    in property <bool> active;
+    width: 14px;
+    height: 20px;
+    if root.state == 2: Icon { source: Icons.check; size: 14px; tint: Theme.success; }
+    if root.state == 3: Icon { source: Icons.minus; size: 14px; tint: Theme.faint; }
+    if root.state == 1 && root.active: Spinner { size: 14px; tint: Theme.live; }
+    if root.state == 1 && !root.active: Rectangle { width: 14px; height: 14px; border-radius: 7px; border-width: 3px; border-color: Theme.muted; }
+    if root.state == 0: Rectangle { width: 14px; height: 14px; border-radius: 7px; border-width: 1px; border-color: Theme.edge-strong; }
+}
+
+export component Todos inherits VerticalLayout {
+    in property <[TodoLine]> todos;
+    in property <bool> running;
+    spacing: 6px;
+    alignment: start;
+    for todo in root.todos: HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout { alignment: start; TodoMark { state: todo.state; active: root.running; } }
+        Text {
+            text: todo.title;
+            font-size: Theme.body;
+            color: todo.state == 1 ? Theme.text : (todo.state == 0 ? Theme.muted : Theme.faint);
+            wrap: word-wrap;
+            vertical-alignment: center;
+            min-height: 20px;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+/// A quiet line that opens to show more.
+component Line inherits Rectangle {
+    in property <string> text;
+    in property <string> sub;
+    in property <bool> open;
+    in property <bool> opens: true;
+    callback clicked();
+    height: 24px;
+    accessible-role: button;
+    accessible-label: text + " " + sub;
+    accessible-expandable: opens;
+    accessible-expanded: open;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        alignment: start;
+        touch := TouchArea {
+            enabled: root.opens;
+            clicked => { root.clicked(); }
+            width: min(row.preferred-width, root.width);
+            row := HorizontalLayout {
+                spacing: 6px;
+                @children
+                // With something after it, it stays whole and that gives way.
+                if root.sub == "": Text { text: root.text; color: touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                if root.sub != "": Text { text: root.text; color: touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 0; }
+                if root.sub != "": Text { text: root.sub; color: Theme.faint; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                if root.opens: VerticalLayout { alignment: center; Icon { source: root.open ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; } }
+            }
+        }
+    }
+}
+
+component Output inherits Rectangle {
+    in property <string> text;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.raised;
+    clip: true;
+    height: min(240px, words.preferred-height + 18px);
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-height: max(self.height, words.preferred-height + 18px);
+        mouse-drag-pan-enabled: false;
+        words := TextInput {
+            x: 13px;
+            y: 9px;
+            width: parent.width - 26px;
+            height: self.preferred-height;
+            read-only: true;
+            single-line: false;
+            wrap: char-wrap;
+            text: root.text;
+            color: Theme.muted;
+            font-family: Theme.mono;
+            font-size: Theme.label;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+        }
+    }
+}
+
+/// The picture of each kind of step, in the order of `Kind` (src/work/steps.rs).
+component StepIcon inherits VerticalLayout {
+    in property <int> kind;
+    in property <bool> running;
+    in property <bool> lit;
+    alignment: center;
+    if root.running: Spinner { size: 14px; }
+    if !root.running: Icon {
+        size: 14px;
+        tint: root.lit ? Theme.text : Theme.muted;
+        source: kind == 0 ? Icons.shell : kind == 1 ? Icons.edit : kind == 2 ? Icons.delete : kind == 3 ? Icons.file : kind == 4 ? Icons.folder : kind == 5 ? Icons.search : kind == 6 ? Icons.web : kind == 7 ? Icons.news : kind == 8 ? Icons.bot : kind == 10 ? Icons.asked : kind == 11 ? Icons.open-thread : kind == 12 ? Icons.design : kind == 13 ? Icons.phone : Icons.wrench;
+    }
+}
+
+component Chevron inherits VerticalLayout {
+    in property <bool> open;
+    alignment: center;
+    Icon { source: root.open ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; }
+}
+
+component Step inherits VerticalLayout {
+    in property <StepLine> step;
+    property <bool> open: Work.flipped(step.id, false, Work.flips);
+    HorizontalLayout {
+        touch := TouchArea {
+            height: 24px;
+            enabled: step.answer == "" && (step.result != "" || step.command);
+            accessible-role: button;
+            accessible-label: step.text;
+            accessible-expandable: self.enabled;
+            accessible-expanded: root.open;
+            accessible-action-default => { Work.flip(step.id, false); }
+            clicked => { Work.flip(step.id, false); }
+            line := HorizontalLayout {
+                spacing: 8px;
+                StepIcon { kind: step.icon; running: step.running; lit: touch.has-hover; }
+                Text {
+                    text: step.text;
+                    color: touch.has-hover ? Theme.text : Theme.muted;
+                    font-size: step.command ? Theme.label : Theme.body;
+                    font-family: step.command ? Theme.mono : Theme.sans;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if step.answer != "": Text { text: step.answer; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                if step.clock != "": Text { text: step.clock; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                if step.failed: Text { text: "failed"; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; }
+                if touch.enabled: Chevron { open: root.open; }
+                Rectangle { horizontal-stretch: 1; min-width: 0px; }
+            }
+        }
+    }
+    if root.open && touch.enabled: HorizontalLayout {
+        padding-left: 22px;
+        padding-top: 4px;
+        padding-bottom: 6px;
+        Output { text: step.result; }
+    }
+}
+
+/// A stretch of finished work as one line, or a step by itself.
+component Steps inherits VerticalLayout {
+    in property <StepGroup> group;
+    property <bool> open: Work.flipped(group.id, false, Work.flips);
+    if group.head == "": VerticalLayout { for step in group.steps: Step { step: step; } }
+    if group.head != "": HorizontalLayout {
+        alignment: start;
+        touch := TouchArea {
+            height: 24px;
+            width: min(line.preferred-width, root.width);
+            accessible-role: button;
+            accessible-label: group.head;
+            accessible-expandable: true;
+            accessible-expanded: root.open;
+            accessible-action-default => { Work.flip(group.id, false); }
+            clicked => { Work.flip(group.id, false); }
+            line := HorizontalLayout {
+                spacing: 8px;
+                StepIcon { kind: group.icon; lit: touch.has-hover; }
+                Text { text: group.head; color: touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                if group.failed > 0: Text { text: group.failed + " failed"; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; }
+                if group.failed == 0: VerticalLayout { alignment: center; Icon { source: Icons.check; size: 13px; tint: Theme.faint; } }
+                Chevron { open: root.open; }
+            }
+        }
+    }
+    if group.head != "" && root.open: HorizontalLayout {
+        padding-left: 6.5px;
+        spacing: 15px;
+        Rectangle { width: 1px; background: Theme.edge; }
+        VerticalLayout { horizontal-stretch: 1; for step in group.steps: Step { step: step; } }
+    }
+}
+
+export component Tone inherits Text {
+    in property <int> tone;
+    color: tone == 1 ? Theme.live : tone == 2 ? Theme.success : tone == 3 ? Theme.danger : tone == 4 ? Theme.muted : tone == 5 ? Theme.caution : Theme.faint;
+    font-size: Theme.label;
+    vertical-alignment: center;
+}
+
+/// How an agent stands: turning, a check, or in words.
+component AgentState inherits HorizontalLayout {
+    in property <AgentLine> agent;
+    spacing: 6px;
+    if agent.tone == 1: VerticalLayout { alignment: center; Spinner { size: 13px; tint: Theme.live; } }
+    if agent.tone == 2: VerticalLayout { alignment: center; Icon { source: Icons.check; size: 14px; tint: Theme.success; } }
+    if agent.tone != 1 && agent.tone != 2: Tone { tone: agent.tone; text: agent.state; }
+    if agent.time != "": Text { text: agent.time; color: agent.tone == 1 ? Theme.live : Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+}
+
+component AgentRow inherits VerticalLayout {
+    in property <AgentLine> agent;
+    in property <bool> first;
+    property <bool> opens: agent.steps.length > 0 || agent.task != "";
+    property <bool> open: root.opens && Work.flipped(agent.id, false, Work.flips);
+    if !root.first: Rectangle { height: 1px; background: Theme.edge; }
+    Rectangle {
+        height: agent.line == "" ? 38px : 52px;
+        background: touch.has-hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 6px;
+            touch := TouchArea {
+                horizontal-stretch: 1;
+                enabled: root.opens;
+                accessible-role: button;
+                accessible-label: agent.name + ", " + agent.state;
+                accessible-expandable: self.enabled;
+                accessible-expanded: root.open;
+                accessible-action-default => { Work.flip(agent.id, false); }
+                clicked => { Work.flip(agent.id, false); }
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            if agent.logo != "": Logo { provider: agent.logo; size: 16px; }
+                            if agent.logo == "": Icon { source: agent.thread ? Icons.open-thread : Icons.bot; size: 15px; tint: Theme.muted; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: 7px;
+                            Text { max-width: 420px; text: agent.name; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                            if agent.model != "": Text { text: agent.model; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 0; }
+                            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                        }
+                        if agent.line != "": Text { text: agent.line; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; min-width: 0px; }
+                    }
+                    if agent.files != "": Text { text: agent.files; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                    AgentState { agent: agent; }
+                    if root.opens: Chevron { open: root.open; }
+                }
+            }
+            if agent.working && (agent.run != "" || agent.thread): VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 10px; icon: Icons.stop-solid; tint: Theme.muted; label: "Stop " + agent.name; clicked => { if (agent.thread) { Work.stop-thread(agent.chat); } else { Work.stop-agent(agent.run); } } } }
+            if agent.chat != "": VerticalLayout { alignment: center; Button { tall: 26px; text: "Open"; clicked => { Work.open(agent.chat); } } }
+        }
+    }
+    if root.open: Rectangle { height: 1px; background: Theme.edge; }
+    if root.open: VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+        if agent.task != "": Text { text: agent.task; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+        if agent.steps.length > 0: VerticalLayout { spacing: 2px; for group in agent.steps: Steps { group: group; } }
+    }
+}
+
+/// Several agents working for one turn: "3 agents, 2 working".
+component Agents inherits VerticalLayout {
+    in property <AgentGroup> group;
+    property <bool> open: Work.flipped(group.id, group.stays, Work.flips);
+    spacing: 6px;
+    HorizontalLayout {
+        alignment: start;
+        head := TouchArea {
+            height: 24px;
+            width: line.preferred-width;
+            accessible-role: button;
+            accessible-label: group.head + group.about;
+            accessible-expandable: true;
+            accessible-expanded: root.open;
+            accessible-action-default => { Work.flip(group.id, group.stays); }
+            clicked => { Work.flip(group.id, group.stays); }
+            line := HorizontalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    for agent[at] in group.agents: VerticalLayout {
+                        alignment: center;
+                        visible: at < 3;
+                        if at < 3 && agent.logo != "": Logo { provider: agent.logo; size: 14px; }
+                        if at < 3 && agent.logo == "": Icon { source: Icons.bot; size: 14px; tint: head.has-hover ? Theme.text : Theme.muted; }
+                    }
+                }
+                HorizontalLayout {
+                    Text { text: group.head; color: head.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+                    if group.about != "": Text { text: ", " + group.about; color: group.running ? Theme.live : head.has-hover ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+                }
+                if group.time != "": Text { text: group.time; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                Chevron { open: root.open; }
+            }
+        }
+    }
+    if root.open: Rectangle {
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.edge;
+        clip: true;
+        VerticalLayout { padding: 1px; for agent[at] in group.agents: AgentRow { agent: agent; first: at == 0; } }
+    }
+}
+
+component Entries inherits VerticalLayout {
+    in property <[WorkEntry]> entries;
+    spacing: 2px;
+    for entry in root.entries: VerticalLayout {
+        if entry.group.agents.length > 0: Agents { group: entry.group; }
+        if entry.steps.steps.length > 0: Steps { group: entry.steps; }
+        if entry.thought != "": VerticalLayout { padding-top: 4px; padding-bottom: 4px; Text { text: entry.thought; color: Theme.faint; font-size: Theme.body; wrap: word-wrap; } }
+        if entry.said.length > 0: VerticalLayout { padding-top: 6px; padding-bottom: 6px; spacing: 10px; for block in entry.said: BlockView { block: block; } }
+    }
+}
+
+component PartView inherits VerticalLayout {
+    in property <Part> part;
+    in property <bool> live;
+    property <bool> open;
+    if part.kind == PartKind.block: BlockView { block: part.block; }
+    if part.kind == PartKind.stopped: HorizontalLayout {
+        padding-top: 6px;
+        spacing: 8px;
+        VerticalLayout { alignment: start; padding-top: 5px; Icon { source: Icons.warn; size: 14px; tint: Theme.danger; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: "Stopped early."; color: Theme.danger; font-size: Theme.body; }
+            Text { text: part.head; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+        }
+        if part.active != "": VerticalLayout { alignment: start; Button { tall: 26px; text: "Continue"; clicked => { Work.go-on(part.active); } } }
+    }
+    if part.kind == PartKind.note: Text { text: part.head; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+    if part.kind == PartKind.waiting: Rectangle {
+        height: 24px;
+        // A light passes over the words while it works.
+        property <float> at: Theme.still ? 0 : mod(Motion.now(), 2200) / 2200 * 1.8 - 0.4;
+        Text {
+            x: 0px;
+            height: 100%;
+            text: part.head;
+            color: Theme.still ? Theme.muted : @linear-gradient(90deg, Theme.muted 0%, Theme.muted clamp(parent.at - 0.2, 0, 1) * 100%, Theme.text clamp(parent.at, 0, 1) * 100%, Theme.muted clamp(parent.at + 0.2, 0, 1) * 100%, Theme.muted 100%);
+            font-size: Theme.body;
+            vertical-alignment: center;
+        }
+    }
+    if part.kind == PartKind.plan: VerticalLayout {
+        Line {
+            text: part.head;
+            open: root.open;
+            clicked => { root.open = !root.open; }
+            HorizontalLayout { padding-right: 2px; VerticalLayout { alignment: center; Icon { source: Icons.steps; size: 14px; } } }
+        }
+        if root.open: HorizontalLayout { padding-left: 22px; padding-top: 4px; padding-bottom: 8px; Todos { todos: part.todos; } }
+    }
+    if part.kind == PartKind.steps && part.head != "": VerticalLayout {
+        Line { text: part.head; sub: part.sub; open: root.open; opens: part.entries.length > 0; clicked => { root.open = !root.open; } }
+        if root.open: VerticalLayout { padding-top: 4px; Entries { entries: part.entries; } }
+    }
+    // While it works there is no line above them.
+    if part.kind == PartKind.steps && part.head == "": Entries { entries: part.entries; }
+}
+
+component PictureThumb inherits Rectangle {
+    in property <Sent> item;
+    property <int> state: Pictures.state(item.root, item.path, Pictures.known);
+    property <image> picture: Pictures.of(item.root, item.path, Pictures.known);
+    horizontal-stretch: 0;
+    width: state == 2 ? gone.preferred-width : state == 0 ? 144px : max(24px, min(220px, picture.width / max(1, picture.height) * 96px));
+    height: state == 2 ? 34px : 96px;
+    if root.state == 0: Rectangle { border-radius: Theme.medium; background: Theme.hover; opacity: Theme.still ? 1 : 0.75 + 0.25 * sin(Motion.now() / 2000 * 360deg); }
+    if root.state == 1: Rectangle {
+        border-radius: Theme.medium;
+        clip: true;
+        Image { width: 100%; height: 100%; source: root.picture; image-fit: cover; }
+        Rectangle { border-radius: Theme.medium; border-width: 1px; border-color: Theme.edge; }
+        TouchArea {
+            mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: "View " + root.item.name + " full size";
+            accessible-action-default => { self.clicked(); }
+            clicked => { Pictures.root = root.item.root; Pictures.name = root.item.name; Pictures.path = root.item.path; }
+        }
+    }
+    Rectangle {
+        visible: root.state == 2;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.edge;
+        gone := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Icon { source: Icons.picture; size: 14px; tint: Theme.muted; } }
+            Text { text: "Screenshot saved on another device (" + root.item.path + ")"; color: Theme.muted; font-size: Theme.caption; vertical-alignment: center; }
+        }
+    }
+}
+
+component FileChip inherits Rectangle {
+    in property <Sent> item;
+    height: 40px;
+    max-width: 240px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.hover;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 12px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: Theme.medium;
+                background: Theme.hover;
+                if root.item.note != "": Text { text: root.item.note; color: Theme.muted; font-size: 10px; font-weight: 500; }
+                if root.item.note == "": Icon { source: Icons.file; size: 13px; tint: Theme.muted; }
+            }
+        }
+        Text { text: root.item.name; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+    }
+}
+
+component NoteCard inherits Rectangle {
+    in property <Sent> item;
+    max-width: 260px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.raised;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 6px;
+        alignment: start;
+        if root.item.path != "": HorizontalLayout { alignment: start; PictureThumb { item: root.item; } }
+        HorizontalLayout {
+            padding-right: 8px;
+            spacing: 8px;
+            if root.item.path == "": VerticalLayout {
+                alignment: center;
+                Rectangle { width: 32px; height: 32px; border-radius: Theme.medium; background: Theme.hover; Icon { source: Icons.note; size: 13px; tint: Theme.muted; } }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text { text: root.item.name; color: root.item.note != "" ? Theme.muted : Theme.text; font-size: Theme.label; line-height-factor: Theme.snug; overflow: elide; }
+                if root.item.note != "": Text { text: root.item.note; color: Theme.text; font-size: Theme.label; line-height-factor: Theme.snug; wrap: word-wrap; overflow: elide; max-height: 36px; }
+            }
+        }
+    }
+}
+
+component SentItem inherits HorizontalLayout {
+    in property <Sent> item;
+    horizontal-stretch: 0;
+    if item.kind == 0: PictureThumb { item: root.item; }
+    if item.kind == 1: FileChip { item: root.item; }
+    if item.kind == 2: NoteCard { item: root.item; }
+}
+
+component Asking inherits Rectangle {
+    in property <WorkTurn> turn;
+    in property <string> chat;
+    in property <bool> busy;
+    property <bool> editing;
+    property <length> widest: root.width * 0.95;
+    over := TouchArea {
+        VerticalLayout {
+            spacing: 6px;
+            if turn.sent.length > 0: FlexboxLayout {
+                flex-direction: row;
+                flex-wrap: wrap;
+                alignment: end;
+                spacing: 8px;
+                for item in turn.sent: SentItem { item: item; }
+            }
+            if !root.editing && turn.text != "": Rectangle {
+                height: words.preferred-height + 20px;
+                measure := Text { visible: false; text: turn.text; font-size: Theme.lead; font-family: Theme.reading; }
+                Rectangle {
+                    x: parent.width - self.width;
+                    width: min(measure.preferred-width + 34px, root.widest);
+                    border-radius: 16px;
+                    background: Theme.bubble;
+                    words := Said { x: 16px; y: 10px; width: parent.width - 32px; text: turn.text; }
+                }
+            }
+            if !root.editing: HorizontalLayout {
+                height: 24px;
+                padding-right: 4px;
+                spacing: 2px;
+                alignment: end;
+                opacity: over.has-hover || App.over-actions ? 1 : 0;
+                Text { text: turn.when + "  "; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+                Act { icon: Icons.edit; label: "Edit"; clicked => { root.editing = true; } }
+                CopyButton { text: turn.text; label: "Copy"; }
+                Act { icon: Icons.fork; label: "Fork from here"; clicked => { Work.fork(root.chat, turn.id); } }
+                Act { icon: Icons.rewind; label: "Rewind to here"; clicked => { Work.rewind(root.chat, turn.id); } }
+            }
+            if root.editing: Rectangle {
+                height: change.preferred-height + 64px;
+                border-radius: 16px;
+                background: Theme.bubble;
+                init => { change.text = turn.text; change.focus(); }
+                function save() {
+                    if (change.text != "" && change.text != turn.text) { Work.edit(root.chat, turn.id, change.text); }
+                    root.editing = false;
+                }
+                change := TextInput {
+                    x: 16px;
+                    y: 12px;
+                    width: parent.width - 32px;
+                    height: self.preferred-height;
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Theme.text;
+                    font-size: Theme.lead;
+                    selection-background-color: Theme.selection;
+                    selection-foreground-color: Theme.text;
+                    accessible-role: text-input;
+                    accessible-label: "Edit message";
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) { root.editing = false; return accept; }
+                        if (event.text == Key.Return && event.modifiers.control) { save(); return accept; }
+                        reject
+                    }
+                }
+                HorizontalLayout {
+                    x: parent.width - self.width - 12px;
+                    y: parent.height - 40px;
+                    height: 28px;
+                    width: self.preferred-width;
+                    spacing: 6px;
+                    Button { tall: 28px; text: "Cancel"; clicked => { root.editing = false; } }
+                    Button { tall: 28px; text: "Send"; primary: true; enabled: change.text != "" && change.text != turn.text; clicked => { save(); } }
+                }
+            }
+        }
+    }
+}
+
+component Reply inherits Rectangle {
+    in property <WorkTurn> turn;
+    in property <string> chat;
+    in property <bool> last;
+    over := TouchArea {
+        VerticalLayout {
+            padding-right: root.width * 0.05;
+            // What stands between two parts depends on both.
+            for part[at] in turn.parts: VerticalLayout {
+                padding-top: at == 0 ? 0px : (part.kind == PartKind.block && part.first ? 12px : (part.kind == PartKind.steps && part.head == "" ? (turn.parts[at - 1].kind == PartKind.steps && turn.parts[at - 1].head == "" ? 2px : 8px) : 11px));
+                PartView { part: part; live: turn.live; }
+            }
+            if turn.changed.length > 0: VerticalLayout { padding-top: 14px; padding-bottom: 4px; ChangesCard { turn: turn; } }
+            if !turn.live && !turn.notice: HorizontalLayout {
+                height: 30px;
+                padding-top: 6px;
+                // The first icon stands under the words.
+                padding-left: -6px;
+                spacing: 3px;
+                alignment: start;
+                opacity: root.last || over.has-hover || App.over-actions ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+                CopyButton { text: turn.text; label: "Copy"; }
+                Act { icon: Icons.fork; label: "Fork from here"; clicked => { Work.fork(root.chat, turn.id); } }
+                Act { icon: Icons.rewind; label: "Undo this turn"; clicked => { Work.rewind(root.chat, turn.id); } }
+                ReadButton { about: turn.id; text: turn.text; }
+                Text { text: "  " + turn.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            }
+        }
+    }
+    ReplyMenu { text: turn.text; }
+}
+
+export component WorkTurnView inherits VerticalLayout {
+    in property <WorkTurn> turn;
+    in property <string> chat;
+    in property <bool> busy;
+    /// The newest one: what you can do with it always shows.
+    in property <bool> last;
+    if turn.yours: Asking { turn: turn; chat: root.chat; busy: root.busy; }
+    if !turn.yours: Reply { turn: turn; chat: root.chat; last: root.last; }
+}

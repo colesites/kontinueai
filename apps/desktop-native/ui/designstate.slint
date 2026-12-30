@@ -1,0 +1,146 @@
+// What the Design screen shows and asks for. Rust fills it (src/ui/design.rs);
+// the canvas itself is a web page (src/design/canvas.js).
+
+export struct DesignCard { id: string, name: string, about: string, thumb: image, has-thumb: bool, busy: bool }
+export struct DesignSaid { yours: bool, text: string, drew: string, problem: string }
+export struct DesignLayer { id: string, name: string, kind: string, depth: int, opens: bool, open: bool, hidden: bool, locked: bool, on: bool }
+export struct DesignToken { name: string, value: string, night: string, color: color, dark: color, is-color: bool, has-night: bool, uses: int }
+/// A screen as it was built, and how close it came.
+export struct DesignMatch { screen: string, score: string, good: bool, about: string }
+/// An agent, or a picture that goes with your message.
+export struct DesignPicture { name: string, picture: image }
+
+/// What is selected on the canvas, ready to read. Empty text is "mixed or none".
+export struct DesignFacts {
+    name: string, kind: string,
+    w: string, h: string,
+    /// 0 fixed, 1 fills its parent, 2 as big as what is in it.
+    w-mode: int, h-mode: int,
+    free: bool, x: string, y: string,
+    holds: bool,
+    /// 0 plain, 1 row, 2 column, 3 grid.
+    layout: int, wrap: bool, gap: string, columns: string,
+    /// 0 start, 1 middle, 2 end, 3 stretched; and 3 spread out for `justify`.
+    align: int, justify: int,
+    pt: string, pr: string, pb: string, pl: string,
+    is-text: bool, is-picture: bool,
+    font: string, size: string, weight: string, line: string, spacing: string, side: int,
+    ink: color, ink-name: string,
+    fill: color, fill-name: string, has-fill: bool, image: bool,
+    border: string, edge: color, edge-name: string,
+    radius: string, shadow: string, opacity: string, blur: string, clips: bool,
+    /// "Only this", "All 6 card".
+    reach: [string], reach-at: int,
+    state: string,
+    goes: string, locked: bool, hidden: bool, css: string,
+}
+
+export global DesignUi {
+    /// Where the right side of its pane is in the window.
+    in-out property <length> edge;
+    in property <[DesignCard]> designs;
+    /// The design on the canvas, "" for the list.
+    in property <string> open;
+    in property <string> name;
+    in property <string> project;
+
+    // The conversation.
+    in property <[DesignSaid]> said;
+    in-out property <string> draft;
+    in property <bool> busy;
+    /// What it is drawing now.
+    in property <string> doing;
+    in property <string> model;
+    in property <string> model-logo;
+    in property <int> tries: 1;
+    in property <[DesignPicture]> pictures;
+    /// What your words are about: the selection.
+    in property <string> about;
+    in-out property <int> to-end;
+
+    // The canvas.
+    /// 0 chat, 1 layers.
+    in-out property <int> tab;
+    in-out property <bool> left: true;
+    in-out property <bool> right: true;
+    in property <bool> ready;
+    in property <string> tool: "select";
+    in property <string> zoom: "100%";
+    in property <bool> undo;
+    in property <bool> redo;
+    in property <bool> dark;
+    in property <string> playing;
+    in property <[DesignLayer]> layers;
+    in property <[DesignToken]> tokens;
+    in property <int> screens;
+
+    // What is selected: 0 nothing, 1 a screen, 2 a layer, 3 several layers.
+    in property <int> chosen;
+    in property <DesignFacts> facts;
+    in property <string> screen-name;
+    in property <string> screen-width;
+    in property <string> screen-height;
+    in property <string> screen-size;
+    in property <string> screen-also;
+    /// Another try at this screen, "" for one of its own.
+    in property <string> screen-of;
+    in property <string> screen-source;
+
+    // Building it.
+    in property <bool> building;
+    /// Taking its pictures for the agent.
+    in property <bool> preparing;
+    in property <[DesignMatch]> matches;
+    in-out property <bool> comparing;
+    in-out property <string> page-url;
+    in property <string> compare-screen;
+    in property <bool> checking;
+    in property <string> check-problem;
+    in property <string> score;
+    in property <bool> good;
+    in property <[string]> notes;
+    in property <image> drawn;
+    in property <image> built;
+    in property <image> marked;
+    in property <bool> has-built;
+    /// 0 beside each other, 1 one over the other, 2 what differs.
+    in-out property <int> view;
+
+    // Colours.
+    /// What the colours that are open are for.
+    in property <string> colour-for;
+    in property <color> colour;
+    in property <string> colour-text;
+    in property <bool> colour-none;
+
+    // The list.
+    callback look();
+    callback open-design(id: string);
+    callback back();
+    callback new-blank();
+    callback send();
+    callback stop();
+    callback attach();
+    callback detach(at: int);
+    callback set-tries(count: int);
+
+    // The canvas.
+    /// One of its commands: "undo", "zoom:fit", "tool:text".
+    callback run(what: string);
+    /// Sets something of what is selected.
+    callback set(what: string, value: string);
+    callback layer(id: string, add: bool);
+    callback point(id: string);
+    callback fold(id: string);
+    callback name-layer(id: string, name: string);
+    callback mark(what: string, id: string);
+    callback token(name: string, value: string, night: bool);
+    callback colours(what: string, x: length, y: length);
+    callback pick-colour(value: string, done: bool);
+    callback play();
+    callback build();
+    callback compare(screen: string);
+    callback check();
+    callback fix();
+    callback use-picture();
+}

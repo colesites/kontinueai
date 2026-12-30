@@ -18,5 +18,8 @@ export {
 export {
 	buildSearchFallbackContent,
 	collectPerplexitySearchResults,
+	collectResearch,
+	type MessageResearch,
 	type SearchResultSummary,
+	savedResearchPart,
 } from "@repo/core/chat-search-results";

@@ -15,6 +15,8 @@ export default function HomePage() {
 		setSelectedModel,
 		webSearchEnabled,
 		toggleWebSearch,
+		deepResearch,
+		setDeepResearch,
 		reasoningEnabled,
 		toggleReasoning,
 		imageAspectRatio,
@@ -104,6 +106,8 @@ export default function HomePage() {
 								onModelChange={setSelectedModel}
 								webSearchEnabled={webSearchEnabled}
 								onWebSearchToggle={toggleWebSearch}
+								deepResearch={deepResearch}
+								onDeepResearchChange={setDeepResearch}
 								reasoningEnabled={reasoningEnabled}
 								onReasoningToggle={toggleReasoning}
 								imageAspectRatio={imageAspectRatio}

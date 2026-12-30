@@ -21,6 +21,7 @@ import { getPersistedPlanTier } from "../lib/plan";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { requireServerSecret } from "./lib/serverSecret";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Kode usage, metered in micro-dollars of real model cost.
@@ -354,11 +355,6 @@ type RecordArgs = {
 	outputTokens: number;
 	cachedInputTokens?: number;
 };
-
-function requireServerSecret(secret: string) {
-	const expected = process.env.KODE_SERVER_SECRET;
-	if (!expected || secret !== expected) throw new Error("Unauthorized");
-}
 
 async function recordUsage(ctx: MutationCtx, user: Doc<"users">, args: RecordArgs) {
 	const model = getKodeModelById(args.modelId);

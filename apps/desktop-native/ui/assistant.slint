@@ -1,0 +1,446 @@
+// Assistant: one conversation. It writes first when something needs you, you
+// answer or ask, and what it wants to change waits for your yes.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { BlockView, CopyButton, Action, ReplyMenu } from "message.slint";
+import { Shell, Send, Idea } from "composer.slint";
+import { Speech, Talk, Placed, TalkBar, DictateButton, SpeechProblem } from "speech.slint";
+import { Assist, AssistTurn, AssistKind, AssistChip } from "assiststate.slint";
+import { Select, Icon, IconButton, Button, Press, BoxField, Switch, Spinner, Pulse, Quiet, Veil, ToEnd, WordsMenu } from "parts.slint";
+import { PageFrame, PageTop, Boxed, BoxLine } from "page.slint";
+
+component Chip inherits Press {
+    in property <string> text;
+    in property <bool> on;
+    height: 28px;
+    horizontal-stretch: 0;
+    label: text;
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.on ? Theme.selected : root.hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 10px;
+            Text { text: root.text; color: root.on || root.hover ? Theme.text : Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> description;
+    padding-left: 20px; padding-right: 20px; padding-top: 14px; padding-bottom: 14px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1; spacing: 2px; alignment: center;
+        Text { text: root.label; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+        if root.description != "": Text { text: root.description; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+    }
+    HorizontalLayout { spacing: 10px; alignment: end; @children }
+}
+
+component AssistSettings inherits Flickable {
+    content-height: max(self.height, body.preferred-height);
+    mouse-drag-pan-enabled: false;
+    body := VerticalLayout {
+        property <length> inner: min(760px, parent.width) - 48px;
+        x: (parent.width - self.inner) / 2;
+        width: self.inner;
+        padding-top: 24px;
+        padding-bottom: 48px;
+        alignment: start;
+    VerticalLayout {
+            spacing: 18px;
+            Boxed {
+                SettingRow { label: "Write to me first"; description: "Briefs, and news when something needs you. Off, it still answers when you write."; Switch { label: "Write to me first"; on: Assist.draft-enabled; clicked => { Assist.draft-enabled = !Assist.draft-enabled; } } }
+            }
+            VerticalLayout {
+                spacing: 18px;
+                opacity: Assist.draft-enabled ? 1 : 0.5;
+                // Morning brief.
+                VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Morning brief"; color: Theme.muted; font-size: Theme.label; font-weight: 500; }
+                    Boxed {
+                        VerticalLayout {
+                            SettingRow {
+                                label: "Send a brief";
+                                description: "At this time in " + Assist.draft-timezone + ".";
+                                BoxField { width: 92px; tall: 32px; opacity: Assist.draft-brief-enabled ? 1 : 0.5; placeholder: "08:00"; text <=> Assist.draft-brief-time; }
+                                Switch { label: "Send a brief"; on: Assist.draft-brief-enabled; clicked => { Assist.draft-brief-enabled = !Assist.draft-brief-enabled; } }
+                            }
+                            BoxLine { }
+                            HorizontalLayout {
+                                padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 12px; spacing: 6px; alignment: start;
+                                for day[at] in Assist.draft-days: Chip { text: day.label; on: day.on; clicked => { Assist.toggle-day(at); } }
+                            }
+                        }
+                    }
+                }
+                // Through the day.
+                VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Through the day"; color: Theme.muted; font-size: Theme.label; font-weight: 500; }
+                    Boxed {
+                        VerticalLayout {
+                            SettingRow {
+                                label: "Check for what needs you";
+                                description: Assist.can-watch ? "Between 7am and 9pm. You get a notification only when something new comes up." : "Included with Plus and up.";
+                                if Assist.can-watch: every := Select { text: Assist.draft-watch; clicked => { Work.list-menu("assist-watch", ""); App.show(Over.work-before, { x: every.absolute-position.x + every.width, y: every.absolute-position.y + 36px }); } }
+                                Switch { label: "Check for what needs you"; on: Assist.can-watch && Assist.draft-watch-enabled; enabled: Assist.can-watch; clicked => { Assist.draft-watch-enabled = !Assist.draft-watch-enabled; } }
+                            }
+                            BoxLine { }
+                            VerticalLayout {
+                                padding-left: 20px; padding-right: 20px; padding-top: 14px; padding-bottom: 14px; spacing: 8px;
+                                Text { text: "Anything to watch for?"; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+                                BoxField { tall: 34px; placeholder: "For example: emails from my manager, failing deploys"; text <=> Assist.draft-notes; }
+                            }
+                        }
+                    }
+                }
+                // Apps it reads.
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        Text { text: "Apps it reads"; color: Theme.muted; font-size: Theme.label; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                        Button { tall: 28px; text: "Connect apps"; clicked => { Assist.connect-apps(); } }
+                    }
+                    Boxed {
+                        if Assist.draft-sources.length == 0: VerticalLayout {
+                            padding: 20px;
+                            Text {
+                                text: "No apps connected. Connect Gmail, Calendar, GitHub and others.";
+                                color: Theme.muted; font-size: Theme.body; wrap: word-wrap;
+                            }
+                        }
+                        if Assist.draft-sources.length > 0: HorizontalLayout {
+                            padding-left: 20px; padding-right: 20px; padding-top: 14px; padding-bottom: 14px; spacing: 6px; alignment: start;
+                            for src in Assist.draft-sources: Chip { text: src.label; on: src.on; clicked => { Assist.toggle-source(src.id); } }
+                        }
+                    }
+                }
+                // Notify me.
+                VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Notify me"; color: Theme.muted; font-size: Theme.label; font-weight: 500; }
+                    Boxed {
+                        VerticalLayout {
+                            SettingRow { label: "Push notifications"; description: "On your phone and in the browser."; Switch { label: "Push notifications"; on: Assist.draft-push; clicked => { Assist.draft-push = !Assist.draft-push; } } }
+                            BoxLine { }
+                            SettingRow { label: "Email"; Switch { label: "Email"; on: Assist.draft-email; clicked => { Assist.draft-email = !Assist.draft-email; } } }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px; alignment: start;
+                Button { primary: true; text: Assist.saving ? "Saving" : "Save"; enabled: !Assist.saving; clicked => { Assist.save(); } }
+                if Assist.save-error != "": Text { text: Assist.save-error; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
+/// Something it wants to change. It runs only when you say so.
+component Suggestion inherits Rectangle {
+    in property <AssistTurn> turn;
+    property <bool> settled: turn.status == "done" || turn.status == "dismissed";
+    height: all.preferred-height;
+    all := VerticalLayout {
+        if root.settled: HorizontalLayout {
+            height: 24px;
+            spacing: 9px;
+            alignment: start;
+            VerticalLayout { alignment: center; Icon { source: turn.status == "done" ? Icons.check : Icons.close; size: 14px; tint: turn.status == "done" ? Theme.success : Theme.faint; } }
+            Text { text: turn.title; color: turn.status == "done" ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; overflow: elide; min-width: 0px; }
+            Text { text: turn.status == "done" ? "Done" : "Not done"; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+        if !root.settled: Rectangle {
+            border-radius: Theme.large;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.edge;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { text: turn.title; color: Theme.text; font-size: Theme.body; font-weight: 500; horizontal-stretch: 1; wrap: word-wrap; }
+                    if turn.source != "": Text { text: turn.source; color: Theme.faint; font-size: Theme.label; }
+                }
+                if turn.will != "": Text { text: turn.will; color: Theme.muted; font-size: Theme.body; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+                if turn.status == "failed" && turn.result != "": Text { text: turn.result; color: Theme.danger; font-size: Theme.body; wrap: word-wrap; }
+                HorizontalLayout {
+                    padding-top: 8px;
+                    spacing: 6px;
+                    alignment: start;
+                    Button { tall: 30px; primary: true; text: turn.busy ? "Working on it" : turn.status == "failed" ? "Try again" : "Yes, do it"; enabled: !turn.busy; clicked => { Assist.approve(turn.id); } }
+                    if !turn.busy: Button { tall: 30px; text: "No"; clicked => { Assist.dismiss(turn.id); } }
+                    if !turn.busy: Button { tall: 30px; text: "Change it"; clicked => { Assist.answer(turn.id); } }
+                }
+            }
+        }
+    }
+}
+
+component Mine inherits Rectangle {
+    in property <AssistTurn> turn;
+    height: all.preferred-height;
+    all := VerticalLayout {
+        spacing: 5px;
+        if turn.about != "": HorizontalLayout {
+            alignment: end;
+            spacing: 6px;
+            VerticalLayout { alignment: center; Icon { source: Icons.reply; size: 11px; tint: Theme.faint; } }
+            Text { text: turn.about; color: Theme.faint; font-size: Theme.label; overflow: elide; max-width: root.width * 0.7; }
+        }
+        Rectangle {
+            height: words.preferred-height + 20px;
+            line := Text { visible: false; text: turn.text; font-size: Theme.lead; }
+            Rectangle {
+                x: parent.width - self.width;
+                width: min(line.preferred-width + 34px, parent.width * 0.8);
+                height: 100%;
+                border-radius: 16px;
+                background: Theme.bubble;
+                opacity: turn.busy ? 0.6 : 1;
+                words := Text { x: 16px; y: 10px; width: parent.width - 32px; text: turn.text; color: Theme.text; font-size: Theme.lead; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+            }
+        }
+    }
+    ReplyMenu { text: turn.text; }
+}
+
+component Its inherits Rectangle {
+    in property <AssistTurn> turn;
+    property <bool> running: turn.status == "running";
+    property <bool> first: turn.kind == AssistKind.brief || turn.kind == AssistKind.alert;
+    height: all.preferred-height;
+    over := TouchArea {
+        all := VerticalLayout {
+            spacing: 9px;
+            if root.first: HorizontalLayout {
+                spacing: 8px;
+                Text { text: turn.title; color: Theme.text; font-size: Theme.lead; font-weight: 600; wrap: word-wrap; vertical-alignment: center; }
+                Text { text: turn.source != "" ? turn.source + ", " + turn.when : turn.when; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; }
+            }
+            for block in turn.blocks: BlockView { block: block; }
+            if root.running: HorizontalLayout {
+                height: 22px;
+                spacing: 9px;
+                VerticalLayout { alignment: center; Pulse { } }
+                Text { text: turn.working != "" ? turn.working : "Thinking"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; accessible-role: text; accessible-label: self.text; }
+            }
+            if !root.running && turn.result != "": HorizontalLayout {
+                height: 24px;
+                spacing: 8px;
+                alignment: start;
+                Text { text: turn.result; color: turn.status == "failed" ? Theme.danger : Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Quiet { icon: Icons.again; text: "Try again"; clicked => { Assist.again(turn.id); } } }
+            }
+            if !root.running && turn.result == "": HorizontalLayout {
+                height: 24px;
+                padding-left: -4px;
+                spacing: 2px;
+                alignment: start;
+                opacity: over.has-hover ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+                Action { icon: Icons.reply; label: "Reply to this"; clicked => { Assist.answer(turn.id); } }
+                CopyButton { text: turn.text; label: "Copy"; }
+                if turn.url != "": Action { icon: Icons.outside; label: "Open"; clicked => { Assist.open-link(turn.url); } }
+                if turn.kind == AssistKind.alert: Action { icon: Icons.close; label: "Put away"; clicked => { Assist.dismiss(turn.id); } }
+                if !root.first: Text { text: " " + turn.when; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+            }
+        }
+    }
+    ReplyMenu { text: turn.text; }
+}
+
+/// The message box.
+component Say inherits Rectangle {
+    property <bool> talking: Speech.owner == "assistant" && Speech.talk != Talk.idle;
+    property <bool> trouble: Speech.owner == "assistant" && Speech.problem != "";
+    property <int> news: Speech.news;
+    property <int> focus-asked: Assist.focus;
+    property <length> top: 14px + (Assist.about != "" ? 34px : 0px) + (root.trouble ? 24px : 0px);
+    changed focus-asked => { input.focus(); }
+    init => { input.focus(); }
+    changed news => {
+        if (Speech.owner == "assistant") {
+            root.take(Speech.write(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset));
+            if (Speech.sends && Speech.talk == Talk.idle) { root.send(); }
+        }
+    }
+    function take(new: Placed) { if (new.text != input.text) { input.text = new.text; input.set-selection-offsets(new.anchor, new.cursor); } }
+    function dictate() { Speech.toggle("assistant", input.anchor-position-byte-offset, input.cursor-position-byte-offset); input.focus(); }
+    function send() {
+        if (root.talking) { Speech.send(); return; }
+        if (input.text != "") { Assist.send(input.text); Assist.sent += 1; }
+    }
+    height: root.top + area.height + 48px;
+    Shell {
+        lit: input.has-focus;
+        pressed => { input.focus(); }
+        if Assist.about != "": Rectangle {
+            x: 10px; y: 10px; width: parent.width - 20px; height: 30px;
+            border-radius: 14px;
+            background: Theme.hover;
+            HorizontalLayout {
+                padding-left: 12px; padding-right: 4px; spacing: 8px;
+                VerticalLayout { alignment: center; Icon { source: Icons.reply; size: 12px; tint: Theme.muted; } }
+                Text { text: Assist.about; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 12px; around: 11px; icon: Icons.close; label: "Don't answer this message"; clicked => { Assist.answer(""); } } }
+            }
+        }
+        area := Flickable {
+            x: 20px;
+            y: root.top;
+            width: parent.width - 40px;
+            height: clamp(input.preferred-height, 24px, 190px);
+            content-height: max(self.height, input.preferred-height);
+            mouse-drag-pan-enabled: false;
+            input := TextInput {
+                width: 100%;
+                height: max(area.height, self.preferred-height);
+                single-line: false;
+                wrap: word-wrap;
+                text <=> Assist.draft;
+                edited => { Speech.edited("assistant", self.text); }
+                color: Theme.text;
+                font-size: Theme.lead;
+                font-family: Theme.reading;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                accessible-role: text-input;
+                accessible-label: "Message your assistant";
+                accessible-value: self.text;
+                cursor-position-changed(at) => {
+                    if (at.y + area.content-y < 0) { area.content-y = -at.y; }
+                    if (at.y + 20px + area.content-y > area.height) { area.content-y = area.height - at.y - 20px; }
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.Return && !event.modifiers.shift && !event.modifiers.alt && (App.enter-sends || event.modifiers.control)) { root.send(); return accept; }
+                    if (event.text == Key.Escape && root.talking) { root.dictate(); return accept; }
+                    if (event.text == Key.Escape && Assist.about != "") { Assist.answer(""); return accept; }
+                    if (event.text == Key.Escape && Assist.writing) { Assist.stop(); return accept; }
+                    reject
+                }
+            }
+        }
+        Rectangle {
+            x: area.x; y: area.y; width: area.width; height: area.height;
+            WordsMenu {
+                selected: input.has-selection;
+                cut => { input.focus(); input.cut(); }
+                copy => { input.copy(); }
+                paste => { input.focus(); input.paste(); }
+                select-all => { input.focus(); input.select-all(); }
+            }
+        }
+        if input.text == "" && input.preedit-text == "": Text { x: 20px; y: root.top; text: "Message your assistant"; color: Theme.faint; font-size: Theme.lead; font-family: Theme.reading; }
+        if root.trouble: SpeechProblem { x: 20px; y: root.top - 24px; width: parent.width - 40px; height: 20px; }
+        if root.talking: TalkBar { x: 14px; y: parent.height - 41px; width: parent.width - 26px; height: 30px; stop => { root.dictate(); } send => { root.send(); } }
+        if !root.talking: HorizontalLayout {
+            x: 11px; y: parent.height - 41px; width: parent.width - 21px; height: 32px;
+            spacing: 6px;
+            VerticalLayout { alignment: center; Quiet { icon: Icons.plugins; text: Assist.reads; label: "The apps it reads"; clicked => { Assist.connect-apps(); } } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; DictateButton { size: 30px; icon-size: 15px; around: 15px; clicked => { root.dictate(); } } }
+            // It takes several messages at once, so this only stops it while the box is empty.
+            VerticalLayout { alignment: center; Send { busy: Assist.writing && input.text == ""; ready: input.text != ""; clicked => { if (Assist.writing && input.text == "") { Assist.stop(); } else { root.send(); } } } }
+        }
+    }
+}
+
+component Conversation inherits Rectangle {
+    property <length> column: min(768px, root.width - 48px);
+    property <bool> fresh: Assist.turns.length == 0;
+    property <bool> follow: true;
+    property <length> grown-from;
+    property <bool> adding-earlier;
+    property <length> end: min(0px, thread.height - thread.content-height);
+    property <int> sent: Assist.sent;
+    changed sent => { root.follow = true; thread.content-y = root.end; }
+    changed end => {
+        if (root.follow) { thread.content-y = root.end; }
+        else if (root.adding-earlier) { root.adding-earlier = false; thread.content-y = root.end + root.grown-from; }
+    }
+    clip: true;
+    thread := Flickable {
+        width: 100%; height: 100%;
+        content-width: self.width;
+        content-height: max(self.height, turns.preferred-height);
+        mouse-drag-pan-enabled: false;
+        flicked => { root.follow = self.content-y <= root.end + 40px; }
+        turns := VerticalLayout {
+            x: (root.width - root.column) / 2;
+            y: thread.content-height - self.preferred-height;
+            width: root.column;
+            height: self.preferred-height;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 24px;
+            padding-bottom: box.height + 44px;
+            spacing: 15px;
+            alignment: start;
+            if Assist.earlier: HorizontalLayout {
+                alignment: center;
+                Button { text: "Show earlier messages"; clicked => { root.follow = false; root.grown-from = thread.content-y - root.end; root.adding-earlier = true; Assist.show-earlier(); } }
+            }
+            for turn in Assist.turns: VerticalLayout {
+                spacing: 15px;
+                if turn.day != "": Text { text: turn.day; color: Theme.faint; font-size: Theme.label; horizontal-alignment: center; }
+                if turn.kind == AssistKind.yours: Mine { turn: turn; }
+                if turn.kind == AssistKind.action: Suggestion { turn: turn; }
+                if turn.kind != AssistKind.yours && turn.kind != AssistKind.action: Its { turn: turn; }
+            }
+        }
+    }
+    if root.fresh: VerticalLayout {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - box.height - self.height) / 2;
+        width: root.column;
+        height: self.preferred-height;
+        spacing: 24px;
+        Text { text: "What should I take off your plate?"; color: Theme.text; font-size: 24px; font-family: Theme.title; letter-spacing: -0.6px; horizontal-alignment: center; }
+        FlexboxLayout {
+            alignment: center;
+            spacing: 8px;
+            Idea { icon: Icons.bell; text: "What needs me today?"; clicked => { Assist.send(self.text); } }
+            Idea { icon: Icons.assistant; text: "Send me a brief every weekday at 8:00"; clicked => { Assist.send(self.text); } }
+            Idea { icon: Icons.radar; text: "Tell me when a deployment fails"; clicked => { Assist.send(self.text); } }
+            Idea { icon: Icons.due; text: "Every Friday at 16:00, sum up what was merged"; clicked => { Assist.send(self.text); } }
+        }
+    }
+    Veil { y: box.y + box.height * 0.4; height: parent.height - self.y; }
+    if !root.follow && thread.content-y > root.end + 40px: ToEnd { x: (parent.width - self.width) / 2; y: box.y - 40px; clicked => { root.follow = true; thread.content-y = root.end; } }
+    box := Say { x: (parent.width - self.width) / 2; y: parent.height - self.height - 18px; width: root.column; }
+}
+
+export component AssistantPage inherits PageFrame {
+    init => { Assist.tabbed(Assist.tab); }
+    PageTop {
+        title: Assist.tab == 1 ? "Assistant settings" : "Assistant";
+        Text { text: Assist.notice != "" ? Assist.notice : Assist.tab == 1 ? "" : Assist.summary; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        if Assist.can-use && Assist.tab == 1: VerticalLayout { alignment: center; Button { tall: 30px; text: "Back to the conversation"; clicked => { Assist.tab = 0; Assist.tabbed(0); } } }
+        if Assist.can-use && Assist.tab == 0: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 15px; icon: Icons.sliders; label: "Assistant settings"; clicked => { Assist.tab = 1; Assist.tabbed(1); } } }
+        if Assist.can-use && Assist.tab == 0: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 15px; icon: Icons.more; label: "More"; clicked => { Work.list-menu("assist-more", ""); App.show(Over.work-before, { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 34px }); } } }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        if Assist.loading: HorizontalLayout {
+            alignment: center; spacing: 9px;
+            if Assist.trouble == "": VerticalLayout { alignment: center; Pulse { } }
+            Text { text: Assist.trouble != "" ? Assist.trouble : "Loading the conversation"; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+        }
+        if !Assist.loading && !Assist.can-use: VerticalLayout {
+            alignment: center; spacing: 14px;
+            Text { text: "An assistant that writes to you first"; color: Theme.text; font-size: 24px; font-family: Theme.title; letter-spacing: -0.6px; horizontal-alignment: center; }
+            HorizontalLayout { alignment: center; Text { width: min(460px, root.width - 60px); text: "It reads your calendar, mail, GitHub and tasks, sends a morning brief, tells you what needs you, and answers whenever you write. It changes nothing without your yes. Included with every paid plan."; color: Theme.muted; font-size: Theme.body; line-height-factor: Theme.relaxed; horizontal-alignment: center; wrap: word-wrap; } }
+            HorizontalLayout { alignment: center; Button { primary: true; text: "See plans"; clicked => { Assist.see-plans(); } } }
+        }
+        if !Assist.loading && Assist.can-use && Assist.tab == 0: Conversation { }
+        if !Assist.loading && Assist.can-use && Assist.tab == 1: AssistSettings { width: 100%; height: 100%; }
+    }
+}

@@ -1,0 +1,117 @@
+// The lists above a message box: `/` for commands and skills, `@` for the
+// project's files. Rust fills them (src/ui/pick.rs).
+import { Theme, Icons } from "theme.slint";
+import { Icon, IconButton, Card } from "parts.slint";
+import { Placed } from "speech.slint";
+
+/// `y` is where the row is in the list, past its heading.
+export struct PickLine { heading: string, name: string, about: string, tag: string, folder: bool, y: float }
+export struct PickedChip { title: string, about: string, skill: bool }
+
+export global Pick {
+    /// The pane whose box it is above; "" when closed.
+    in property <string> owner;
+    in property <bool> mention;
+    /// The folder `@` is in, with its slash.
+    in property <string> folder;
+    in property <[PickLine]> lines;
+    in property <float> tall;
+    in-out property <int> active;
+    /// The message, and where the caret is in bytes.
+    callback look(owner: string, text: string, caret: int);
+    callback choose(owner: string, text: string, at: int) -> Placed;
+    callback shut(text: string, caret: int) -> Placed;
+    /// A new line inside a list; `anchor` below 0 for a plain one.
+    callback new-line(text: string, anchor: int, cursor: int) -> Placed;
+    callback stash(text: string);
+    callback unchip(owner: string);
+    /// Goes up when the + menu asks for commands.
+    in-out property <int> asked;
+    /// Changes when the draft in front is to be put aside.
+    in-out property <int> put-aside;
+    public function step(by: int) {
+        self.active = Math.mod(self.active + by + self.lines.length, self.lines.length);
+    }
+}
+
+component Line inherits TouchArea {
+    in property <PickLine> line;
+    in property <bool> active;
+    height: 32px;
+    accessible-role: list-item;
+    accessible-label: line.name;
+    accessible-description: line.about;
+    accessible-action-default => { self.clicked(); }
+    Rectangle { border-radius: Theme.medium; background: root.active ? Theme.selected : transparent; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: Pick.mention ? 10px : 12px;
+        if Pick.mention: VerticalLayout { alignment: center; Icon { source: line.folder ? Icons.folder : Icons.file; size: 13px; tint: Theme.muted; } }
+        Text { text: line.name; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; max-width: root.width * 0.7; }
+        Text { text: line.about; color: Pick.mention ? Theme.faint : Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        if line.tag != "": Text { text: line.tag; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        if line.folder: VerticalLayout { alignment: center; Icon { source: Icons.right; size: 12px; tint: Theme.faint; } }
+    }
+}
+
+/// Sits above the box: give it the box's width; its place is up to it.
+export component Picker inherits Card {
+    in property <length> most;
+    callback chosen(at: int);
+    property <length> head: Pick.mention && Pick.folder != "" ? 24px : 0px;
+    property <length> shown: min(Pick.mention ? 288px : 308px, Pick.tall * 1px);
+    property <int> active: Pick.active;
+    // The one the keys are on stays in sight, with its heading.
+    changed active => {
+        if (active >= Pick.lines.length) { return; }
+        if (Pick.lines[active].y * 1px + list.content-y < 28px) { list.content-y = min(0px, 28px - Pick.lines[active].y * 1px); }
+        if (Pick.lines[active].y * 1px + 32px + list.content-y > list.height) { list.content-y = list.height - 32px - Pick.lines[active].y * 1px; }
+    }
+    width: Pick.mention ? min(384px, most) : most;
+    height: head + shown + 12px;
+    // Clicks between rows don't reach what is underneath.
+    TouchArea { }
+    if root.head > 0: Text { x: 16px; y: 6px; width: parent.width - 32px; height: 24px; text: Pick.folder; color: Theme.faint; font-size: Theme.caption; font-family: Theme.mono; vertical-alignment: center; overflow: elide; }
+    list := Flickable {
+        x: 6px;
+        y: 6px + root.head;
+        width: parent.width - 12px;
+        height: root.shown;
+        content-height: Pick.tall * 1px;
+        mouse-drag-pan-enabled: false;
+        for line[at] in Pick.lines: Rectangle {
+            x: 0px;
+            y: line.y * 1px;
+            width: list.width;
+            height: 32px;
+            if line.heading != "": Text { x: 10px; y: -28px; height: 28px; text: line.heading; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+            Line {
+                width: 100%;
+                line: line;
+                active: Pick.active == at;
+                moved => { if (Pick.active != at) { Pick.active = at; } }
+                clicked => { root.chosen(at); }
+            }
+        }
+    }
+}
+
+export component TokenChip inherits Rectangle {
+    in property <PickedChip> chip;
+    callback removed();
+    height: 24px;
+    border-radius: Theme.medium;
+    background: Theme.selected;
+    accessible-role: groupbox;
+    accessible-label: chip.title;
+    accessible-description: chip.about;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; Icon { source: chip.skill ? Icons.skill : Icons.slash; size: 12px; tint: Theme.text; } }
+        Text { text: chip.title; color: Theme.text; font-size: Theme.label; vertical-alignment: center; overflow: elide; max-width: 220px; }
+        VerticalLayout { alignment: center; IconButton { size: 16px; icon-size: 11px; icon: Icons.close; label: "Remove " + chip.title; clicked => { root.removed(); } } }
+    }
+}

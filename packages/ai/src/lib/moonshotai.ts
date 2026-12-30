@@ -14,18 +14,6 @@ export const MOONSHOTAI_MODELS: ModelOption[] = [
         description: "High-speed edition of Kimi K3 for rapid agentic execution",
     },
     {
-        id: "moonshotai/kimi-k2.7-code",
-        name: "Kimi K2.7 Code",
-        provider: "moonshotai",
-        description: "Specialized coding model with upgraded agent capabilities and deep reasoning",
-    },
-    {
-        id: "moonshotai/kimi-k2.7-code-highspeed",
-        name: "Kimi K2.7 Code High Speed",
-        provider: "moonshotai",
-        description: "High-speed variant of Kimi K2.7 Code for faster turnaround",
-    },
-    {
         id: "moonshotai/kimi-k2.6",
         name: "Kimi K2.6",
         provider: "moonshotai",
@@ -36,11 +24,5 @@ export const MOONSHOTAI_MODELS: ModelOption[] = [
         name: "Kimi K2.5",
         provider: "moonshotai",
         description: "Native multimodal model supporting unified visual and text reasoning",
-    },
-    {
-        id: "moonshotai/kimi-k2-thinking",
-        name: "Kimi K2 Thinking",
-        provider: "moonshotai",
-        description: "Built as a thinking agent",
     },
 ];

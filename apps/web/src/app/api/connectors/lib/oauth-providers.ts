@@ -217,7 +217,7 @@ const TODOIST: OAuthProvider = {
 	// Full read/write so the AI can create and sync tasks in a later pass.
 	scopes: ["data:read_write"],
 	buildAuthorizeUrl({ clientId, redirectUri, state }) {
-		const u = new URL("https://todoist.com/oauth/authorize");
+		const u = new URL("https://app.todoist.com/oauth/authorize");
 		u.searchParams.set("client_id", clientId);
 		u.searchParams.set("scope", TODOIST.scopes.join(","));
 		u.searchParams.set("state", state);
@@ -227,7 +227,7 @@ const TODOIST: OAuthProvider = {
 		return u.toString();
 	},
 	async exchangeToken({ clientId, clientSecret, code, redirectUri }) {
-		const res = await fetch("https://todoist.com/oauth/access_token", {
+		const res = await fetch("https://api.todoist.com/oauth/access_token", {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/x-www-form-urlencoded",
@@ -257,25 +257,18 @@ const TODOIST: OAuthProvider = {
 			return null;
 		}
 
-		// Best-effort friendly label via the Sync API user resource.
+		// Best-effort friendly label.
 		let accountLabel: string | undefined;
 		try {
-			const u = await fetch("https://api.todoist.com/sync/v9/sync", {
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${json.access_token}`,
-					"Content-Type": "application/x-www-form-urlencoded",
-				},
-				body: new URLSearchParams({
-					sync_token: "*",
-					resource_types: '["user"]',
-				}),
+			const u = await fetch("https://api.todoist.com/api/v1/user", {
+				headers: { Authorization: `Bearer ${json.access_token}` },
 			});
 			if (u.ok) {
-				const data = (await u.json()) as {
-					user?: { full_name?: string; email?: string };
+				const user = (await u.json()) as {
+					full_name?: string;
+					email?: string;
 				};
-				accountLabel = data.user?.full_name ?? data.user?.email;
+				accountLabel = user.full_name ?? user.email;
 			}
 		} catch {
 			/* label is cosmetic */

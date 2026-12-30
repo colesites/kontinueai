@@ -1,0 +1,307 @@
+import { Theme, Icons, Logos, Motion } from "theme.slint";
+import { App, Elsewhere, Gate, Page, Over } from "state.slint";
+import { WindowDrag } from "parts.slint";
+import { RailSpace, Sidebar, WindowControls, PeekCard } from "sidebar.slint";
+import { ChatPage } from "chat.slint";
+import { TasksPage } from "tasks.slint";
+import { Tasks } from "taskstate.slint";
+import { PluginsPage } from "plugins.slint";
+import { Plug, MarketChip, MarketPlugin, InstalledPluginRow, SkillOffer, InstalledSkillRow, ConnectorRow, McpServerRow } from "plugstate.slint";
+import { AssistantPage } from "assistant.slint";
+import { Phones, PhoneRow, PhoneView, Standing } from "phonestate.slint";
+import { Setup } from "welcome.slint";
+import { Welcome, WelcomeAgent, WelcomeMode, WelcomeStep, Lesson } from "welcomestate.slint";
+import { Assist, AssistTurn, AssistKind, AssistChip } from "assiststate.slint";
+import { CanvasPage } from "canvas.slint";
+import { CanvasUi, CanvasCard } from "canvasstate.slint";
+import { Toasts, AutomationsPage } from "places.slint";
+import { Activity } from "activity.slint";
+import { Places, PlaceTab, NoticeRow, NeedsRow, AutomationRow, StartIdea, QueueRow, HookRow } from "placestate.slint";
+import { ColourMenu } from "design.slint";
+import { DesignUi, DesignCard, DesignSaid, DesignLayer, DesignToken, DesignMatch, DesignPicture, DesignFacts } from "designstate.slint";
+import { Web, WebPage, WebServer } from "web.slint";
+import { Tip, TipLayer, Drag, DragLayer } from "tip.slint";
+import { Work, Pictures, WorkKind, Mood, PartKind, TabKind, PanelTab } from "workstate.slint";
+import { WorkPage } from "work.slint";
+import { WorkPanel } from "panel.slint";
+import { StatusBar } from "status.slint";
+import { SignIn } from "screens.slint";
+import { SettingsPage } from "settings.slint";
+import { Sets, NewAgent } from "setstate.slint";
+import { Lightbox, QuestionCard, Overlays, Notice } from "over.slint";
+import { Moves, Moving, Arrival } from "move.slint";
+import { Hosts } from "host.slint";
+
+import { Side } from "sidestate.slint";
+import { Terminals } from "termstate.slint";
+import { MenuKeys } from "keystate.slint";
+import { Env } from "envstate.slint";
+import { Bots } from "botstate.slint";
+import { Speech, Talk, Placed } from "speech.slint";
+import { Pick, PickLine, PickedChip } from "pick.slint";
+import { Files, FileKind, DiffKind } from "filestate.slint";
+import { Links } from "words.slint";
+import { Snap } from "snapshot.slint";
+export { Tray, TrayThread } from "tray.slint";
+export { Find, FindKind, FindRow, FindScope, FindSaid, FindCode, FindFact, FindLook } from "search.slint";
+export { NewTab, NewAgentRow, NewModelRow, NewHit } from "newtab.slint";
+export { Bring, BringSource, BringRow, BringSaid, BringLook } from "bring.slint";
+export { Files, FileKind, DiffKind, Links, Logos }
+export { DesignUi, DesignCard, DesignSaid, DesignLayer, DesignToken, DesignMatch, DesignPicture, DesignFacts, Web, WebPage, WebServer, Tip, Drag }
+export { Moves, Moving, Arrival, Hosts, Snap, Sets, Phones, PhoneRow, PhoneView, Standing, Welcome, WelcomeAgent, WelcomeMode, WelcomeStep, Lesson, NewAgent, Tasks, Plug, Assist, CanvasUi, MarketChip, MarketPlugin, InstalledPluginRow, SkillOffer, InstalledSkillRow, ConnectorRow, McpServerRow, AssistTurn, AssistKind, AssistChip, CanvasCard, App, Elsewhere, Work, Side, Pictures, Terminals, MenuKeys, Env, Bots, Speech, Pick, Places, Theme, Motion, Icons }
+
+export component MainWindow inherits Window {
+    title: "Kontinue AI";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    min-width: 760px;
+    min-height: 480px;
+    background: Theme.chrome;
+    default-font-size: Theme.body;
+    default-font-family: Theme.sans;
+
+    property <bool> dark: Theme.dark;
+    changed dark => { App.dark-changed(); }
+    property <bool> ready: App.gate == Gate.in;
+    in property <bool> filled <=> App.full-screen;
+
+    // On a Mac the editor never sees ⌘S before the menu does; elsewhere it has its own.
+    property <keys> save: Theme.overlay ? @keys(Control + S) : @keys();
+    property <string> place: (App.page == Page.work ? "w" + Work.chat : App.page == Page.chat ? "c" + App.chat : App.page == Page.tasks ? "t" : "");
+    changed place => { if (place != "") { MenuKeys.moved(); } }
+
+    MenuBar {
+        Menu {
+            title: "File";
+            MenuItem { title: "New Chat"; shortcut: @keys(Control + N); enabled: root.ready; activated => { MenuKeys.menu("new-chat"); } }
+            MenuItem { title: "New Thread"; shortcut: MenuKeys.new-thread; enabled: root.ready; activated => { MenuKeys.run("kode.newChat"); } }
+            MenuItem { title: "New Terminal Tab"; shortcut: MenuKeys.new-terminal; enabled: root.ready; activated => { MenuKeys.run("pane.terminal"); } }
+            MenuItem { title: "New Browser Tab"; shortcut: MenuKeys.new-browser; enabled: root.ready; activated => { MenuKeys.run("pane.browser"); } }
+            MenuSeparator { }
+            MenuItem { title: "Open Project…"; shortcut: @keys(Control + O); enabled: root.ready; activated => { MenuKeys.menu("open-project"); } }
+            MenuItem { title: "Import Session or Chat…"; shortcut: MenuKeys.import-session; enabled: root.ready; activated => { MenuKeys.run("kode.importSession"); } }
+            MenuSeparator { }
+            MenuItem { title: "Save"; shortcut: root.save; enabled: root.ready; activated => { MenuKeys.edit("save"); } }
+            MenuItem { title: "Save All"; enabled: root.ready; activated => { MenuKeys.edit("save-all"); } }
+            MenuSeparator { }
+            MenuItem { title: "Reopen Closed Tab"; shortcut: MenuKeys.reopen; enabled: root.ready; activated => { MenuKeys.run("kode.reopenTab"); } }
+            MenuItem { title: "Close Tab"; shortcut: MenuKeys.close-tab; enabled: root.ready; activated => { MenuKeys.run("kode.closeTab"); } }
+            MenuItem { title: "Close Window"; shortcut: @keys(Control + Shift + W); activated => { MenuKeys.menu("close-window"); } }
+            MenuSeparator { }
+            MenuItem { title: "Settings…"; shortcut: MenuKeys.settings; role: preferences; enabled: root.ready; activated => { MenuKeys.run("app.settings"); } }
+            MenuItem { title: "Agents and Accounts…"; enabled: root.ready; activated => { MenuKeys.menu("agents"); } }
+            MenuSeparator { }
+            MenuItem { title: Theme.overlay ? "Quit Kontinue AI" : "Quit"; role: quit; activated => { MenuKeys.menu("quit"); } }
+            if Theme.overlay: MenuItem { title: "About Kontinue AI"; role: about; activated => { MenuKeys.menu("about"); } }
+            if Theme.overlay: MenuItem { title: "Services"; role: services; }
+            if Theme.overlay: MenuItem { title: "Hide Kontinue AI"; role: hide; }
+            if Theme.overlay: MenuItem { title: "Hide Others"; role: hide-others; }
+            if Theme.overlay: MenuItem { title: "Show All"; role: show-all; }
+        }
+        if Theme.overlay: Menu {
+            title: "Edit";
+            MenuItem { title: "Undo"; shortcut: @keys(Control + Z); activated => { MenuKeys.press("z", false); } }
+            MenuItem { title: "Redo"; shortcut: @keys(Control + Shift + Z); activated => { MenuKeys.press("z", true); } }
+            MenuSeparator { }
+            MenuItem { title: "Cut"; shortcut: @keys(Control + X); activated => { MenuKeys.press("x", false); } }
+            MenuItem { title: "Copy"; shortcut: @keys(Control + C); activated => { MenuKeys.press("c", false); } }
+            MenuItem { title: "Paste"; shortcut: @keys(Control + V); activated => { MenuKeys.press("v", false); } }
+            MenuItem { title: "Select All"; shortcut: @keys(Control + A); activated => { MenuKeys.press("a", false); } }
+        }
+        Menu {
+            title: "View";
+            MenuItem { title: "Command Palette…"; shortcut: MenuKeys.palette; enabled: root.ready; activated => { MenuKeys.run("app.commandPalette"); } }
+            MenuSeparator { }
+            MenuItem { title: "Toggle Sidebar"; shortcut: MenuKeys.sidebar; enabled: root.ready; activated => { MenuKeys.run("app.sidebar"); } }
+            MenuItem { title: "Toggle Workspace Panel"; shortcut: MenuKeys.panel; enabled: root.ready; activated => { MenuKeys.run("app.panel"); } }
+            MenuItem { title: "Toggle Terminal"; shortcut: MenuKeys.terminal; enabled: root.ready; activated => { MenuKeys.run("app.terminal"); } }
+            MenuSeparator { }
+            MenuItem { title: "Split Right"; shortcut: MenuKeys.split-right; enabled: root.ready; activated => { MenuKeys.run("pane.splitRight"); } }
+            MenuItem { title: "Split Down"; shortcut: MenuKeys.split-down; enabled: root.ready; activated => { MenuKeys.run("pane.splitDown"); } }
+            MenuSeparator { }
+            Menu {
+                title: "Theme";
+                MenuItem { title: "System"; checkable: true; checked: Theme.mode == 0; activated => { App.set-theme(0); } }
+                MenuItem { title: "Light"; checkable: true; checked: Theme.mode == 1; activated => { App.set-theme(1); } }
+                MenuItem { title: "Dark"; checkable: true; checked: Theme.mode == 2; activated => { App.set-theme(2); } }
+                MenuSeparator { }
+                MenuItem { title: "Cycle Theme"; shortcut: MenuKeys.cycle-theme; activated => { MenuKeys.run("appearance.cycle"); } }
+            }
+            MenuSeparator { }
+            MenuItem { title: "Zoom In"; shortcut: @keys(Control + "="); activated => { MenuKeys.menu("zoom-in"); } }
+            MenuItem { title: "Zoom Out"; shortcut: @keys(Control + "-"); activated => { MenuKeys.menu("zoom-out"); } }
+            MenuItem { title: "Actual Size"; shortcut: @keys(Control + "0"); activated => { MenuKeys.menu("zoom-reset"); } }
+            MenuSeparator { }
+            MenuItem { title: "Toggle Full Screen"; activated => { MenuKeys.menu("fullscreen"); } }
+        }
+        Menu {
+            title: "Go";
+            MenuItem { title: "Back"; enabled: root.ready && App.back; activated => { MenuKeys.run("nav.back"); } }
+            MenuItem { title: "Forward"; enabled: root.ready && App.forward; activated => { MenuKeys.run("nav.forward"); } }
+            MenuSeparator { }
+            MenuItem { title: "Workspaces"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.work; } }
+            MenuItem { title: "Chat"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.chat; } }
+            MenuItem { title: "Notifications"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.notifications; } }
+            MenuItem { title: "Tasks"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.tasks; } }
+            MenuItem { title: "Automations"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.automations; } }
+            MenuItem { title: "Plugins"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.plugins; } }
+            MenuItem { title: "Assistant"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.assistant; } }
+            MenuItem { title: "Canvas"; enabled: root.ready; activated => { App.over = Over.none; App.page = Page.canvas; } }
+            MenuItem { title: "Design"; enabled: root.ready; activated => { App.over = Over.none; Work.design(); } }
+        }
+        Menu {
+            title: "Threads";
+            MenuItem { title: "Next Thread"; shortcut: MenuKeys.next-thread; enabled: root.ready; activated => { MenuKeys.run("thread.next"); } }
+            MenuItem { title: "Previous Thread"; shortcut: MenuKeys.previous-thread; enabled: root.ready; activated => { MenuKeys.run("thread.previous"); } }
+            MenuSeparator { }
+            MenuItem { title: "Pin or Unpin Thread"; shortcut: MenuKeys.pin-thread; enabled: root.ready; activated => { MenuKeys.run("thread.pin"); } }
+            MenuSeparator { }
+            MenuItem { title: "Choose Model…"; shortcut: MenuKeys.choose-model; enabled: root.ready; activated => { MenuKeys.run("composer.modelPicker"); } }
+            MenuItem { title: "Dictate a Message"; shortcut: MenuKeys.dictate; enabled: root.ready; activated => { MenuKeys.run("composer.dictate"); } }
+            MenuSeparator { }
+            MenuItem { title: "See Changes"; enabled: root.ready; activated => { MenuKeys.menu("changes"); } }
+            MenuItem { title: "Review Changes"; enabled: root.ready; activated => { MenuKeys.menu("review"); } }
+            MenuSeparator { }
+            MenuItem { title: "Usage"; shortcut: MenuKeys.usage; enabled: root.ready; activated => { MenuKeys.run("usage.open"); } }
+        }
+        Menu {
+            title: "Code";
+            MenuItem { title: "Go to File…"; shortcut: MenuKeys.go-to-file; enabled: root.ready; activated => { MenuKeys.run("file.goTo"); } }
+            MenuItem { title: "Go to Line…"; enabled: root.ready; activated => { MenuKeys.edit("goto"); } }
+            MenuSeparator { }
+            MenuItem { title: "Find…"; enabled: root.ready; activated => { MenuKeys.edit("find"); } }
+            MenuItem { title: "Replace…"; enabled: root.ready; activated => { MenuKeys.edit("replace"); } }
+            MenuSeparator { }
+            MenuItem { title: "Format File"; enabled: root.ready; activated => { MenuKeys.edit("format"); } }
+            MenuItem { title: "Comment or Uncomment"; enabled: root.ready; activated => { MenuKeys.edit("comment"); } }
+            MenuSeparator { }
+            MenuItem { title: "Show or Hide Problems"; enabled: root.ready; activated => { MenuKeys.edit("problems"); } }
+            MenuItem { title: "Wrap Long Lines"; enabled: root.ready; activated => { MenuKeys.edit("wrap"); } }
+        }
+        Menu {
+            title: "Window";
+            MenuItem { title: "Minimize"; shortcut: @keys(Control + M); activated => { MenuKeys.menu("minimize"); } }
+            MenuItem { title: Theme.overlay ? "Zoom" : "Maximize"; activated => { MenuKeys.menu("maximize"); } }
+            MenuSeparator { }
+            MenuItem { title: "Next Tab"; enabled: root.ready; activated => { MenuKeys.run("tab.next"); } }
+            MenuItem { title: "Previous Tab"; enabled: root.ready; activated => { MenuKeys.run("tab.previous"); } }
+            MenuItem { title: "Next Pane"; enabled: root.ready; activated => { MenuKeys.run("pane.next"); } }
+            MenuItem { title: "Previous Pane"; enabled: root.ready; activated => { MenuKeys.run("pane.previous"); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "Kontinue Help"; activated => { MenuKeys.menu("help"); } }
+            MenuItem { title: "Keyboard Shortcuts"; enabled: root.ready; activated => { MenuKeys.menu("shortcuts"); } }
+            MenuItem { title: "What's New"; activated => { MenuKeys.menu("whats-new"); } }
+            MenuSeparator { }
+            MenuItem { title: "Report a Problem…"; activated => { MenuKeys.menu("report"); } }
+            MenuItem { title: "Onboarding"; enabled: root.ready; activated => { MenuKeys.menu("onboarding"); } }
+            if !Theme.overlay: MenuSeparator { }
+            if !Theme.overlay: MenuItem { title: "Check for Updates…"; activated => { MenuKeys.menu("update"); } }
+            if !Theme.overlay: MenuItem { title: "About Kontinue AI"; activated => { MenuKeys.menu("about"); } }
+        }
+    }
+
+    // Too narrow for the panel beside your thread: it steps aside, comes back
+    // with the room, and lies over the thread when you open it meanwhile.
+    property <bool> tight: root.width - 44px - (App.sidebar ? (Places.activity ? 320px : 288px) : 0px) - Work.panel-width < 360px;
+    property <bool> aside;
+    function fit() {
+        if (root.tight && Work.panel) { Work.panel = false; root.aside = true; }
+        else if (!root.tight && root.aside) { Work.panel = true; root.aside = false; }
+    }
+    init => { root.fit(); }
+    changed tight => { root.fit(); }
+
+    // A design needs the room your threads take; they are back when you leave it.
+    property <bool> cramped: App.page == Page.work && Work.drawing && DesignUi.open != "" && root.width < 1560px;
+    property <bool> folded;
+    changed cramped => {
+        if (root.cramped && App.sidebar) { App.sidebar = false; root.folded = true; }
+        else if (!root.cramped && root.folded) { App.sidebar = true; root.folded = false; }
+    }
+
+    // Notifications aren't a page: they stand beside your threads.
+    property <Page> at-page: App.page;
+    changed at-page => { if (root.at-page == Page.design) { App.page = Page.work; Work.design(); } if (root.at-page == Page.notifications) { Places.activity = true; App.sidebar = true; App.page = Page.work; } }
+
+    // A page of the system's web view lies over all we draw, so it leaves while
+    // something of ours is open above it.
+    property <int> web: !root.ready || App.page != Page.work ? 0 : Work.drawing && DesignUi.open != "" && !DesignUi.comparing ? 3 : 1;
+    property <bool> web-under: (App.over != Over.none && App.over != Over.design-colour) || App.under != Over.none || Pictures.path != "" || App.question.title != "" || App.dropping || Drag.tab != "" || (Work.panel && root.tight) || Work.peeked.chat != "" || (Web.crowded && (App.notice != "" || Places.toasts.length > 0));
+    changed web => { Web.turned(root.web, root.web-under); }
+    property <bool> night: Theme.dark;
+    changed night => { Web.dark(root.night); }
+    changed web-under => { Web.turned(root.web, root.web-under); }
+
+    // Under everything: a click nothing else wants takes the cursor out of what you write in.
+    TouchArea { clicked => { App.rested += 1; } }
+    nowhere := FocusScope { width: 0px; height: 0px; }
+    property <int> rested: App.rested;
+    changed rested => { nowhere.focus(); }
+
+    if !root.ready: SignIn { }
+    if root.ready: VerticalLayout {
+        HorizontalLayout {
+            vertical-stretch: 1;
+            RailSpace { }
+            if (App.page == Page.work || App.page == Page.chat) && App.sidebar && !(Places.activity && App.page == Page.work): Sidebar { }
+            if App.page == Page.work && App.sidebar && Places.activity: Activity { }
+            if App.page == Page.work: WorkPage { }
+            if App.page == Page.work && Work.panel && !root.tight: WorkPanel { }
+            if App.page == Page.chat: ChatPage { }
+            if App.page == Page.tasks: TasksPage { }
+            if App.page == Page.automations: AutomationsPage { }
+            if App.page == Page.plugins: PluginsPage { }
+            if App.page == Page.assistant: AssistantPage { }
+            if App.page == Page.canvas: CanvasPage { }
+            if App.page == Page.settings: SettingsPage { horizontal-stretch: 1; }
+        }
+        StatusBar { }
+    }
+    if root.ready && App.page == Page.work && Work.panel && root.tight: Rectangle {
+        width: root.width; height: root.height - 26px; y: 0;
+        TouchArea { clicked => { Work.panel = false; } }
+        WorkPanel { x: parent.width - self.width; y: 0; height: parent.height; drop-shadow-blur: 40px; drop-shadow-color: Theme.shadow; }
+    }
+    if root.ready && App.page != Page.settings: WindowControls { x: Theme.overlay && !App.full-screen ? 86px : 16px; y: 0; width: self.preferred-width; has-sidebar: App.page == Page.chat || App.page == Page.work; }
+    if root.ready && App.dropping: Rectangle {
+        background: Theme.dark ? #000000b0 : #ffffffc0;
+        Rectangle {
+            x: 24px;
+            y: 24px;
+            width: parent.width - 48px;
+            height: parent.height - 48px;
+            border-radius: Theme.large;
+            border-width: 1px;
+            border-color: Theme.ring;
+            Text { text: "Drop to attach"; color: Theme.text; font-size: Theme.lead; font-weight: 600; }
+        }
+    }
+    if root.ready && Work.peeked.chat != "" && App.over == Over.none: PeekCard { x: Work.peek-at.x; y: min(Work.peek-at.y - App.top, root.height - self.height - 12px); }
+    if root.ready && Welcome.first: Setup { }
+    if root.ready: Overlays { }
+    if App.over == Over.design-colour: ColourMenu { }
+    if Pictures.path != "": Lightbox { }
+    if root.ready && App.question.title != "": QuestionCard { }
+    if root.ready: Toasts { page: root.web; }
+    if root.web != 2: Notice { page: root.web; }
+    if App.bringing: Rectangle {
+        background: Theme.pane;
+        TouchArea { }
+        WindowDrag { y: 0; height: 48px; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            HorizontalLayout { alignment: center; Image { source: Icons.app; width: 44px; height: 44px; } }
+            Text { text: "Bringing your settings and designs over"; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; }
+        }
+    }
+    DragLayer { }
+    layer := TipLayer {
+        property <length> top: self.absolute-position.y;
+        init => { App.top = self.top; }
+        changed top => { App.top = self.top; }
+    }
+}

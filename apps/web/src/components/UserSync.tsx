@@ -2,7 +2,6 @@
 
 import { useAuth, useUser } from "@clerk/nextjs";
 import { api } from "@repo/convex/convex/_generated/api";
-import { persistedPlanForTier } from "@repo/core/plan-tier";
 import { useMutation } from "convex/react";
 import { useEffect } from "react";
 import { usePlanTier } from "../lib/use-plan-tier";
@@ -46,14 +45,15 @@ export function UserSync() {
 			email: user.primaryEmailAddress?.emailAddress ?? "",
 			name: user.fullName ?? undefined,
 			imageUrl: user.imageUrl ?? undefined,
-			subscriptionStatus: planTier === "free" ? "inactive" : "active",
-			plan: persistedPlanForTier(planTier),
 			...(referralCode ? { referralCode } : {}),
 		})
 			.then(() => {
 				// Attribution only happens on the user's very first sync; clear the
 				// cookie afterwards so it never re-applies on later loads.
 				if (referralCode) clearRefCookie();
+				// The server asks Clerk for the plan and saves it. `planTier` is only
+				// a dependency here, so buying or cancelling a plan syncs it again.
+				return fetch("/api/billing/sync", { method: "POST" });
 			})
 			.catch(() => {
 				// Ignore: UserSync re-runs on the next load if this sync failed.

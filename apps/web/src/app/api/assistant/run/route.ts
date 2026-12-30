@@ -11,56 +11,9 @@ import {
 	connectorTools,
 	type ProposedAction,
 } from "../lib";
+import { ASSISTANT_DEFAULT_MODEL, localNow, type RunContext } from "../talk";
 
 export const maxDuration = 300;
-
-// Briefs need several tool calls in a row; the light K-AI model skips them.
-// Claude Haiku 5.5: reliable tool use for multi-step app checks, and cheaper
-// per token than Gemini 2.5 Flash. Override with ASSISTANT_MODEL.
-const ASSISTANT_DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
-
-type RunContext = {
-	timezone: string;
-	connected?: string[];
-	sources: string[];
-	notes: string;
-	personalization: {
-		name: string;
-		about: string;
-		instructions: string;
-		style: string;
-	} | null;
-	seen: Array<{ key: string; title: string }>;
-	openTasks: Array<{ title: string; due: number | null; priority: string }>;
-};
-
-function localNow(timezone: string) {
-	const now = new Date();
-	const format = (options: Intl.DateTimeFormatOptions) => {
-		try {
-			return new Intl.DateTimeFormat("en-GB", {
-				timeZone: timezone,
-				...options,
-			}).format(now);
-		} catch {
-			return new Intl.DateTimeFormat("en-GB", {
-				timeZone: "UTC",
-				...options,
-			}).format(now);
-		}
-	};
-	return {
-		full: format({
-			weekday: "long",
-			day: "numeric",
-			month: "long",
-			year: "numeric",
-			hour: "2-digit",
-			minute: "2-digit",
-		}),
-		short: format({ weekday: "short", day: "numeric", month: "short" }),
-	};
-}
 
 const BRIEF_RULES = [
 	"Prepare the user's morning brief from their connected apps. Read, using the tools: today's calendar (Google or Outlook); important email from the last day (Gmail or Outlook) (people asking them for something, not newsletters); GitHub pull requests and issues waiting on them (use the github waiting_on_me action, which covers every repo); Todoist tasks due today or overdue; failed Vercel deployments; anything else connected that matters today.",
@@ -166,14 +119,21 @@ export async function POST(req: Request) {
 		? `\n\nThe user asked you to watch for: ${context.notes.trim()}`
 		: "";
 
+	const talk = context.talk?.length
+		? `\n\nWhat you two said lately in your conversation. What they asked for there counts for this too:\n${context.talk
+				.map((turn) => `${turn.who === "user" ? "User" : "You"}: ${turn.text}`)
+				.join("\n")}`
+		: "";
+
 	const system = [
-		"You are Kontinue's assistant, working in the background for the user while they're away. They can't answer questions right now.",
+		"You are Kontinue's assistant, working in the background for the user while they're away. What you write lands in the conversation you share; they can answer it there later, not right now.",
 		`It is ${now.full} in ${context.timezone}.`,
 		`The user's connected apps (your tools): ${apps.join(", ")}.`,
 		mode === "brief" ? BRIEF_RULES : WATCH_RULES,
 		buildPersonalizationContext(context.personalization),
 		notes,
 		tasks,
+		talk,
 		seen,
 	].join("\n");
 

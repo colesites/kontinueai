@@ -1,0 +1,72 @@
+// The strip along the bottom: what you used, what is running, what is on.
+import { Theme, Icons } from "theme.slint";
+import { App, Page, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { Side } from "sidestate.slint";
+import { Icon, Logo, Spinner } from "parts.slint";
+import { Tip } from "tip.slint";
+
+component Item inherits Rectangle {
+    in property <string> label;
+    in property <length> side: 6px;
+    in property <length> gap: 4px;
+    out property <bool> hot: touch.has-hover;
+    callback clicked(at: Point);
+    height: 20px;
+    width: row.preferred-width;
+    border-radius: Theme.medium;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(touch.absolute-position); }
+    touch := TouchArea {
+        clicked => { Tip.hide(); root.clicked(self.absolute-position); }
+        changed has-hover => { if (self.has-hover) { Tip.over(root.label, "", root.absolute-position, root.width, root.height, 1); } else { Tip.out(root.label, root.absolute-position); } }
+    }
+    row := HorizontalLayout { padding-left: root.side; padding-right: root.side; spacing: root.gap; @children }
+}
+
+component Words inherits Text { font-size: Theme.caption; vertical-alignment: center; }
+
+component Held inherits VerticalLayout { alignment: center; }
+
+export component StatusBar inherits Rectangle {
+    height: 26px;
+    background: Theme.chrome;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 2px;
+        HorizontalLayout { padding-right: 5px; Words { text: "Used"; color: Theme.faint; } }
+        for one in Side.usage: Held {
+            Item {
+                label: one.name;
+                clicked(at) => { Work.list-menu("plan", one.id); App.show(Over.work-above, { x: at.x, y: at.y - 8px }); }
+                Held { Logo { provider: one.logo; size: 12px; } }
+                if one.value != "" && one.action == "": Words { text: one.value; color: one.tone == 2 ? Theme.danger : one.tone == 1 ? Theme.caution : Theme.muted; }
+                if one.action != "": Words { text: one.action; color: one.action == "Sign in" ? Theme.caution : Theme.muted; }
+            }
+        }
+        if Side.usage-asks: Held { Item {
+            side: Side.usage-known ? 4px : 6px;
+            label: "Refresh usage";
+            clicked => { Side.read-usage(); }
+            Held { if Side.usage-loading: Spinner { size: 11px; } if !Side.usage-loading: Icon { source: Icons.again; size: 11px; } }
+            if !Side.usage-known: Words { text: Side.usage-loading ? "Checking" : "Show usage"; color: Theme.muted; }
+        } }
+        Held { Item { side: 4px; label: "Choose what shows here"; clicked(at) => { Work.list-menu("usage", ""); App.show(Over.work-above, { x: at.x, y: at.y - 8px }); } Held { Icon { source: Icons.add; size: 12px; tint: Theme.faint; } } } }
+        Rectangle { horizontal-stretch: 1; }
+        if Work.running + Work.waiting > 0: Held { Item {
+            label: "Threads at work";
+            gap: 6px;
+            clicked(at) => { Work.list-menu("running", ""); App.show(Over.work-before, { x: at.x + 200px, y: at.y - 200px }); }
+            if Work.waiting > 0: Held { Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.caution; } }
+            if Work.waiting > 0: Words { text: Work.waiting + (Work.waiting == 1 ? " needs you" : " need you"); color: Theme.caution; }
+            if Work.running > 0: Held { Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.live; } }
+            if Work.running > 0: Words { text: Work.running + " running"; color: Theme.muted; }
+        } }
+        Held { Item { side: 5px; label: Side.awake ? "Keeping this computer awake" : "Keep this computer awake"; clicked => { Side.set-awake(); } Held { Icon { source: Icons.awake; size: 13px; tint: Side.awake ? Theme.text : Theme.muted; } } if Side.awake: Held { Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Theme.success; } } } }
+        Held { Item { side: 5px; label: "What this app uses"; clicked(at) => { Work.list-menu("activity", ""); App.show(Over.work-above, { x: at.x, y: at.y - 8px }); } Held { Icon { source: Icons.activity; size: 13px; } } } }
+        Held { Item { label: "Running servers"; clicked(at) => { Work.list-menu("servers", ""); App.show(Over.work-above, { x: at.x, y: at.y - 8px }); } Held { Icon { source: Icons.plug; size: 12px; } } Words { text: Side.ports; color: Theme.muted; } } }
+    }
+}

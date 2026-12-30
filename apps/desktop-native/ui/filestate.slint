@@ -1,0 +1,78 @@
+// Open files and changes, on screen. Rust sends only the rows you can see.
+import { Block } from "state.slint";
+
+export enum FileKind { loading, problem, code, picture, words, media, diff }
+
+/// One row of code. A wrapped line has its number on its first row only.
+export struct CodeRow { number: string, text: styled-text, on: bool, fold: int, guides: int }
+/// Something behind the letters; `x` and `w` count columns, `y` rows.
+/// 0 selected, 1 the same word, 2 found, 3 found and in front, 4 a bracket.
+export struct CodeBox { x: float, y: int, w: float, kind: int }
+export struct Caret { x: float, y: int }
+export struct Offer { label: string, detail: string, kind: int }
+export struct Problem { serious: int, text: string, place: string, line: int }
+
+export enum DiffKind { file, hunk, line, pair, note, writing, finding, more, say, loading }
+/// `side` and `other`: 0 as it was, 1 added, 2 removed, 3 nothing there.
+export struct DiffLine { kind: DiffKind, id: string, path: string, name: string, folder: string, added: int, removed: int, shut: bool,
+    old: string, new: string, text: styled-text, side: int, text2: styled-text, other: int, wide: int, rank: int }
+
+export struct FileView {
+    pane: string, path: string, label: string, kind: FileKind, problem: string,
+    first: int, rows: [CodeRow], total: int, widest: int, digits: int, tab: int,
+    boxes: [CodeBox], carets: [Caret], above: [CodeRow],
+    dirty: bool, saving: bool, saved: bool, moved: bool, conflict: bool, gone: bool, unsaveable: string,
+    previews: bool,
+    /// Where the screen has to be, whenever `go` changes.
+    go: int, go-x: float, go-y: float,
+    focus: int,
+    map: image, map-from: int, map-rows: int,
+    find: bool, replace: bool, found: string, words: string, find-at: int, exact: bool, whole: bool, pattern: bool, bad: bool,
+    offers: [Offer], offer: int,
+    problems: [Problem], errors: int, warnings: int,
+    picture: image, about: string, blocks: [Block],
+    // Changes.
+    lines: [DiffLine], name: string, folder: string, added: int, removed: int, single: bool, before: bool, after: bool, whole-file: bool,
+}
+
+export struct QuickFile { path: string, name: string, folder: string, icon: int }
+
+export global Files {
+    // Go to file.
+    in property <[QuickFile]> quick;
+    in property <bool> quick-known;
+    in-out property <string> quick-words;
+    callback quick-typed(words: string);
+    callback quick-picked(path: string);
+    /// The pane whose editor has the keyboard.
+    in-out property <string> typing;
+
+    in property <[FileView]> views;
+    in property <float> size: 12.5;
+    in property <bool> wrap;
+    in property <bool> map: true;
+    in property <bool> problems;
+    in property <bool> preview;
+    in property <bool> split;
+    in property <bool> hide-space;
+
+    /// Where a pane's file is scrolled to and how big it is, in columns and rows.
+    callback seen(pane: string, x: float, y: float, columns: float, rows: float, map-rows: int);
+    callback typed(pane: string, text: string);
+    callback key(pane: string, text: string, main: bool, shift: bool, alt: bool, other: bool) -> bool;
+    /// 0 down, 1 dragged, 2 up, 3 the right button.
+    callback mouse(pane: string, what: int, row: float, column: float, shift: bool, alt: bool, main: bool);
+    callback line-mouse(pane: string, row: int, down: bool);
+    callback fold(pane: string, row: int);
+    callback do(pane: string, what: string);
+    callback find-typed(pane: string, words: string);
+    callback replace-with(pane: string, words: string, all: bool);
+    callback take-offer(pane: string, at: int);
+    callback go-to(pane: string, line: int);
+
+    callback diff-open(pane: string, path: string);
+    callback diff-fold(pane: string, path: string);
+    callback diff-note(pane: string, row: int);
+    callback diff-save-note(pane: string, id: string, words: string);
+    callback diff-drop-note(pane: string, id: string);
+}

@@ -1,0 +1,48 @@
+// What a terminal shows. Rust keeps it (src/ui/terminals.rs).
+
+export struct TermRun { x: int, wide: int, text: string, ink: color, paper: color, bold: bool, italic: bool, under: bool, through: bool, dim: bool }
+export struct TermRow { runs: [TermRun] }
+export struct TermBox { x: int, y: int, wide: int }
+
+export struct TermView {
+    id: string,
+    rows: [TermRow],
+    picked: [TermBox],
+    /// 0 none, 1 block, 2 underline, 3 bar
+    shape: int, blinks: bool, cx: int, cy: int, cw: int, under: string,
+    kept: int, up: int, shown: int,
+    problem: string,
+}
+
+export struct TermTab { id: string, title: string, active: bool }
+
+export global Terminals {
+    in property <[TermView]> views;
+    in property <float> size: 12;
+    /// The one that should have the keyboard, and how often that was asked.
+    in property <string> front;
+    in property <int> focus;
+    /// One of them has the keyboard now.
+    in property <bool> typing;
+
+    callback fit(id: string, columns: int, rows: int, letter: float, tall: float);
+    callback typed(id: string, text: string);
+    callback key(id: string, text: string, main: bool, shift: bool, alt: bool, other: bool) -> bool;
+    /// 0 down, 1 moved, 2 up. Buttons: 0 left, 1 middle, 2 right, 3 none.
+    callback mouse(id: string, what: int, button: int, x: float, y: float, shift: bool, alt: bool, main: bool, other: bool);
+    callback wheel(id: string, lines: float, x: float, y: float);
+    callback scroll-to(id: string, share: float);
+    callback focused(id: string, on: bool);
+
+    // Along the bottom of the window.
+    in property <[TermTab]> tabs;
+    /// Its place in `views`; below 0 for none.
+    in property <int> bottom: -1;
+    in-out property <length> height: 260px;
+    callback toggle(open: bool);
+    callback add();
+    callback pick(id: string);
+    callback close(id: string);
+    callback rename(id: string, name: string);
+    callback save-height();
+}

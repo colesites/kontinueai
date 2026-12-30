@@ -1,0 +1,204 @@
+// Signing in, and the parts of settings that are not rows: themes and shortcuts.
+import { Theme, Icons } from "theme.slint";
+import { MenuKeys, KeyLine } from "keystate.slint";
+import { App, Gate } from "state.slint";
+import { Icon, IconButton, Logo, Button, Field, Pulse, WindowDrag } from "parts.slint";
+
+export component SignIn inherits Rectangle {
+    background: Theme.pane;
+    WindowDrag { }
+    VerticalLayout {
+        width: 320px;
+        height: self.preferred-height;
+        HorizontalLayout { alignment: start; Logo { size: 36px; } }
+        Rectangle { height: 20px; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            Text { text: App.gate == Gate.waiting ? "Continue in your browser" : "Kontinue"; color: Theme.text; font-size: 22px; font-family: Theme.title; font-weight: 600; }
+            if App.gate != Gate.waiting: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    border-radius: Theme.small;
+                    border-width: 1px;
+                    border-color: Theme.edge-strong;
+                    HorizontalLayout { padding: 2px; padding-left: 6px; padding-right: 6px; Text { text: "Alpha"; color: Theme.muted; font-size: 10px; font-weight: 500; } }
+                }
+            }
+        }
+        Rectangle { height: 6px; }
+        Text { text: App.gate == Gate.waiting ? "Finish signing in there and Kontinue opens by itself." : "Your chats, your tasks and every model in one place."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; }
+        Rectangle { height: 24px; }
+        if App.gate == Gate.checking: HorizontalLayout { alignment: start; Pulse { } }
+        if App.gate == Gate.out: VerticalLayout {
+            spacing: 8px;
+            Button { tall: 36px; text: "Sign in"; primary: true; clicked => { App.sign-in(false); } }
+            Button { tall: 36px; text: "Create an account"; clicked => { App.sign-in(true); } }
+        }
+        if App.gate == Gate.waiting: HorizontalLayout {
+            spacing: 8px;
+            Button { tall: 36px; horizontal-stretch: 1; text: "Open the browser again"; primary: true; clicked => { App.open-link(App.gate-url); } }
+            Button { tall: 36px; text: "Back"; icon: Icons.back; clicked => { App.cancel-sign-in(); } }
+        }
+        if App.gate-error != "": VerticalLayout { padding-top: 20px; Text { text: App.gate-error; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; } }
+    }
+}
+
+component Card {
+    in property <string> title;
+    VerticalLayout {
+        padding-bottom: 40px;
+        spacing: 12px;
+        if root.title != "": Text { text: root.title; color: Theme.text; font-size: Theme.lead; font-weight: 600; }
+        Rectangle {
+            border-radius: Theme.large;
+            border-width: 1px;
+            border-color: Theme.edge;
+            background: Theme.card;
+            VerticalLayout { padding: 1px; @children }
+        }
+    }
+}
+
+component Preview inherits Rectangle {
+    in property <bool> dark;
+    background: dark ? #000000 : #fafafa;
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 4px;
+        Rectangle { width: 25%; border-radius: 4px; background: root.dark ? #ffffff0f : #0000000f; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            HorizontalLayout { alignment: start; Rectangle { width: 48px; height: 6px; border-radius: 3px; background: root.dark ? #ffffff33 : #00000026; } }
+            HorizontalLayout { alignment: start; Rectangle { width: 36px; height: 6px; border-radius: 3px; background: root.dark ? #ffffff1a : #0000001a; } }
+            Rectangle { vertical-stretch: 1; }
+            Rectangle { height: 10px; border-radius: 5px; background: root.dark ? #f2f2f2b0 : #171717b0; }
+        }
+    }
+}
+
+export component ThemeCards inherits HorizontalLayout {
+    padding: 16px;
+    spacing: 12px;
+    for name[mode] in ["System", "Light", "Dark"]: Rectangle {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        preferred-width: 0px;
+        height: 142px;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.mode == mode ? Theme.text : (touch.has-hover ? Theme.edge-strong : Theme.edge);
+        accessible-role: radio-button;
+        accessible-label: name;
+        accessible-checked: Theme.mode == mode;
+        accessible-action-default => { App.set-theme(mode); }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            Rectangle {
+                height: 96px;
+                border-radius: Theme.medium;
+                clip: true;
+                HorizontalLayout {
+                    if mode != 2: Preview { dark: false; }
+                    if mode != 1: Preview { dark: true; }
+                }
+                Rectangle { border-radius: Theme.medium; border-width: 1px; border-color: Theme.edge; }
+            }
+            HorizontalLayout {
+                padding-left: 4px;
+                spacing: 8px;
+                VerticalLayout { alignment: center; Icon { source: mode == 0 ? Icons.system : (mode == 1 ? Icons.sun : Icons.moon); size: 13px; } }
+                Text { text: name; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+            }
+        }
+        touch := TouchArea { clicked => { App.set-theme(mode); } }
+    }
+}
+
+component KeyCaps inherits HorizontalLayout {
+    in property <[string]> keys;
+    spacing: 4px;
+    alignment: end;
+    for key in keys: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            height: 20px;
+            min-width: 20px;
+            border-radius: Theme.medium;
+            background: Theme.hover;
+            HorizontalLayout { alignment: center; padding-left: 6px; padding-right: 6px; Text { text: key; color: Theme.text; font-size: Theme.caption; vertical-alignment: center; } }
+        }
+    }
+}
+
+component Shortcut inherits Rectangle {
+    in property <KeyLine> line;
+    property <bool> recording: MenuKeys.recording == line.id && line.id != "";
+    height: 44px;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 10px;
+            Text { text: line.label; color: Theme.text; font-size: Theme.body; vertical-alignment: center; }
+            if line.when != "": Text { text: line.when; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; min-width: 0px; }
+            if line.changed: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 20px;
+                    border-radius: Theme.small;
+                    border-width: 1px;
+                    border-color: Theme.edge-strong;
+                    HorizontalLayout { padding-left: 7px; padding-right: 7px; Text { text: "Changed"; color: Theme.muted; font-size: 10px; font-weight: 500; vertical-alignment: center; } }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; min-width: 0px; }
+        }
+        if line.clash: VerticalLayout { alignment: center; Icon { source: Icons.warning; size: 13px; tint: Theme.caution; } }
+        if line.changed: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 12px; tint: Theme.faint; icon: Icons.reset; label: "Reset " + line.label; clicked => { MenuKeys.reset(line.id); } } }
+        if line.fixed: KeyCaps { keys: line.keys; }
+        if !line.fixed: VerticalLayout {
+            alignment: center;
+            padding-right: -6px;
+            Rectangle {
+                height: 32px;
+                min-width: 92px;
+                border-radius: Theme.medium;
+                border-width: root.recording ? 1px : 0px;
+                border-color: Theme.ring;
+                background: change.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: "Change the keys for " + line.label;
+                accessible-action-default => { change.clicked(); }
+                change := TouchArea { mouse-cursor: pointer; clicked => { MenuKeys.record(root.recording ? "" : line.id); } }
+                HorizontalLayout {
+                    alignment: end;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    if root.recording || line.keys.length == 0: HorizontalLayout { padding-left: 8px; padding-right: 8px; Text { text: root.recording ? "Press the keys" : "None"; color: root.recording ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+                    if !root.recording && line.keys.length > 0: KeyCaps { keys: line.keys; }
+                }
+            }
+        }
+    }
+}
+
+export component Shortcuts inherits VerticalLayout {
+    init => { MenuKeys.record(""); MenuKeys.search(""); }
+    HorizontalLayout {
+        spacing: 8px;
+        padding-bottom: 32px;
+        words := Field { tall: 36px; icon: Icons.search; placeholder: "Search shortcuts"; edited(text) => { MenuKeys.search(text); } }
+        if MenuKeys.any-changed: VerticalLayout { alignment: center; Button { text: "Reset all"; icon: Icons.reset; clicked => { MenuKeys.reset-all(); } } }
+    }
+    if MenuKeys.warning != "": VerticalLayout { padding-bottom: 24px; Text { text: MenuKeys.warning; color: Theme.caution; font-size: Theme.label; wrap: word-wrap; } }
+    for group in MenuKeys.groups: Card {
+        title: group.title;
+        for line[at] in group.lines: Shortcut { line: line; }
+    }
+    if MenuKeys.groups.length == 0: Card { VerticalLayout { padding: 16px; padding-left: 20px; Text { text: "No matching shortcuts"; color: Theme.text; font-size: Theme.body; font-weight: 500; } } }
+}

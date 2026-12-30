@@ -16,6 +16,8 @@ type ChatInputContainerProps = {
 	onModelChange: (model: string) => void;
 	webSearchEnabled: boolean;
 	onWebSearchToggle: () => void;
+	deepResearch: boolean;
+	onDeepResearchChange: (on: boolean) => void;
 	reasoningEnabled?: boolean;
 	onReasoningToggle?: () => void;
 	imageAspectRatio: string;
@@ -41,6 +43,8 @@ export function ChatInputContainer({
 	onModelChange,
 	webSearchEnabled,
 	onWebSearchToggle,
+	deepResearch,
+	onDeepResearchChange,
 	reasoningEnabled = true,
 	onReasoningToggle,
 	imageAspectRatio,
@@ -109,6 +113,8 @@ export function ChatInputContainer({
 					onModelChange={onModelChange}
 					webSearchEnabled={webSearchEnabled}
 					onWebSearchToggle={onWebSearchToggle}
+					deepResearch={deepResearch}
+					onDeepResearchChange={onDeepResearchChange}
 					reasoningEnabled={reasoningEnabled}
 					onReasoningToggle={onReasoningToggle}
 					imageAspectRatio={imageAspectRatio}

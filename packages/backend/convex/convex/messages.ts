@@ -1,3 +1,5 @@
+import { insertChatMessage } from "./lib/chatMessages";
+import { messageSource, researchKind } from "./lib/validators";
 import { ConvexError, v } from "convex/values";
 import { PLAN_DEFINITIONS } from "@repo/core/plan-config";
 import { getChatRequestCreditCost } from "@repo/core/ai-usage-credits";
@@ -195,10 +197,9 @@ export const addMessage = mutation({
 		modelClass: v.optional(
 			v.union(v.literal("basic"), v.literal("pro"), v.literal("frontier")),
 		),
-		// Kode IDE: docs citations + the agent's plan for this turn.
-		sources: v.optional(
-			v.array(v.object({ title: v.string(), url: v.string() })),
-		),
+		// Where the answer came from, and the agent's plan for this turn.
+		sources: v.optional(v.array(messageSource)),
+		research: v.optional(researchKind),
 		todos: v.optional(
 			v.array(
 				v.object({
@@ -229,75 +230,14 @@ export const addMessage = mutation({
 		// starts provider work. Keeping persistence separate prevents direct API
 		// requests from bypassing plan limits and avoids double charging clients.
 
-		// Get the highest order number
-		const lastMessage = await ctx.db
-			.query("messages")
-			.withIndex("by_chat_order", (q) => q.eq("chatId", args.chatId))
-			.order("desc")
-			.first();
-
-		const order = lastMessage ? lastMessage.order + 1 : 0;
-		const now = Date.now();
-
-		if (
-			args.role === "user" &&
-			order === 0 &&
-			chat.title === "New Conversation"
-		) {
-			// Schedule title generation as a background action
-			await ctx.scheduler.runAfter(
-				0,
-				internal.titleGenerator.generateAndUpdateTitle,
-				{
-					chatId: args.chatId,
-					firstMessage: args.content,
-				},
-			);
-		}
-
-		const messageId = await ctx.db.insert("messages", {
-			chatId: args.chatId,
-			ownerId: user._id,
+		return await insertChatMessage(ctx, chat, {
 			role: args.role,
 			content: args.content,
-			tokenCount: Math.ceil(args.content.length / 4),
-			createdAt: now,
-			order,
-			metadata: {
-				model: args.model,
-				tokenCount: Math.ceil(args.content.length / 4),
-				isImported: false,
-				sources: args.sources,
-				todos: args.todos,
-			},
+			model: args.model,
+			sources: args.sources,
+			todos: args.todos,
+			research: args.research,
 		});
-
-		// Update chat's updatedAt
-		await ctx.db.patch(args.chatId, {
-			lastMessageAt: now,
-			updatedAt: now,
-		});
-
-		// Temporary chats never feed memory or search.
-		if (!chat.temporary) {
-			await ctx.scheduler.runAfter(
-				0,
-				internal.memoryWorkers.processMessageForMemory,
-				{
-					chatId: args.chatId,
-					messageId,
-				},
-			);
-			await ctx.scheduler.runAfter(
-				0,
-				internal.memoryWorkers.processMessageEmbedding,
-				{
-					messageId,
-				},
-			);
-		}
-
-		return messageId;
 	},
 });
 

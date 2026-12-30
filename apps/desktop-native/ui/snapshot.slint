@@ -1,0 +1,56 @@
+// "Ask about your screen": a picture of the app in front starts a thread.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Button, Dialog, Buttons, Area, Spinner } from "parts.slint";
+
+export global Snap {
+    /// Seconds until it is taken, 0 while it is, below that when nothing goes on.
+    in property <int> left: -1;
+    /// The countdown Settings has, in seconds.
+    in property <int> wait;
+    in property <bool> taken;
+    in property <image> picture;
+    in property <string> about;
+    in property <[string]> notes;
+    in-out property <string> ask;
+    callback take();
+    callback start();
+    callback close();
+}
+
+export component SnapshotDialog inherits Dialog {
+    title: "Ask about your screen";
+    wide: 560px;
+    close => { Snap.close(); }
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 12px;
+        spacing: 12px;
+        if Snap.taken && Snap.picture.width > 0: Rectangle {
+            height: min(260px, self.width * Snap.picture.height / Snap.picture.width);
+            border-radius: Theme.large;
+            border-width: 1px;
+            border-color: Theme.edge;
+            clip: true;
+            Image { width: 100%; height: 100%; source: Snap.picture; image-fit: contain; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            if Snap.left == 0: VerticalLayout { alignment: center; Spinner { size: 13px; } }
+            Text {
+                horizontal-stretch: 1;
+                text: Snap.taken ? Snap.about : Snap.left > 0 ? "Switch to the app you want. Taking it in " + Snap.left + "." : Snap.left == 0 ? "Taking it" : "Takes a picture of the app in front, and reads its buttons, fields and labels.";
+                color: Theme.muted;
+                font-size: Theme.body;
+                wrap: word-wrap;
+            }
+        }
+        for note in Snap.notes: Text { text: note; color: Theme.caution; font-size: Theme.label; wrap: word-wrap; }
+        Area { init => { self.take-keyboard(); } tall: 72px; placeholder: "What should the agent do with it?"; text <=> Snap.ask; escaped => { root.close(); } }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { root.close(); } }
+        Button { text: Snap.taken ? "Take another" : Snap.wait > 0 ? "Take it in " + Snap.wait + " seconds" : "Take it now"; primary: !Snap.taken; enabled: Snap.left < 0; clicked => { Snap.take(); } }
+        if Snap.taken: Button { text: "Start thread"; primary: true; enabled: Snap.left < 0; clicked => { Snap.start(); } }
+    }
+}

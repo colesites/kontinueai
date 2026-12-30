@@ -1,0 +1,180 @@
+// The Plugins screen: Plugins, Skills, and Connectors and MCP.
+// Rust fills it (src/ui/plugins.rs).
+
+export struct MarketChip { source: string, label: string, built-in: bool, active: bool, /** Whose picture it wears. */ owner: string, count: int }
+
+/// A plugin you can get. `rank` is its place among all, when that is shown.
+export struct MarketPlugin { key: string, title: string, about: string, maker: string, owner: string, group: string, installs: string, rank: int, installed: bool, busy: bool }
+/// A heading, or some cards side by side: `many` of `Plug.cards`, from `from`.
+export struct PlugLine { heading: string, group: string, count: int, from: int, many: int }
+/// Something a list is narrowed to. `icon` is its place in `PlugIcons`.
+export struct PlugGroup { id: string, label: string, count: int, icon: int }
+export struct PlugHolds { label: string, names: string }
+/// The plugin that is open: what it is and what it would bring.
+export struct PluginLook {
+    key: string, name: string, title: string, about: string, maker: string, owner: string, group: string, installs: string, market: string, home: string, repository: string,
+    installed: bool, busy: bool, looking: bool, problem: string, holds: [PlugHolds], hooks: string,
+}
+
+export struct InstalledPluginRow {
+    name: string,
+    owner: string,
+    description: string,
+    version: string,
+    source: string,
+    enabled: bool,
+    hooks-allowed: bool,
+    hook-count: int,
+    hooks-text: string,
+    expanded: bool,
+    skill-count: int,
+    command-count: int,
+    server-count: int,
+    busy: bool,
+    status: string,
+}
+
+export struct SkillOffer {
+    key: string,
+    owner: string,
+    name: string,
+    description: string,
+    from: string,
+    detail: string,
+    installed: bool,
+    busy: bool,
+}
+
+export struct InstalledSkillRow {
+    name: string,
+    description: string,
+    source: string,
+    path: string,
+    enabled: bool,
+    user-owned: bool,
+}
+
+export struct ConnectorRow {
+    provider: string,
+    name: string,
+    description: string,
+    connected: bool,
+    known: bool,
+}
+
+export struct McpServerRow {
+    id: string,
+    name: string,
+    address: string,
+    plugin: string,
+    enabled: bool,
+    expanded: bool,
+    loading: bool,
+    tools: [string],
+    error: string,
+    /// 0 open or not looked at, 1 signed in, 2 wants you to sign in, 3 waits for your browser.
+    access: int,
+}
+
+export global Plug {
+    /// 0 plugins, 1 skills, 2 connectors and MCP.
+    in-out property <int> tab;
+    in property <int> installed-count;
+    callback tabbed(at: int);
+
+    // Plugins tab.
+    /// 0 all, 1 installed, 2 not installed.
+    in-out property <int> plugin-view;
+    in-out property <string> plugin-filter;
+    /// "" is the start page; else a group, or "in:" and a marketplace.
+    in-out property <string> group;
+    in property <[PlugGroup]> groups;
+    in property <string> group-name;
+    in property <int> plugin-total;
+    in-out property <string> plugin-source-input;
+    in-out property <bool> plugin-adding;
+    in property <bool> plugin-loading;
+    in property <string> plugin-error;
+    in property <bool> plugin-can-save-market;
+    in property <[MarketChip]> markets;
+    in property <[MarketPlugin]> cards;
+    in property <[PlugLine]> lines;
+    /// How many cards fit side by side.
+    in-out property <int> columns: 3;
+    in property <[InstalledPluginRow]> installed-plugins;
+    in property <PluginLook> look;
+    callback plugin-drawn();
+    callback plugin-refresh();
+    callback plugin-open(key: string);
+    callback plugin-shut();
+    callback plugin-open-source(source: string);
+    callback plugin-save-market();
+    callback plugin-remove-market(source: string);
+    callback plugin-install(key: string);
+    callback plugin-set-enabled(name: string, on: bool);
+    callback plugin-toggle-hooks(name: string);
+    callback plugin-set-hooks-allowed(name: string, on: bool);
+    callback plugin-update(name: string);
+    callback plugin-remove(name: string);
+
+    // Skills tab.
+    /// 0 all, 1 installed.
+    in-out property <int> skill-view;
+    in-out property <string> skill-filter;
+    in-out property <string> skill-repo-input;
+    in-out property <bool> skill-adding;
+    in property <bool> skill-loading;
+    in property <string> skill-error;
+    in property <int> skill-count;
+    in property <[MarketChip]> skill-repos;
+    in property <[SkillOffer]> skill-offers;
+    in property <[InstalledSkillRow]> installed-skills;
+    // Skill reader / creator dialogs.
+    in property <string> view-skill-name;
+    in property <string> view-skill-body;
+    in-out property <string> new-skill-name;
+    in-out property <string> new-skill-desc;
+    in-out property <string> new-skill-body;
+    in property <string> new-skill-error;
+    callback skill-viewed(at: int);
+    callback skill-filtered();
+    callback skill-refresh();
+    callback skill-open-repo(repo: string);
+    callback skill-install(key: string);
+    callback skill-set-enabled(name: string, on: bool);
+    callback skill-read(path: string);
+    callback skill-remove(path: string);
+    callback skill-new-open();
+    callback skill-new-save();
+
+    // Connectors & MCP tab.
+    in property <[ConnectorRow]> connectors;
+    in property <[McpServerRow]> mcp-servers;
+    in property <string> mcp-error;
+    in-out property <int> outside-client;
+    in property <string> outside-snippet;
+    in property <bool> outside-copied;
+    in property <bool> has-outside;
+    // Add / edit MCP server dialog.
+    in-out property <string> mcp-edit-id;
+    in-out property <string> mcp-edit-name;
+    /// 0 stdio command, 1 HTTP URL.
+    in-out property <int> mcp-edit-kind;
+    in-out property <string> mcp-edit-command;
+    in-out property <string> mcp-edit-args;
+    in-out property <string> mcp-edit-url;
+    in-out property <string> mcp-edit-env;
+    in property <string> mcp-edit-error;
+    callback connector-connect(provider: string);
+    callback connector-disconnect(provider: string);
+    callback mcp-add-open();
+    callback mcp-edit-open(id: string);
+    callback mcp-save();
+    callback mcp-toggle(id: string, plugin: string, on: bool);
+    callback mcp-expand(id: string);
+    callback mcp-remove(id: string);
+    callback mcp-sign(id: string);
+    callback mcp-forget();
+    callback outside-picked(at: int);
+    callback outside-copy();
+}

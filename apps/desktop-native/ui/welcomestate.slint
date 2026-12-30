@@ -1,0 +1,35 @@
+// What the first run asks, what there is to set up and try, and the tips that
+// come up while you work. Rust keeps them (src/ui/welcome.rs).
+
+export struct WelcomeAgent { id: string, name: string, logo: string, note: string, careful: bool, chosen: bool }
+export struct WelcomeMode { id: string, name: string, about: string, chosen: bool }
+export struct WelcomeStep { id: string, group: string, title: string, text: string, action: string, icon: image, done: bool }
+/// Something worth knowing, said once when it is of use.
+export struct Lesson { id: string, title: string, text: string, action: string }
+
+export global Welcome {
+    /// Nothing is here yet: the window asks a few things first.
+    in property <bool> first;
+    in-out property <int> page;
+    in property <[WelcomeAgent]> agents;
+    in property <bool> looking;
+    in property <[WelcomeMode]> modes;
+    in property <bool> tells;
+    in property <[WelcomeStep]> steps;
+    in property <int> done;
+    /// The one that is open in the list.
+    in-out property <string> at;
+    /// The list stands at the bottom of the sidebar until it is done or put away.
+    in property <bool> aside;
+    in property <Lesson> lesson;
+    callback choose-agent(id: string);
+    callback choose-mode(id: string);
+    callback set-tells(on: bool);
+    /// "folder", "import", "agents" or "" for nothing.
+    callback finish(then: string);
+    callback act(step: string);
+    callback open();
+    callback put-away();
+    /// "do", "ok", or "never" for no more tips.
+    callback learned(how: string);
+}

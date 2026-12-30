@@ -1,0 +1,279 @@
+// Import: sessions other apps saved on this computer, a shared link, or a file.
+// Filled by src/ui/bring.rs.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { Icon, IconButton, Logo, Press, Spinner, Card, Button, Switch, Field } from "parts.slint";
+
+export struct BringSource { id: string, name: string, logo: string, count: string }
+export struct BringRow { heading: string, about: string, id: string, title: string, logo: string, note: string, limit: string, at: string, picked: bool, here: bool }
+export struct BringSaid { you: bool, text: string }
+export struct BringLook { known: bool, reading: bool, id: string, title: string, logo: string, app: string, facts: [string], said: [BringSaid], secrets: int, here: bool, problem: string }
+
+export global Bring {
+    in property <[BringSource]> sources;
+    /// 0 is every app; -1 a link, -2 a file.
+    in property <int> source;
+    in property <[BringRow]> rows;
+    in property <int> active: -1;
+    in property <bool> busy;
+    in property <string> empty;
+    in property <BringLook> look;
+    in property <int> picked;
+    in property <string> place;
+    in property <bool> can-resume;
+    in property <bool> resume;
+    in property <string> agent;
+    in property <bool> working;
+    in property <string> problem;
+    in property <bool> only-here;
+    in property <string> project;
+    callback open();
+    callback choose(source: int);
+    callback typed(words: string);
+    callback point(at: int);
+    callback pick(id: string);
+    callback again();
+    callback here(on: bool);
+    callback carry(on: bool);
+    callback file();
+    callback go();
+    callback show-thread();
+}
+
+component Source inherits Press {
+    in property <string> name;
+    in property <string> logo;
+    in property <image> icon;
+    in property <string> count;
+    in property <bool> on;
+    label: root.name;
+    around: Theme.medium;
+    height: 32px;
+    Rectangle {
+        border-radius: Theme.medium;
+        background: root.on ? Theme.selected : root.hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 10px; spacing: 10px;
+            VerticalLayout { alignment: center; if root.logo != "": Logo { provider: root.logo; size: 15px; } if root.logo == "": Icon { source: root.icon; size: 15px; tint: root.on ? Theme.text : Theme.muted; } }
+            Text { text: root.name; color: root.on ? Theme.text : Theme.muted; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            if root.count != "": Text { text: root.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+component Switchy inherits Press {
+    in property <string> text;
+    in property <bool> on;
+    label: root.text; checkable: true; checked: root.on;
+    height: 30px; around: 15px;
+    Rectangle {
+        border-radius: 15px; background: root.on ? Theme.selected : root.hover ? Theme.hover : transparent;
+        border-width: root.on ? 0px : 1px; border-color: Theme.edge;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 12px; spacing: 7px;
+            VerticalLayout { alignment: center; Rectangle { width: 13px; height: 13px; if root.on: Icon { source: Icons.check; size: 13px; tint: Theme.text; } if !root.on: Rectangle { width: 11px; height: 11px; border-radius: 6px; border-width: 1px; border-color: Theme.faint; } } }
+            Text { text: root.text; color: root.on ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+component Tick inherits Press {
+    in property <bool> on;
+    checkable: true; checked: root.on; label: "Choose";
+    width: 16px; height: 16px; around: 5px;
+    Rectangle {
+        border-radius: 5px; border-width: root.on ? 0px : 1px; border-color: root.hover ? Theme.muted : Theme.edge-strong; background: root.on ? Theme.primary : transparent;
+        if root.on: Icon { source: Icons.check; size: 11px; tint: Theme.on-primary; }
+    }
+}
+
+component Session inherits Rectangle {
+    in property <BringRow> item;
+    in property <bool> on;
+    callback clicked();
+    callback ticked();
+    height: item.heading != "" ? 32px : 46px;
+    if item.heading != "": HorizontalLayout {
+        padding-left: 10px; padding-right: 10px; padding-top: 10px; spacing: 7px;
+        Text { text: item.heading; color: Theme.text; font-size: Theme.label; font-weight: 600; vertical-alignment: center; }
+        Text { text: item.about; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+    }
+    if item.heading == "": Rectangle {
+        border-radius: Theme.round;
+        background: root.on ? Theme.selected : touch.has-hover || tick.hover ? Theme.hover : transparent;
+        accessible-role: list-item; accessible-label: item.title; accessible-item-selected: root.on;
+        accessible-action-default => { root.clicked(); }
+        touch := TouchArea { clicked => { root.clicked(); } double-clicked => { root.ticked(); } }
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 12px; spacing: 10px;
+            VerticalLayout { alignment: center; tick := Tick { on: item.picked; enabled: !item.here; opacity: item.here ? 0.35 : 1; clicked => { root.ticked(); } } }
+            VerticalLayout { alignment: center; Logo { provider: item.logo; size: 15px; } }
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0px;
+                Text { text: item.title; color: Theme.text; font-size: Theme.body; overflow: elide; min-width: 0px; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if item.limit != "": Text { text: item.limit; color: Theme.caution; font-size: Theme.label; }
+                    Text { text: item.note; color: Theme.faint; font-size: Theme.label; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                }
+            }
+            Text { text: item.here ? "Already here" : item.at; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+        }
+    }
+}
+
+component FromLink inherits VerticalLayout {
+    alignment: center;
+    padding-left: 56px; padding-right: 56px;
+    spacing: 14px;
+    function go() { if (link.text != "" && !App.importing) { App.import-problem = ""; App.importing = true; App.import(link.text); } }
+    HorizontalLayout {
+        alignment: center; spacing: 14px;
+        for one in ["openai", "claude", "google", "xai", "perplexity", "deepseek"]: Rectangle {
+            width: 40px; height: 40px; border-radius: 12px; background: App.import-from == one || (one == "claude" && App.import-from == "anthropic") ? Theme.selected : Theme.hover;
+            Logo { provider: one; size: 19px; }
+        }
+    }
+    Text { text: "Paste a shared chat"; color: Theme.text; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+    Text { text: "In ChatGPT, Claude, Gemini, Grok, Perplexity or DeepSeek, choose Share and copy the link. The whole chat opens here and any model can go on with it."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+    Rectangle {
+        height: 46px; border-radius: 23px; border-width: 1px; border-color: link.focused ? Theme.edge-focus : Theme.edge-strong; background: Theme.hover;
+        HorizontalLayout {
+            padding-left: 18px; padding-right: 7px; spacing: 10px;
+            VerticalLayout { alignment: center; if App.import-from != "": Logo { provider: App.import-from; size: 16px; } if App.import-from == "": Icon { source: Icons.link; size: 15px; } }
+            link := Field {
+                bare: true; tall: 44px; placeholder: "https://chatgpt.com/share/…";
+                init => { App.import-problem = ""; App.importing = false; App.import-typed(""); self.take-keyboard(); }
+                edited(text) => { App.import-problem = ""; App.import-typed(text); }
+                accepted => { root.go(); }
+                escaped => { App.over = Over.none; }
+            }
+            VerticalLayout { alignment: center; Button { text: App.importing ? "Bringing it in" : "Import"; primary: true; enabled: link.text != "" && !App.importing; clicked => { root.go(); } } }
+        }
+    }
+    Text { height: 18px; text: App.import-problem; color: Theme.danger; font-size: Theme.label; horizontal-alignment: center; overflow: elide; }
+}
+
+component Preview inherits Rectangle {
+    property <BringLook> look: Bring.look;
+    clip: true;
+    if !look.known: VerticalLayout { alignment: center; Text { text: look.reading ? "" : "Choose a session to read it here."; color: Theme.faint; font-size: Theme.body; horizontal-alignment: center; } }
+    if look.reading: Spinner { size: 16px; }
+    if look.known: VerticalLayout {
+        padding: 18px; spacing: 10px;
+        HorizontalLayout {
+            spacing: 9px;
+            VerticalLayout { alignment: start; padding-top: 2px; Logo { provider: look.logo; size: 16px; } }
+            Text { vertical-stretch: 0; text: look.title; color: Theme.text; font-size: Theme.lead; font-weight: 600; wrap: word-wrap; overflow: elide; max-height: 58px; horizontal-stretch: 1; min-width: 0px; }
+        }
+        VerticalLayout {
+            vertical-stretch: 0; alignment: start; spacing: 5px;
+            for fact in look.facts: Text { text: fact; color: Theme.muted; font-size: Theme.label; overflow: elide; min-width: 0px; }
+            if look.secrets > 0: HorizontalLayout { spacing: 7px; VerticalLayout { alignment: center; Icon { source: Icons.shield; size: 13px; tint: Theme.success; } } Text { text: look.secrets == 1 ? "1 secret is left out" : look.secrets + " secrets are left out"; color: Theme.muted; font-size: Theme.label; horizontal-stretch: 1; } }
+            if look.problem != "": Text { text: look.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+        }
+        Rectangle { height: 1px; background: Theme.edge; }
+        Rectangle { vertical-stretch: 1; min-height: 0px; Flickable {
+            width: 100%; height: 100%; mouse-drag-pan-enabled: false;
+            content-height: said.preferred-height;
+            said := VerticalLayout {
+                spacing: 10px; padding-right: 4px;
+                for one in look.said: HorizontalLayout {
+                    alignment: one.you ? end : start;
+                    Rectangle {
+                        width: min(root.width - 40px - (one.you ? 30px : 0px), words.preferred-width + (one.you ? 22px : 0px));
+                        height: words.preferred-height + (one.you ? 14px : 0px);
+                        border-radius: 12px; background: one.you ? Theme.selected : transparent;
+                        words := Text { x: one.you ? 11px : 0px; width: parent.width - (one.you ? 22px : 0px); text: one.text; color: one.you ? Theme.text : Theme.muted; font-size: Theme.label; line-height-factor: 1.4; wrap: word-wrap; }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+export component BringCard inherits Rectangle {
+    function shut() { if (!Bring.working) { App.over = Over.none; } }
+    init => { Bring.open(); }
+    property <bool> wide: root.width > 1000px;
+    Rectangle { background: Theme.dark ? #00000066 : #14141830; }
+    TouchArea { clicked => { root.shut(); } }
+    Card {
+        width: min(1000px, root.width - 48px);
+        height: min(640px, root.height - 64px);
+        border-radius: 20px;
+        clip: true;
+        accessible-role: groupbox; accessible-label: "Import";
+        TouchArea { }
+        FocusScope {
+            capture-key-pressed(event) => { if (event.text == Key.Escape) { root.shut(); return accept; } reject }
+            HorizontalLayout {
+                VerticalLayout {
+                    width: 204px; padding: 12px; spacing: 2px;
+                    HorizontalLayout { height: 34px; padding-left: 10px; Text { text: "Import"; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; } }
+                    for one[index] in Bring.sources: Source { name: one.name; logo: one.logo; icon: Icons.devices; count: one.count; on: Bring.source == index; clicked => { Bring.choose(index); } }
+                    Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.edge; } }
+                    Source { name: "A shared link"; icon: Icons.link; on: Bring.source == -1; clicked => { Bring.choose(-1); } }
+                    Source { name: "A file"; icon: Icons.file; on: Bring.source == -2; clicked => { Bring.file(); } }
+                    Rectangle { vertical-stretch: 1; }
+                    Text { text: "Read on this computer. Keys and passwords are taken out before anything is saved."; color: Theme.faint; font-size: Theme.caption; wrap: word-wrap; }
+                }
+                Rectangle { width: 1px; background: Theme.edge; }
+                if Bring.source == -1: Rectangle {
+                    horizontal-stretch: 1;
+                    FromLink { width: 100%; height: 100%; }
+                    IconButton { x: parent.width - 36px; y: 10px; size: 26px; icon: Icons.close; label: "Close"; clicked => { root.shut(); } }
+                }
+                if Bring.source != -1: VerticalLayout {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        height: 54px; padding-left: 18px; padding-right: 10px; spacing: 10px;
+                        VerticalLayout { alignment: center; Icon { source: Icons.search; size: 15px; } }
+                        VerticalLayout { alignment: center; horizontal-stretch: 1; words := Field { bare: true; tall: 40px; placeholder: "Search sessions"; init => { self.take-keyboard(); } edited(text) => { Bring.typed(text); } escaped => { root.shut(); } horizontal-stretch: 1; } }
+                        if Bring.project != "": VerticalLayout { alignment: center; horizontal-stretch: 0; Switchy { horizontal-stretch: 0; text: "Only " + Bring.project; on: Bring.only-here; clicked => { Bring.here(!Bring.only-here); } } }
+                        VerticalLayout { alignment: center; horizontal-stretch: 0; IconButton { size: 26px; icon: Icons.again; label: "Look again"; clicked => { Bring.again(); } } }
+                        VerticalLayout { alignment: center; IconButton { size: 26px; icon: Icons.close; label: "Close"; clicked => { root.shut(); } } }
+                    }
+                    Rectangle { height: 1px; background: Theme.edge; }
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            list := Flickable {
+                                width: 100%; height: 100%;
+                                mouse-drag-pan-enabled: false;
+                                content-width: self.width;
+                                content-height: all.preferred-height;
+                                all := VerticalLayout {
+                                    alignment: start; padding: 8px; padding-top: 2px;
+                                    for one[index] in Bring.rows: Session { item: one; on: Bring.active == index; clicked => { Bring.point(index); } ticked => { Bring.pick(one.id); } }
+                                }
+                            }
+                            if Bring.rows.length == 0: VerticalLayout {
+                                alignment: center; spacing: 10px;
+                                if Bring.busy: HorizontalLayout { alignment: center; Spinner { size: 18px; } }
+                                Text { text: Bring.busy ? "Looking for sessions" : Bring.empty; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; wrap: word-wrap; }
+                            }
+                        }
+                        if root.wide: Rectangle { width: 1px; background: Theme.edge; }
+                        if root.wide: Preview { width: 330px; }
+                    }
+                    Rectangle { height: 1px; background: Theme.edge; }
+                    HorizontalLayout {
+                        height: 56px; padding-left: 16px; padding-right: 14px; spacing: 10px;
+                        where := Press {
+                            label: "Where it goes: " + Bring.place; tip: "The project it goes into";
+                            clicked => { App.under = Over.import; Work.list-menu("bring-place", ""); App.show(Over.work-above, { x: self.absolute-position.x, y: self.absolute-position.y + 10px }); }
+                            VerticalLayout { alignment: center; Rectangle { height: 30px; border-radius: 15px; background: where.hover ? Theme.selected : Theme.hover; HorizontalLayout { padding-left: 11px; padding-right: 10px; spacing: 7px; VerticalLayout { alignment: center; Icon { source: Icons.folder; size: 13px; } } Text { text: Bring.place; color: Theme.text; font-size: Theme.label; vertical-alignment: center; } VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; } } } } }
+                        }
+                        if Bring.can-resume: VerticalLayout { alignment: center; horizontal-stretch: 0; Switchy { horizontal-stretch: 0; text: "Go on in its own " + Bring.agent + " session"; tip: "Its agent keeps all it knows. Off, it is told what happened instead."; on: Bring.resume; clicked => { Bring.carry(!Bring.resume); } } }
+                        Text { text: Bring.problem; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                        if Bring.look.here && Bring.picked <= 0: VerticalLayout { alignment: center; Button { text: "Open its thread"; clicked => { Bring.show-thread(); } } }
+                        VerticalLayout { alignment: center; Button { text: Bring.working ? "Importing" : Bring.picked > 1 ? "Import " + Bring.picked : "Import"; primary: true; enabled: Bring.picked > 0 && !Bring.working; clicked => { Bring.go(); } } }
+                    }
+                }
+            }
+        }
+    }
+}

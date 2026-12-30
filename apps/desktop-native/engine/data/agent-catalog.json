@@ -1,0 +1,175 @@
+{
+  "kinds": {
+    "claude": {
+      "name": "Claude Code",
+      "logo": "anthropic",
+      "plan": "Claude",
+      "loginCommand": "claude auth login",
+      "install": "https://docs.anthropic.com/en/docs/claude-code/setup"
+    },
+    "codex": {
+      "name": "Codex",
+      "logo": "openai",
+      "plan": "ChatGPT",
+      "loginCommand": "codex login",
+      "install": "https://developers.openai.com/codex/cli"
+    },
+    "cursor": {
+      "name": "Cursor",
+      "logo": "cursor",
+      "plan": "Cursor",
+      "loginCommand": "cursor-agent login",
+      "install": "https://cursor.com/cli"
+    }
+  },
+  "presets": {
+    "gemini": {
+      "name": "Gemini CLI",
+      "logo": "google",
+      "plan": "Google",
+      "loginCommand": null,
+      "install": "https://github.com/google-gemini/gemini-cli",
+      "command": "gemini --acp",
+      "description": "Google's agent. Use a Gemini or Vertex AI key. Google no longer allows personal Google accounts here.",
+      "authMethods": [
+        {
+          "id": "gemini-api-key",
+          "label": "Gemini API key",
+          "description": "Billed to your key. Add GEMINI_API_KEY."
+        },
+        {
+          "id": "oauth-personal",
+          "label": "Google account",
+          "description": "Work accounts with Gemini Code Assist only. Google turned this off for personal accounts."
+        },
+        {
+          "id": "vertex-ai",
+          "label": "Vertex AI",
+          "description": "Billed to your Google Cloud project."
+        }
+      ]
+    },
+    "antigravity": {
+      "name": "Antigravity",
+      "logo": "antigravity",
+      "plan": "Google",
+      "loginCommand": null,
+      "install": "https://antigravity.google/docs/ide/extensions",
+      "command": "~/.kontinue/acp-agents/antigravity-acp/agy_acp_server.par",
+      "description": "Google's official Antigravity agent. Kontinue downloads and updates it for you.",
+      "authMethods": [
+        {
+          "id": "oauth-personal",
+          "label": "Google account",
+          "description": "Uses your Google subscription."
+        },
+        {
+          "id": "oauth-business",
+          "label": "Gemini Enterprise",
+          "description": "Signs in with your Gemini Enterprise account."
+        },
+        {
+          "id": "gemini-api-key",
+          "label": "Gemini API key",
+          "description": "Billed to your key. Add GEMINI_API_KEY."
+        },
+        {
+          "id": "agent-platform",
+          "label": "Agent Platform (Vertex AI)",
+          "description": "Billed to your Google Cloud project."
+        }
+      ],
+      "registryId": "antigravity-acp"
+    },
+    "opencode": {
+      "name": "OpenCode",
+      "logo": "opencode",
+      "plan": null,
+      "loginCommand": "opencode auth login",
+      "install": "https://opencode.ai/docs",
+      "command": "opencode acp",
+      "description": "Open-source agent that works with the providers you have set up in OpenCode."
+    },
+    "copilot": {
+      "name": "GitHub Copilot",
+      "logo": "github-copilot",
+      "plan": "GitHub Copilot",
+      "loginCommand": "copilot",
+      "install": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server",
+      "command": "copilot --acp --stdio",
+      "description": "GitHub's coding agent. Uses your Copilot subscription."
+    },
+    "amp": {
+      "name": "Amp",
+      "logo": "amp",
+      "plan": "Amp",
+      "loginCommand": "amp login",
+      "install": "https://github.com/tao12345666333/amp-acp",
+      "command": "npx -y amp-acp",
+      "description": "Sourcegraph's Amp through its ACP adapter. Uses your Amp account."
+    },
+    "qwen": {
+      "name": "Qwen Code",
+      "logo": "alibaba",
+      "plan": "Qwen",
+      "loginCommand": null,
+      "install": "https://github.com/QwenLM/qwen-code",
+      "command": "qwen --acp",
+      "description": "Alibaba's terminal agent. Sign in with Qwen OAuth or an API key."
+    },
+    "goose": {
+      "name": "Goose",
+      "logo": "",
+      "plan": null,
+      "loginCommand": "goose configure",
+      "install": "https://block.github.io/goose/docs/getting-started/installation",
+      "command": "goose acp",
+      "description": "Block's open-source agent, with the providers you set up in Goose."
+    },
+    "auggie": {
+      "name": "Auggie",
+      "logo": "",
+      "plan": "Augment",
+      "loginCommand": "auggie login",
+      "install": "https://docs.augmentcode.com/cli/overview",
+      "command": "auggie --acp",
+      "description": "Augment Code's agent. Uses your Augment plan."
+    },
+    "kimi": {
+      "name": "Kimi CLI",
+      "logo": "moonshotai",
+      "plan": "Moonshot",
+      "loginCommand": null,
+      "install": "https://github.com/MoonshotAI/kimi-cli",
+      "command": "kimi acp",
+      "description": "Moonshot's Kimi agent."
+    },
+    "claude-acp": {
+      "name": "Claude Code (ACP)",
+      "logo": "anthropic",
+      "plan": "Claude",
+      "loginCommand": "claude auth login",
+      "install": "https://github.com/zed-industries/claude-code-acp",
+      "command": "npx -y @zed-industries/claude-code-acp",
+      "description": "Claude Code through Zed's ACP adapter, as an alternative to the built-in Claude provider."
+    },
+    "codex-acp": {
+      "name": "Codex (ACP)",
+      "logo": "openai",
+      "plan": "ChatGPT",
+      "loginCommand": "codex login",
+      "install": "https://github.com/zed-industries/codex-acp",
+      "command": "npx -y @zed-industries/codex-acp",
+      "description": "Codex through Zed's ACP adapter."
+    },
+    "custom": {
+      "name": "ACP agent",
+      "logo": "",
+      "plan": null,
+      "loginCommand": null,
+      "install": "https://agentclientprotocol.com/overview/agents",
+      "command": "",
+      "description": "Any agent that speaks the Agent Client Protocol, started with your own command."
+    }
+  }
+}

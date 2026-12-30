@@ -1,0 +1,982 @@
+// The panel on the right: where the thread works, its files, its changes, a
+// review of them, pull requests, and what runs on this computer.
+import { ListView } from "std-widgets.slint";
+import { Drag, Tip } from "tip.slint";
+import { Theme, Icons, FileIcons } from "theme.slint";
+import { App, Over, Page } from "state.slint";
+import { Work, PanelTab, Mood } from "workstate.slint";
+import { Tone } from "thread.slint";
+import { Side, Tone, ChangeKind, ChangeLine, FileLine, PullLine, FindingLine, JobLine } from "sidestate.slint";
+import { WindowDrag, Icon, IconButton, Logo, Button, Quiet, Select, Field, Area, Spinner, Dialog, Buttons, Segmented, Switch, BoxField, WordsMenu } from "parts.slint";
+import { Env, EnvScript } from "envstate.slint";
+import { Plug } from "plugstate.slint";
+
+component TabButton inherits Rectangle {
+    in property <PanelTab> tab;
+    in property <image> icon;
+    in property <string> label;
+    in property <int> count;
+    property <bool> on: Work.panel-tab == root.tab;
+    width: on || count > 0 ? row.preferred-width : 28px;
+    height: 28px;
+    border-radius: Theme.round;
+    background: on ? Theme.selected : (touch.has-hover ? Theme.hover : transparent);
+    accessible-role: AccessibleRole.tab;
+    accessible-label: label;
+    accessible-item-selected: on;
+    accessible-action-default => { Work.open-panel(root.tab); }
+    touch := TouchArea {
+        clicked => { Tip.hide(); Work.open-panel(root.tab); }
+        changed has-hover => { if (self.has-hover && !root.on) { Tip.over(root.label, "", root.absolute-position, root.width, root.height, 0); } else { Tip.out(root.label, root.absolute-position); } }
+    }
+    row := HorizontalLayout {
+        padding-left: root.on ? 8px : 7px;
+        padding-right: root.on ? 8px : (root.count > 0 ? 6px : 7px);
+        spacing: root.on ? 6px : 4px;
+        VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; tint: root.on || touch.has-hover ? Theme.text : Theme.muted; } }
+        if root.on: Text { text: root.label; color: Theme.text; font-size: Theme.label; vertical-alignment: center; }
+        if root.count > 0: Text { text: root.count; color: Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+    }
+}
+
+component Group inherits VerticalLayout {
+    padding: 0px;
+    Rectangle {
+        VerticalLayout { padding: 6px; padding-bottom: 7px; @children }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 14px;
+    in property <string> logo;
+    in property <string> text;
+    in property <string> after;
+    in property <bool> quiet;
+    in property <bool> still;
+    callback clicked(at: Point);
+    out property <bool> hovered: touch.has-hover;
+    height: 32px;
+    border-radius: Theme.round;
+    background: touch.has-hover && !still ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-enabled: !still;
+    accessible-label: text + " " + after;
+    accessible-action-default => { root.clicked(touch.absolute-position); }
+    touch := TouchArea { enabled: !root.still; clicked => { root.clicked(self.absolute-position); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                if root.logo == "": Icon { source: root.icon; size: root.icon-size; tint: Theme.muted; }
+                if root.logo != "": Logo { provider: root.logo; size: 14px; }
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            alignment: start;
+            Text { text: root.text; color: root.quiet ? Theme.muted : Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+            if root.after != "": Text { text: root.after; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+        }
+        @children
+    }
+}
+
+component Down inherits VerticalLayout { alignment: center; Icon { source: Icons.down; size: 13px; tint: Theme.faint; } }
+
+component Counts inherits HorizontalLayout {
+    in property <int> added;
+    in property <int> removed;
+    spacing: 3px;
+    if root.added > 0: Text { text: "+" + root.added; color: Theme.success; font-size: Theme.label; vertical-alignment: center; }
+    if root.removed > 0: Text { text: "−" + root.removed; color: Theme.danger; font-size: Theme.label; vertical-alignment: center; }
+}
+
+global Tones {
+    pure public function of(tone: Tone) -> color { tone == Tone.good ? Theme.success : tone == Tone.wait ? Theme.caution : tone == Tone.bad ? Theme.danger : Theme.faint }
+    pure public function mark(mark: string) -> color { mark == "A" || mark == "U" ? Theme.success : mark == "D" ? Theme.danger : mark == "R" ? Theme.live : Theme.caution }
+}
+
+component Note inherits Text { color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+
+/// A quiet word you can press.
+component Act inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.muted;
+    in property <bool> enabled: true;
+    in property <length> side: 10px;
+    callback clicked();
+    callback left();
+    height: 28px;
+    width: words.preferred-width + 2 * side;
+    border-radius: Theme.round;
+    opacity: enabled ? 1 : 0.5;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } changed has-hover => { if (!self.has-hover) { root.left(); } } }
+    words := Text { text: root.text; color: touch.has-hover && root.tint == Theme.muted ? Theme.text : root.tint; font-size: Theme.label; }
+}
+
+component Head inherits HorizontalLayout {
+    in property <string> text;
+    height: 27px;
+    padding-left: 10px;
+    Text { text: root.text; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+}
+
+component Job inherits Row {
+    in property <JobLine> job;
+    icon: job.server ? Icons.server : Icons.terminal;
+    icon-size: 13px;
+    text: job.name;
+    still: job.port == "";
+    clicked => { Side.open-port(job.port); }
+    Text { text: job.port != "" ? ":" + job.port : job.note; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    if job.stops: VerticalLayout { alignment: center; IconButton { size: 20px; icon-size: 9px; icon: Icons.stop-solid; label: "Stop " + job.name; clicked => { Side.stop-job(job.id, job.pid); } } }
+}
+
+global Ranks { pure public function of(rank: int) -> color { rank == 0 ? Theme.danger : rank == 1 ? Theme.warning : rank == 2 ? Theme.caution : Theme.faint } }
+
+component Said inherits StyledText { default-color: Theme.muted; default-font-size: Theme.label; link-color: Theme.text; }
+
+component Labelled inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: 6px;
+    Text { text: root.label; color: Theme.muted; font-size: Theme.label; }
+    @children
+    if root.hint != "": Text { text: root.hint; color: Theme.faint; font-size: Theme.label; wrap: word-wrap; }
+}
+
+component ScriptRow inherits Rectangle {
+    in property <EnvScript> script;
+    in property <int> at;
+    height: 32px;
+    line := Row { icon: Icons.play; icon-size: 13px; text: script.name; clicked => { Env.run-script(at); } }
+    over := TouchArea { x: parent.width - 34px; width: 34px; pointer-event(event) => { if (event.kind == PointerEventKind.up) { Env.drop-script(at); } } mouse-cursor: pointer; accessible-role: button; accessible-label: "Remove " + script.name; accessible-action-default => { Env.drop-script(at); } }
+    if over.has-hover || line.hovered: Rectangle {
+        x: parent.width - 30px;
+        width: 24px;
+        height: 24px;
+        border-radius: Theme.small;
+        background: over.has-hover ? Theme.hover : transparent;
+        Icon { source: Icons.close; size: 12px; tint: over.has-hover ? Theme.text : Theme.faint; }
+    }
+}
+
+component Offer inherits Rectangle {
+    in property <EnvScript> script;
+    height: 24px;
+    width: words.preferred-width + 16px;
+    border-radius: Theme.small;
+    background: Theme.hover;
+    accessible-role: button;
+    accessible-label: script.command;
+    accessible-action-default => { Env.add-script(script.name, script.command); }
+    words := Text { text: script.name; color: touch.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { Env.add-script(script.name, script.command); } }
+}
+
+component AddScript inherits VerticalLayout {
+    padding: 4px;
+    function add() { if (command.text != "") { Env.add-script(name.text, command.text); } }
+    Rectangle {
+        border-radius: Theme.large;
+        border-width: 1px;
+        border-color: Theme.edge;
+        background: Theme.card;
+        VerticalLayout {
+            padding: 9px;
+            spacing: 6px;
+            command := BoxField { tall: 28px; mono: true; placeholder: "Command, like bun run dev"; init => { self.take-keyboard(); } accepted => { add(); } escaped => { Env.adding = false; } }
+            name := BoxField { tall: 28px; placeholder: "Name (optional)"; accepted => { add(); } escaped => { Env.adding = false; } }
+            if Env.offers.length > 0: FlexboxLayout { spacing: 4px; for offer in Env.offers: Offer { script: offer; } }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 4px;
+                Act { text: "Cancel"; clicked => { Env.adding = false; } }
+                Button { primary: true; tall: 28px; text: "Add"; enabled: command.text != ""; clicked => { add(); } }
+            }
+        }
+    }
+}
+
+component Environment inherits Flickable {
+    content-height: max(self.height, all.preferred-height);
+    mouse-drag-pan-enabled: false;
+    function menu(name: string, at: Point) { Work.list-menu(name, Work.root); App.show(Over.work, { x: at.x, y: at.y + 34px }); }
+    all := VerticalLayout {
+        alignment: start;
+        Group {
+            Row { icon: Icons.system; text: Side.computer; quiet: true; still: true; }
+            Row { icon: Side.worktree ? Icons.worktree : Icons.folder; text: Side.worktree ? "This worktree" : "Current checkout"; clicked(at) => { menu("checkout", at); } Down { } }
+            if Side.opener != "": Row {
+                icon: Side.opener-terminal ? Icons.terminal : Icons.code;
+                logo: Side.opener-logo;
+                text: "Open in " + Side.opener;
+                clicked => { Side.open-with(); }
+                if Side.more-openers: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.down; label: "Open in another app"; clicked => { menu("openers", { x: self.absolute-position.x - 184px, y: self.absolute-position.y - 6px }); } } }
+            }
+            for script[at] in Env.scripts: ScriptRow { script: script; at: at; }
+            if Env.adding: AddScript { }
+            if !Env.adding: Row { icon: Icons.add; text: "Add project script"; clicked => { Env.ask-offers(); Env.adding = true; } }
+            Row { icon: Icons.sliders; icon-size: 13px; text: "Variables and settings"; clicked => { Env.open(); } }
+        }
+        if Work.root != "": Group {
+            if !Work.repo: Row { icon: Icons.branch; text: Work.git-note; quiet: true; still: true; }
+            if Work.repo: Row {
+                icon: Icons.branch;
+                text: Work.branch == "" ? "No branch" : Work.branch;
+                clicked(at) => { menu("branch", at); }
+                if Work.ahead > 0 || Work.behind > 0: Text { text: (Work.ahead > 0 ? "↑" + Work.ahead : "") + (Work.behind > 0 ? " ↓" + Work.behind : ""); color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                Down { }
+            }
+            if Work.repo: Row {
+                icon: Icons.diff;
+                text: "Changes";
+                after: Side.count > 0 ? "Uncommitted" : "None";
+                clicked => { Work.open-panel(PanelTab.changes); }
+                Counts { added: Work.added; removed: Work.removed; }
+            }
+        }
+        if Side.agents.length > 0: Group {
+            Head { text: "Sub-agents" + (Side.agents-working > 0 ? ", " + Side.agents-working + " working" : ""); }
+            for agent in Side.agents: Row {
+                logo: agent.logo;
+                icon: Icons.bot;
+                text: agent.name;
+                clicked => { if (agent.chat != "") { Work.open(agent.chat); } }
+                Tone { tone: agent.tone; text: agent.state; }
+                if agent.time != "": Text { text: agent.time; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                if agent.working: VerticalLayout { alignment: center; IconButton { size: 20px; icon-size: 9px; icon: Icons.stop-solid; label: "Stop " + agent.name; clicked => { Work.stop-agent(agent.run); } } }
+            }
+        }
+        if Side.servers.length > 0: Group {
+            Head { text: "Servers"; }
+            for job in Side.servers: Job { job: job; }
+        }
+        if Side.jobs.length > 0 || Side.finished > 0: Group {
+            Head { text: "Background tasks"; }
+            for job in Side.jobs: Job { job: job; }
+            if Side.finished > 0: Row { icon: Icons.check; text: Side.finished + " finished"; clicked => { Side.show-finished = !Side.show-finished; } VerticalLayout { alignment: center; Icon { source: Side.show-finished ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; } } }
+        }
+        if Work.context-about != "": Group {
+            Row {
+                icon: Icons.usage;
+                text: "Context";
+                clicked(at) => { Work.list-menu("context", ""); App.show(Over.work, { x: at.x, y: at.y + 34px }); }
+                Text { text: Work.context-about; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                if Work.context-share > 0: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 40px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.selected;
+                        clip: true;
+                        Rectangle { x: 0; width: max(4px, parent.width * clamp(Work.context-share, 0, 1)); border-radius: 2px; background: Theme.primary; }
+                    }
+                }
+            }
+        }
+        if Side.apps != "": Group {
+            Row { icon: Icons.apps; text: "Connected apps"; clicked => { App.page = Page.plugins; Plug.tab = 2; Plug.tabbed(2); } Text { text: Side.apps; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+        }
+    }
+}
+
+
+
+component Change inherits Rectangle {
+    in property <ChangeLine> change;
+    property <bool> asking;
+    height: 28px;
+    border-radius: Theme.round;
+    background: touch.has-hover || inside ? Theme.hover : transparent;
+    property <bool> inside: undo.hover || add.hover || (asking && sure.has-hover);
+    accessible-role: list-item;
+    accessible-label: change.path;
+    accessible-action-default => { Side.open-diff(change.path); }
+    touch := TouchArea { clicked => { Side.open-diff(change.path); } changed has-hover => { if (!self.has-hover && !root.inside) { root.asking = false; } } }
+    HorizontalLayout {
+        padding-left: change.inside ? 24px : 10px;
+        padding-right: 8px;
+        spacing: 8px;
+        Text { text: change.name; color: change.mark == "D" ? Theme.muted : Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+        Text { text: change.inside ? "" : change.folder; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        if !hot.visible: Counts { added: change.added; removed: change.removed; }
+        if !hot.visible: Text { width: 12px; text: change.mark; color: Tones.mark(change.mark); font-size: Theme.label; horizontal-alignment: center; vertical-alignment: center; }
+        if hot.visible: Rectangle { width: hot.width - 4px; }
+    }
+    hot := Rectangle {
+        visible: touch.has-hover || root.inside;
+        x: parent.width - self.width - 6px;
+        width: root.change.staged ? 24px : root.asking ? 90px : 48px;
+        undo := IconButton { visible: !root.change.staged && !root.asking; x: 0; size: 24px; icon-size: 13px; icon: Icons.rewind; label: "Discard " + root.change.path; clicked => { root.asking = true; } }
+        sure := TouchArea {
+            visible: root.asking && !root.change.staged;
+            x: 0;
+            width: 62px;
+            height: 24px;
+            accessible-role: button;
+            accessible-label: "Discard " + root.change.path + "?";
+            accessible-action-default => { self.clicked(); }
+            clicked => { root.asking = false; Side.discard(root.change.path); }
+            Rectangle { border-radius: Theme.medium; background: sure.has-hover ? Theme.hover : transparent; Text { text: "Discard?"; color: Theme.danger; font-size: Theme.label; } }
+        }
+        add := IconButton { x: parent.width - 24px; size: 24px; icon: root.change.staged ? Icons.minus : Icons.add; label: (root.change.staged ? "Unstage " : "Stage ") + root.change.path; clicked => { Side.stage(root.change.path, !root.change.staged); } }
+    }
+}
+
+component ChangeGroup inherits Rectangle {
+    in property <ChangeLine> group;
+    property <bool> asking;
+    height: 32px;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        fold := TouchArea {
+            horizontal-stretch: 1;
+            accessible-role: button;
+            accessible-label: group.name;
+            accessible-expanded: !group.shut;
+            accessible-action-default => { self.clicked(); }
+            clicked => { Side.fold-group(group.staged); }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Text { text: group.name; color: fold.has-hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                Text { text: group.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Icon { source: group.shut ? Icons.right : Icons.down; size: 12px; tint: Theme.faint; } }
+            }
+        }
+        if !group.staged && !asking: VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.rewind; tint: Theme.muted; label: "Discard all"; clicked => { root.asking = true; } } }
+        if !group.staged && asking: VerticalLayout { alignment: center; Act { height: 24px; side: 6px; tint: Theme.danger; text: "Discard all?"; clicked => { root.asking = false; Side.discard(""); } left => { root.asking = false; } } }
+        VerticalLayout { alignment: center; IconButton { size: 24px; icon: group.staged ? Icons.minus : Icons.add; tint: Theme.muted; label: group.staged ? "Unstage all" : "Stage all"; clicked => { Side.stage-all(!group.staged); } } }
+        VerticalLayout { alignment: center; Act { height: 24px; side: 6px; text: "View all"; clicked => { Side.open-diff(""); } } }
+    }
+}
+
+component Arrow inherits TouchArea {
+    in property <image> icon;
+    in property <int> count;
+    in property <string> label;
+    in property <string> name;
+    width: 34px;
+    height: 24px;
+    enabled: Side.git-busy == "";
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { self.clicked(); }
+    Rectangle { border-radius: Theme.medium; background: root.has-hover ? Theme.hover : transparent; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 2px;
+        VerticalLayout { alignment: center; if Side.git-busy == root.name: Spinner { size: 12px; } if Side.git-busy != root.name: Icon { source: root.icon; size: 12px; } }
+        Text { text: root.count; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    }
+}
+
+component Changes inherits VerticalLayout {
+    property <bool> can: Side.count > 0 && Side.git-busy == "";
+    HorizontalLayout {
+        height: 44px;
+        padding-left: 6px;
+        padding-right: 8px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            who := TouchArea {
+                width: names.preferred-width;
+                height: 28px;
+                accessible-role: button;
+                accessible-label: "Switch branch";
+                accessible-action-default => { self.clicked(); }
+                clicked => { Work.list-menu("branch", Work.root); App.show(Over.work, { x: self.absolute-position.x, y: self.absolute-position.y + 32px }); }
+                Rectangle { border-radius: Theme.round; background: who.has-hover ? Theme.hover : transparent; }
+                names := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    VerticalLayout { alignment: center; Icon { source: Icons.branch; size: 13px; } }
+                    Text { text: Work.branch == "" ? "No branch" : Work.branch; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; }
+                    VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; tint: Theme.faint; } }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if Work.behind > 0: VerticalLayout { alignment: center; Arrow { icon: Icons.latest; count: Work.behind; label: "Pull"; name: "pull"; clicked => { Side.fetch(); } } }
+        if Work.ahead > 0: VerticalLayout { alignment: center; Arrow { icon: Icons.send; count: Work.ahead; label: "Push"; name: "push"; clicked => { Side.push(); } } }
+        if Side.github: VerticalLayout { alignment: center; Button { tall: 28px; text: "Create PR"; clicked => { Side.ship(2); } } }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Rectangle {
+            height: clamp(message.preferred-height + 18px, 60px, 160px);
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: message.has-focus ? Theme.edge-focus : Theme.edge;
+            clip: true;
+            message := TextInput {
+                x: 12px; y: 9px; width: parent.width - 48px; height: parent.height - 18px;
+                single-line: false; wrap: word-wrap;
+                text <=> Side.message;
+                color: Theme.text; font-size: Theme.body;
+                selection-background-color: Theme.selection; selection-foreground-color: Theme.text;
+                accessible-role: text-input; accessible-label: "Commit message";
+                edited => { Side.message-typed(); }
+                key-pressed(event) => {
+                    if (event.text == Key.Return && event.modifiers.control && root.can) { Side.commit(false); return accept; }
+                    reject
+                }
+            }
+            if message.text == "" && message.preedit-text == "": Text { x: 12px; y: 9px; text: "Message"; color: Theme.faint; font-size: Theme.body; }
+            if !Side.writing: IconButton { x: parent.width - 32px; y: 6px; size: 24px; icon-size: 13px; tint: Theme.muted; enabled: Side.count > 0; icon: Icons.write; label: "Write the message from the diff"; clicked => { Side.write(); } }
+            if Side.writing: Spinner { x: parent.width - 26px; y: 12px; size: 13px; }
+        }
+    }
+    HorizontalLayout {
+        padding: 12px;
+        padding-top: 8px;
+        height: 52px;
+        spacing: 1px;
+        Rectangle {
+            horizontal-stretch: 1;
+            border-top-left-radius: 10px;
+            border-bottom-left-radius: 10px;
+            background: Theme.primary;
+            opacity: root.can ? 1 : 0.4;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                VerticalLayout { alignment: center; if Side.git-busy == "commit": Spinner { size: 13px; tint: Theme.on-primary; } if Side.git-busy != "commit": Icon { source: Icons.check; size: 13px; tint: Theme.on-primary; } }
+                Text { text: Side.staged > 0 ? "Commit " + Side.staged + " staged" : "Commit"; color: Theme.on-primary; font-size: Theme.label; font-weight: 500; vertical-alignment: center; }
+            }
+            TouchArea { enabled: root.can; accessible-role: button; accessible-label: "Commit"; accessible-action-default => { Side.commit(false); } clicked => { Side.commit(false); } }
+        }
+        Rectangle {
+            width: 32px;
+            border-top-right-radius: 10px;
+            border-bottom-right-radius: 10px;
+            background: Theme.primary;
+            opacity: root.can ? 1 : 0.4;
+            Icon { source: Icons.down; size: 13px; tint: Theme.on-primary; }
+            TouchArea { enabled: root.can; accessible-role: button; accessible-label: "More ways to commit"; accessible-action-default => { self.clicked(); } clicked => { Work.list-menu("commit", Work.root); App.show(Over.work-before, { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+        }
+    }
+    if Side.git-problem != "" || Side.git-notice != "": HorizontalLayout { padding-left: 12px; padding-right: 12px; padding-bottom: 12px; Note { text: Side.git-problem != "" ? Side.git-problem : Side.git-notice; color: Side.git-problem != "" ? Theme.danger : Theme.muted; } }
+    Rectangle { height: 1px; background: Theme.edge; }
+    HorizontalLayout {
+        height: 36px;
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 2px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            horizontal-stretch: 1;
+            Text { text: Side.count == 0 ? "No changes" : (Side.count == 1 ? "1 change" : Side.count + " changes"); color: Theme.text; font-size: Theme.label; vertical-alignment: center; }
+            Counts { added: Work.added; removed: Work.removed; }
+        }
+        VerticalLayout { alignment: center; Quiet { tall: 24px; enabled: Side.count > 0; icon: Icons.review; text: "Review"; clicked => { Work.open-panel(PanelTab.review); } } }
+        VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.tree; tint: Side.grouped ? Theme.text : Theme.muted; label: "Group by folder"; clicked => { Side.group(!Side.grouped); } } }
+        VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.again; tint: Theme.muted; label: "Refresh"; clicked => { Work.refresh(PanelTab.changes); } } }
+    }
+    ListView {
+        vertical-stretch: 1;
+        for change in Side.changes: HorizontalLayout {
+            width: parent.visible-width;
+            padding-left: 6px;
+            padding-right: 6px;
+            if change.kind == ChangeKind.group: ChangeGroup { group: change; }
+            if change.kind == ChangeKind.folder: Rectangle { height: 26px; Text { x: 10px; y: 7px; width: parent.width - 20px; text: change.name; color: Theme.faint; font-size: Theme.label; overflow: elide; } }
+            if change.kind == ChangeKind.file: Change { change: change; }
+        }
+    }
+}
+
+component FileRow inherits Rectangle {
+    in property <FileLine> file;
+    height: 28px;
+    function menu(at: Point) { Work.list-menu(file.folder ? "folder" : "file", file.path); App.show(Over.work, at); }
+    accessible-role: list-item;
+    accessible-label: file.name;
+    accessible-action-default => { if (file.folder) { Side.fold(file.path); } else { Side.open-file(file.path, false); } }
+    Rectangle { x: 6px; width: parent.width - 12px; border-radius: Theme.round; background: file.current ? Theme.selected : (over.has-hover || more.hover ? Theme.hover : transparent); }
+    over := TouchArea {
+        clicked => { if (file.folder) { Side.fold(file.path); } else { Side.open-file(file.path, false); } }
+        double-clicked => { if (!file.folder) { Side.open-file(file.path, true); } }
+        moved => { if (!file.folder && !file.naming) { Drag.moved("file:" + Work.root + "/" + file.path, file.name, "", FileIcons.of(file.icon), "", false, { x: self.absolute-position.x + self.pressed-x, y: self.absolute-position.y + self.pressed-y }, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); } }
+        pointer-event(event) => { if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { Drag.let-go(); } if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { root.menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); } }
+    }
+    HorizontalLayout {
+        padding-left: 14px + file.level * 12px;
+        padding-right: 14px;
+        spacing: 6px;
+        if file.folder: VerticalLayout { alignment: center; Icon { source: file.open ? Icons.down : Icons.right; size: 12px; tint: Theme.faint; } }
+        if !file.folder && file.place == "" && !file.naming: Rectangle { width: 12px; }
+        VerticalLayout { alignment: center; Icon { source: file.folder ? (file.open ? Icons.folder-open : Icons.folder) : FileIcons.of(file.icon); size: 13px; tint: Theme.faint; } }
+        Text { text: file.name; color: file.mark != "" ? Tones.mark(file.mark) : (file.current || over.has-hover ? Theme.text : Theme.muted); font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: file.place == "" ? 1 : 0; }
+        if file.place != "": Text { text: file.place; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        if file.mark != "": Text { text: file.mark; color: Tones.mark(file.mark); font-size: Theme.caption; vertical-alignment: center; }
+    }
+    more := IconButton { visible: over.has-hover || self.hover; x: parent.width - 34px; size: 24px; icon-size: 13px; icon: Icons.more; tint: Theme.muted; label: "More for " + file.name; clicked => { root.menu({ x: self.absolute-position.x, y: self.absolute-position.y + 26px }); } }
+}
+
+component Files inherits VerticalLayout {
+    Rectangle {
+        height: 40px;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 6px;
+            VerticalLayout { alignment: center; Icon { source: Icons.search; size: 13px; tint: Theme.faint; } }
+            Rectangle {
+                horizontal-stretch: 1;
+                find := TextInput {
+                    width: 100%; height: 100%; vertical-alignment: center;
+                    color: Theme.text; font-size: Theme.body;
+                    accessible-role: text-input; accessible-label: "Find a file";
+                    selection-background-color: Theme.selection; selection-foreground-color: Theme.text;
+                    edited => { Side.find(self.text); }
+                    accepted => { if (Side.finding && Side.files.length > 0) { Side.open-file(Side.files[0].path, false); } }
+                    key-pressed(event) => { if (event.text == Key.Escape) { self.text = ""; Side.find(""); return accept; } reject }
+                }
+                if find.text == "" && find.preedit-text == "": Text { x: 0; height: 100%; text: "Find a file"; color: Theme.faint; font-size: Theme.body; vertical-alignment: center; }
+                WordsMenu { selected: find.has-selection; cut => { find.focus(); find.cut(); } copy => { find.copy(); } paste => { find.focus(); find.paste(); } select-all => { find.focus(); find.select-all(); } }
+            }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.file-new; label: "New file"; clicked => { find.text = ""; Side.new(false); } } }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.folder-new; label: "New folder"; clicked => { find.text = ""; Side.new(true); } } }
+            VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 13px; icon: Icons.fold-all; label: "Collapse all"; clicked => { Side.fold-all(); } } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+    if Side.files-problem != "": HorizontalLayout { padding: 12px; Note { text: Side.files-problem; color: Theme.danger; } }
+    if Side.files-loading: Rectangle { height: 72px; Spinner { size: 14px; tint: Theme.faint; } }
+    if Side.finding && !Side.files-loading && Side.files.length == 0: HorizontalLayout { padding: 16px; Note { text: "No file matches."; horizontal-alignment: center; } }
+    Rectangle { height: 4px; }
+    ListView {
+        vertical-stretch: 1;
+        for file in Side.files: Rectangle {
+            width: parent.visible-width;
+            height: 28px;
+            if !file.naming: FileRow { file: file; }
+            if file.naming: HorizontalLayout {
+                padding-left: 20px + file.level * 12px;
+                padding-right: 14px;
+                Field { init => { self.text = file.name; self.take-keyboard(); self.select(0, file.stem); } tall: 26px; text-size: Theme.label; placeholder: file.folder ? "Folder name" : "File name"; accepted => { Side.named(self.text); } escaped => { Side.not-named(); } left => { Side.named(self.text); } }
+            }
+        }
+    }
+}
+
+component Finding inherits VerticalLayout {
+    in property <FindingLine> one;
+    property <bool> done: one.state != "open";
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    spacing: 6px;
+    Rectangle {
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout { padding-top: 7px; alignment: start; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Ranks.of(one.rank).with-alpha(root.done ? 0.55 : 1); } }
+            StyledText { horizontal-stretch: 1; text: one.title; default-color: root.done ? Theme.muted : Theme.text; default-font-size: Theme.body; link-color: Theme.text; }
+            VerticalLayout { padding-top: 4px; alignment: start; Icon { source: one.open ? Icons.down : Icons.right; size: 13px; tint: Theme.faint; } }
+        }
+        // Above the words: styled text keeps clicks to itself.
+        TouchArea {
+            mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: "Finding";
+            accessible-expanded: one.open;
+            accessible-action-default => { Side.unfold(one.id); }
+            clicked => { Side.unfold(one.id); }
+        }
+    }
+    if one.open: VerticalLayout {
+        padding-left: 14px;
+        spacing: 6px;
+        if one.note != "": Note { text: one.note; color: Theme.caution; }
+        if one.has-body: Said { text: one.body; }
+        if one.has-why: Said { text: one.why; }
+        if one.has-fix: Said { text: one.fix; }
+        if one.change.length > 0: Rectangle {
+            border-radius: Theme.round;
+            border-width: 1px;
+            border-color: Theme.edge;
+            clip: true;
+            VerticalLayout {
+                padding: 1px;
+                padding-top: 6px;
+                for line in one.change: Rectangle {
+                    height: 19px;
+                    background: (line.added ? Theme.success : Theme.danger).with-alpha(0.1);
+                    Text { x: 10px; height: 100%; text: line.added ? "+" : "-"; color: Theme.faint; font-family: Theme.mono; font-size: Theme.label; vertical-alignment: center; }
+                    Text { x: 25px; width: parent.width - 30px; height: 100%; text: line.code; color: Theme.text; font-family: Theme.mono; font-size: Theme.label; vertical-alignment: center; overflow: elide; }
+                }
+                Rectangle { height: 6px; }
+                if one.state == "open": Rectangle { height: 36px; Rectangle { y: 0; height: 1px; background: Theme.edge; } Act { x: 5px; tint: Theme.text; text: "Apply fix"; clicked => { Side.finding-do(one.id, "apply"); } } }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 2px;
+            if one.state == "sent": Text { text: "Being fixed"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            if one.state == "fixed": Text { text: "Fixed"; color: Theme.success; font-size: Theme.label; vertical-alignment: center; }
+            if one.state == "dismissed": Act { side: 0px; text: "Restore"; clicked => { Side.finding-do(one.id, "restore"); } }
+            if one.state == "dismissed" && one.note == "": Act { text: "Never report this here"; clicked => { Side.finding-do(one.id, "learn"); } }
+            if one.state == "open": Act { side: 0px; tint: Theme.text; text: "Fix with agent"; clicked => { Side.finding-do(one.id, "fix"); } }
+            if one.state == "open": Act { text: "Ask"; clicked => { Side.finding-do(one.id, "ask"); } }
+            if one.state == "open": Act { text: "Dismiss"; clicked => { Side.finding-do(one.id, "dismiss"); } }
+            Act { text: one.line > 0 ? "Show line " + one.line : "Show file"; clicked => { Side.open-diff(one.path); } }
+        }
+    }
+}
+
+
+
+component Review inherits VerticalLayout {
+    property <bool> how;
+    property <bool> sure;
+    function scopes(name: string, at: Point) { Work.list-menu(name, Work.root); App.show(Over.work, at); }
+    Rectangle {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                height: 32px;
+                kind := Select { text: Side.scope-kind; clicked => { scopes("review-scope", { x: self.absolute-position.x, y: self.absolute-position.y + 36px }); } }
+                Rectangle { horizontal-stretch: 1; }
+                Quiet { tall: 32px; strong: true; opens: true; logo: Side.review-logo; text: Side.review-model; clicked => { scopes("review-model", { x: self.absolute-position.x - 80px, y: self.absolute-position.y + 36px }); } }
+            }
+            if Side.scope-more != "": HorizontalLayout { alignment: start; Select { text: Side.scope-more; clicked => { scopes("review-of", { x: self.absolute-position.x, y: self.absolute-position.y + 36px }); } } }
+            if Side.reviewing: Button { icon: Icons.stop-solid; text: "Stop"; clicked => { Side.stop-review(); } }
+            if !Side.reviewing: Button { primary: true; enabled: Side.can-review; text: Side.can-review ? "Review changes" : "Nothing to review"; clicked => { Side.review(); } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+    if Side.reviewing: Rectangle {
+        height: 38px;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Spinner { size: 13px; } }
+            Text { text: Side.review-doing == "" ? "Reviewing" : Side.review-doing; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            Text { text: Side.review-time; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+    if !Side.reviewed: Rectangle {
+        vertical-stretch: 1;
+        Text { y: 64px; width: 224px; text: "Runs your project's own checks, then an agent reads the changes and the code that uses them. Each finding is checked before you see it. Nothing is edited until you say so."; color: Theme.muted; font-size: Theme.body; line-height-factor: Theme.relaxed; wrap: word-wrap; horizontal-alignment: center; }
+    }
+    if Side.reviewed: list := Flickable {
+        vertical-stretch: 1;
+        content-height: max(self.height, found.preferred-height);
+        mouse-drag-pan-enabled: false;
+        found := VerticalLayout {
+        alignment: start;
+        Rectangle {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 24px;
+                    Text { text: Side.review-title; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    if !Side.reviewing: IconButton { size: 24px; icon-size: 13px; icon: Icons.undo; tint: Theme.muted; label: "Review again"; clicked => { Side.again(); } }
+                }
+                if Side.has-summary: StyledText { text: Side.review-summary; default-color: Theme.text; default-font-size: Theme.body; link-color: Theme.text; }
+                if Side.review-stopped != "": Note { text: Side.review-stopped; font-size: Theme.body; }
+                if Side.review-problem != "": Note { text: Side.review-problem; color: Theme.danger; font-size: Theme.body; }
+                if Side.review-skipped != "": Note { text: Side.review-skipped; }
+                if Side.review-how != "": HorizontalLayout { alignment: start; Act { side: 0px; height: 22px; text: "How it was reviewed"; clicked => { root.how = !root.how; } } }
+                if Side.review-how != "" && root.how: Note { text: Side.review-how; }
+                if Side.categories.length > 0: HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    for one in Side.categories: chip := TouchArea {
+                        width: words.preferred-width;
+                        height: 24px;
+                        accessible-role: button;
+                        accessible-label: one.name;
+                        accessible-action-default => { self.clicked(); }
+                        clicked => { Side.show-category(one.id); }
+                        Rectangle { border-radius: Theme.medium; background: one.shown ? Theme.selected : (chip.has-hover ? Theme.hover : transparent); }
+                        words := HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 6px;
+                            VerticalLayout { alignment: center; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Ranks.of(one.rank); } }
+                            Text { text: one.name; color: one.shown ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                            Text { text: one.count; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+        }
+        for one in Side.findings: VerticalLayout {
+            if one.heading: Rectangle {
+                height: 32px;
+                Rectangle { y: 0; height: 1px; background: Theme.edge; }
+                file := TouchArea { clicked => { Side.open-diff(one.path); } }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 8px;
+                    spacing: 8px;
+                    Text { text: one.name; color: Theme.text; font-size: Theme.label; }
+                    Text { text: one.folder; color: Theme.faint; font-size: Theme.label; overflow: elide; horizontal-stretch: 1; }
+                }
+            }
+            if !one.heading: Finding { one: one; }
+        }
+        }
+    }
+    if Side.reviewed && !Side.reviewing && (Side.open-findings > 0 || Side.fixes-sent || Side.review-pr != ""): Rectangle {
+        height: 49px;
+        Rectangle { y: 0; height: 1px; background: Theme.edge; }
+        HorizontalLayout {
+            padding: 10px;
+            alignment: end;
+            spacing: 6px;
+            if Side.review-pr != "" && Side.posted: Text { text: "Posted on " + Side.review-pr; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            if Side.review-pr != "" && !Side.posted: Button { tall: 28px; enabled: !Side.posting; text: Side.posting ? "Posting" : root.sure ? "Post publicly on " + Side.review-pr + "?" : "Comment"; clicked => { if (root.sure) { root.sure = false; Side.post(); } else { root.sure = true; } } }
+            if Side.open-findings > 1: Act { text: "Dismiss all"; clicked => { Side.finding-do("", "dismiss-all"); } }
+            if Side.fixes-sent: Button { tall: 28px; text: "Check fixes"; clicked => { Side.recheck(); } }
+            if Side.serious-findings > 0 && Side.serious-findings < Side.open-findings: Button { tall: 28px; text: "Fix " + Side.serious-findings + " serious"; clicked => { Side.finding-do("", "fix-serious"); } }
+            if Side.open-findings > 0: Button { tall: 28px; primary: true; text: Side.open-findings == 1 ? "Fix it" : "Fix all " + Side.open-findings; clicked => { Side.finding-do("", "fix-all"); } }
+        }
+    }
+}
+
+component PullRow inherits VerticalLayout {
+    in property <PullLine> pull;
+    property <bool> sure;
+    property <bool> writing: Side.judging != "" && Side.judging-url == pull.url;
+    property <string> verb: Side.judging == "request_changes" ? "Request changes" : "Comment";
+    Rectangle {
+        height: 57px;
+        background: over.has-hover ? Theme.hover : transparent;
+        accessible-role: button;
+        accessible-label: pull.title + ", " + pull.ready;
+        accessible-expanded: pull.open;
+        accessible-action-default => { Side.pull(pull.url); }
+        over := TouchArea { clicked => { Side.pull(pull.url); } }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 10px;
+            VerticalLayout { padding-top: 12px; alignment: start; Icon { source: pull.state == 2 ? Icons.merged : pull.state == 3 ? Icons.pull-closed : pull.state == 1 ? Icons.pull-draft : Icons.pull; size: 15px; tint: pull.state == 0 ? Theme.success : pull.state == 3 ? Theme.danger : pull.state == 1 ? Theme.faint : Theme.muted; } }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                horizontal-stretch: 1;
+                Text { text: pull.title; color: Theme.text; font-size: Theme.body; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "#" + pull.number; color: Theme.faint; font-size: Theme.label; }
+                    Text { text: pull.ready; color: Tones.of(pull.tone); font-size: Theme.label; }
+                    Text { text: pull.branch; color: Theme.faint; font-size: Theme.label; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                }
+            }
+            VerticalLayout { padding-top: 10px; alignment: start; Counts { added: pull.added; removed: pull.removed; } }
+            VerticalLayout { padding-top: 13px; alignment: start; Icon { source: pull.open ? Icons.down : Icons.right; size: 13px; tint: Theme.faint; } }
+        }
+    }
+    if pull.open: VerticalLayout {
+        padding-left: 38px;
+        padding-right: 12px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        if pull.checks.length > 0: VerticalLayout {
+            spacing: 4px;
+            for check in pull.checks: HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout { alignment: center; Icon { source: check.tone == Tone.bad ? Icons.close : check.tone == Tone.wait ? Icons.clock : Icons.check; size: 12px; tint: Tones.of(check.tone); } }
+                Text { text: check.name; color: Theme.muted; font-size: Theme.label; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+        for comment in pull.comments: VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout { spacing: 6px; Text { text: comment.author; color: Theme.muted; font-size: Theme.label; } Text { text: comment.place; color: Theme.faint; font-size: Theme.label; overflow: elide; horizontal-stretch: 1; min-width: 0px; } }
+            Text { text: comment.body; color: Theme.text; font-size: Theme.label; wrap: word-wrap; }
+        }
+        if root.writing: Rectangle {
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.edge-strong;
+            background: Theme.raised;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                words := Area { init => { self.take-keyboard(); } tall: 72px; placeholder: Side.judging == "request_changes" ? "What needs to change" : "Leave a comment"; escaped => { Side.judging = ""; } }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 6px;
+                    Act { text: "Cancel"; clicked => { Side.judging = ""; } }
+                    Button { tall: 28px; primary: true; enabled: words.text != ""; text: root.verb; clicked => { Side.judge(pull.url, Side.judging, words.text); Side.judging = ""; } }
+                }
+            }
+        }
+        if pull.problem != "": Note { text: pull.problem; color: Theme.danger; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            if pull.live: HorizontalLayout {
+                spacing: 1px;
+                Button { tall: 28px; primary: pull.tone == Tone.good; enabled: pull.busy == "" && pull.state != 1; text: root.sure ? "Merge into " + pull.base + "?" : pull.busy == "merge" ? "Merging" : "Merge"; clicked => { if (root.sure) { root.sure = false; Side.merge(pull.url); } else { root.sure = true; } } }
+                IconButton { size: 28px; icon-size: 12px; icon: Icons.down; label: "How to merge"; enabled: pull.busy == "" && pull.state != 1; clicked => { Work.list-menu("merge-how", pull.url); App.show(Over.work, { x: self.absolute-position.x, y: self.absolute-position.y + 32px }); } }
+            }
+            if pull.needs-work: Button { tall: 28px; enabled: pull.busy == ""; text: pull.busy == "fix" ? "Fixing" : "Fix"; clicked => { Side.fix-pull(pull.url); } }
+            if pull.live: Button { tall: 28px; enabled: !Side.reviewing; icon: Icons.review; text: "Review"; clicked => { Side.review-pull(pull.url); } }
+            if pull.thread != "": Button { tall: 28px; icon: Icons.thread; text: "Thread"; clicked => { Side.open-thread(pull.url); } }
+            if pull.busy != "" && pull.busy != "merge" && pull.busy != "fix": VerticalLayout { alignment: center; Spinner { size: 13px; } }
+            IconButton { size: 28px; icon: Icons.more; tint: Theme.muted; label: "More"; clicked => { Work.list-menu("pull", pull.url); App.show(Over.work, { x: self.absolute-position.x - 100px, y: self.absolute-position.y + 32px }); } }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.edge; }
+}
+
+component Pulls inherits VerticalLayout {
+    Rectangle {
+        height: 40px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 6px;
+            VerticalLayout { alignment: center; Select { text: Side.pulls-all ? "Open and closed" : "Open"; clicked => { Work.list-menu("pulls", ""); App.show(Over.work, { x: self.absolute-position.x, y: self.absolute-position.y + 36px }); } } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; if Side.pulls-loading: Rectangle { width: 28px; Spinner { size: 13px; } } if !Side.pulls-loading: IconButton { size: 28px; icon-size: 13px; icon: Icons.again; tint: Theme.muted; label: "Refresh"; clicked => { Work.refresh(PanelTab.pulls); } } }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    }
+    if Side.pulls-problem != "" && Side.pulls.length > 0: HorizontalLayout { padding: 12px; Note { text: Side.pulls-problem; color: Theme.danger; } }
+    if Side.pulls.length == 0: Rectangle {
+        vertical-stretch: 1;
+        if !Side.pulls-known && Side.pulls-problem == "": Spinner { size: 15px; tint: Theme.faint; }
+        if Side.pulls-token != "": VerticalLayout {
+            alignment: center; spacing: 14px;
+            HorizontalLayout { padding-left: 32px; padding-right: 32px; Text { text: Side.pulls-problem; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; } }
+            HorizontalLayout { alignment: center; Button { text: "Add the token"; primary: true; clicked => { Side.add-token(Side.pulls-token); } } }
+        }
+        if Side.pulls-token == "" && (Side.pulls-known || Side.pulls-problem != ""): Text { width: parent.width - 64px; text: Side.pulls-problem != "" ? Side.pulls-problem : Side.pulls-all ? "No pull requests yet." : "No open pull requests."; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; horizontal-alignment: center; }
+    }
+    if Side.pulls.length > 0: ListView {
+        vertical-stretch: 1;
+        for pull in Side.pulls: PullRow { width: parent.visible-width; pull: pull; }
+    }
+}
+
+/// Commit, push and open a pull request.
+export component ShipDialog inherits Dialog {
+    property <bool> ended: Side.ship-done || (Side.ship-steps.length > 0 && Side.ship-problem != "");
+    title: Side.ship-url != "" ? "Pull request opened" : Side.ship-done ? "Done" : ["Commit", "Commit and push", "Create PR"][Side.ship-goal];
+    about: Side.ship-about;
+    wide: 560px;
+    close => { if (!Side.ship-running) { Side.ship-close(); App.over = Over.none; } }
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 12px;
+        spacing: 16px;
+        if Side.ship-steps.length == 0: HorizontalLayout {
+            height: 32px;
+            VerticalLayout { alignment: center; Segmented { options: ["Commit", "Commit and push", "Create PR"]; value: Side.ship-goal; picked(at) => { Side.ship-goal = at; Side.ship-to(at); } } }
+            Rectangle { horizontal-stretch: 1; }
+            if Side.ship-drafting: HorizontalLayout { spacing: 6px; VerticalLayout { alignment: center; Spinner { size: 12px; } } Text { text: "Writing it for you"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+        }
+        if Side.ship-steps.length == 0 && !Side.shipping: Note { text: "Reading your changes"; }
+        if Side.ship-steps.length == 0 && Side.shipping && Side.ship-goal == 2 && Side.ship-new-branch: Labelled { label: "New branch"; hint: "The work goes on a new branch, because you're on the default one."; Field { tall: 36px; text <=> Side.ship-branch; } }
+        if Side.ship-steps.length == 0 && Side.shipping && !Side.ship-nothing: Labelled { label: "Commit message"; Area { tall: 72px; text <=> Side.ship-message; } }
+        if Side.ship-steps.length == 0 && Side.shipping && Side.ship-left > 0: HorizontalLayout { alignment: start; spacing: 10px; VerticalLayout { alignment: center; Switch { label: "Include files that aren't staged"; on: Side.ship-everything; clicked => { Side.ship-all(!Side.ship-everything); } } } Text { text: Side.ship-left == 1 ? "Include the file that isn't staged" : "Include the " + Side.ship-left + " files that aren't staged"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; } }
+        if Side.ship-steps.length == 0 && Side.shipping && Side.ship-nothing: Note { text: "No uncommitted changes. The branch's commits go up as they are."; }
+        if Side.ship-steps.length == 0 && Side.shipping && Side.ship-goal == 2: Labelled { label: "Pull request title"; Field { tall: 36px; text <=> Side.ship-title; } }
+        if Side.ship-steps.length == 0 && Side.shipping && Side.ship-goal == 2: Labelled { label: "Description"; Area { tall: 120px; text <=> Side.ship-body; } }
+        if Side.ship-steps.length == 0 && Side.shipping && Side.ship-goal == 2: HorizontalLayout { alignment: start; spacing: 10px; VerticalLayout { alignment: center; Switch { label: "Open as a draft"; on: Side.ship-draft; clicked => { Side.ship-as-draft(!Side.ship-draft); } } } Text { text: "Open as a draft"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; } }
+        if Side.ship-steps.length == 0 && Side.shipping && Side.ship-goal == 2 && Side.ship-findings != "": HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { source: Icons.warning; size: 14px; tint: Theme.warning; } }
+            Text { text: Side.ship-findings; color: Theme.text; font-size: Theme.body; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+            Act { side: 0px; tint: Theme.text; text: "Look first"; clicked => { Side.ship-close(); App.over = Over.none; Work.open-panel(PanelTab.review); } }
+        }
+        for step in Side.ship-steps: HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                if step.state == 1: Spinner { size: 14px; }
+                if step.state != 1: Icon { source: step.state == 2 ? Icons.check : step.state == 3 ? Icons.close : Icons.clock; size: 14px; tint: step.state == 2 ? Theme.success : step.state == 3 ? Theme.danger : Theme.faint; }
+            }
+            Text { text: step.text; color: step.state == 0 ? Theme.muted : Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        }
+        if Side.ship-problem != "": Note { text: Side.ship-problem; color: Theme.danger; }
+        if Side.ship-url != "": HorizontalLayout { alignment: start; Act { side: 0px; text: Side.ship-url; clicked => { App.open-link(Side.ship-url); } } }
+    }
+    Buttons {
+        if Side.ship-url != "": Button { primary: true; text: "Show pull request"; clicked => { Side.ship-close(); App.over = Over.none; Work.open-panel(PanelTab.pulls); } }
+        if Side.ship-url == "" && root.ended: Button { text: "Close"; clicked => { Side.ship-close(); App.over = Over.none; } }
+        if !root.ended: Button { text: "Cancel"; enabled: !Side.ship-running; clicked => { Side.ship-close(); App.over = Over.none; } }
+        if !root.ended: Button { primary: true; enabled: Side.shipping && !Side.ship-running; text: Side.ship-running ? "Working" : ["Commit", "Commit and push", "Create PR"][Side.ship-goal]; clicked => { Side.ship-go(); } }
+    }
+}
+
+
+export component WorkPanel inherits Rectangle {
+    width: Work.panel-width;
+    background: Theme.pane;
+    Rectangle { x: 0; width: 1px; height: parent.height - 1px; background: Theme.edge; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+    VerticalLayout {
+        x: 1px;
+        y: 0;
+        width: parent.width - 1px;
+        height: parent.height - 1px;
+        Rectangle {
+            height: 40px;
+            WindowDrag { }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                spacing: 2px;
+                VerticalLayout { alignment: center; TabButton { tab: PanelTab.environment; icon: Icons.environment; label: "Environment"; } }
+                VerticalLayout { alignment: center; TabButton { tab: PanelTab.files; icon: Icons.tree; label: "Files"; } }
+                VerticalLayout { alignment: center; TabButton { tab: PanelTab.changes; icon: Icons.branch; label: "Source control"; count: Side.count; } }
+                VerticalLayout { alignment: center; TabButton { tab: PanelTab.review; icon: Icons.review; label: "Review"; count: Side.open-findings; } }
+                VerticalLayout { alignment: center; TabButton { tab: PanelTab.pulls; icon: Icons.pull; label: "Pull requests"; } }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; IconButton { size: 24px; icon-size: 15px; icon: Icons.panel-right; label: "Hide panel"; clicked => { Work.panel = false; } } }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.edge; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            if Work.root == "": Text { width: parent.width - 64px; text: "Open a project folder to see its files and changes here."; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; horizontal-alignment: center; }
+            if Work.root != "" && Work.panel-tab == PanelTab.environment: Environment { x: 4px; width: parent.width - 4px; }
+            if Work.root != "" && Work.panel-tab == PanelTab.changes && Work.repo: Changes { x: 4px; width: parent.width - 4px; }
+            if Work.root != "" && Work.panel-tab == PanelTab.changes && !Work.repo: Text { text: "This folder isn't a git repository."; color: Theme.muted; font-size: Theme.label; }
+            if Work.root != "" && Work.panel-tab == PanelTab.files: Files { x: 4px; width: parent.width - 4px; }
+            if Work.root != "" && Work.panel-tab == PanelTab.review: Review { x: 4px; width: parent.width - 4px; }
+            if Work.root != "" && Work.panel-tab == PanelTab.pulls: Pulls { x: 4px; width: parent.width - 4px; }
+        }
+    }
+    // Its left edge can be dragged.
+    TouchArea {
+        x: -2px;
+        width: 6px;
+        mouse-cursor: col-resize;
+        moved => { Work.panel-width = clamp(Work.panel-width - (self.mouse-x - self.pressed-x), 320px, 900px); }
+    }
+}

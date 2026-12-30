@@ -1,3 +1,4 @@
+import type { MessageResearch } from "@repo/core/chat-search-results";
 import type { ReactNode } from "react";
 import type {
 	GeneratedFile,
@@ -43,6 +44,8 @@ interface ChatMessageProps {
 	} | null;
 	/** Files the run_code sandbox produced; rendered as download cards */
 	generatedFiles?: GeneratedFile[];
+	/** Web research behind the answer; absent when the model answered alone */
+	research?: MessageResearch | null;
 	isImported?: boolean;
 	isStreaming?: boolean;
 	onRetry?: () => void;

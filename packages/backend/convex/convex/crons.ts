@@ -36,4 +36,12 @@ crons.interval(
   {},
 );
 
+// Web research: give back what crashed requests took, drop old results.
+crons.interval(
+  "sweep web research",
+  { minutes: 5 },
+  internal.webResearch.sweep,
+  {},
+);
+
 export default crons;

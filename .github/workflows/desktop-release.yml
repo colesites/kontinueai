@@ -1,0 +1,113 @@
+# Builds the desktop app's installers and puts them in one draft release,
+# "Kontinue AI <version>", with the latest.json that installed copies ask for.
+# Run it from the Actions tab.
+#
+# Raise the version in apps/desktop-native/Cargo.toml first: a published version
+# can't be released again. Publishing the draft (Releases, Edit, Publish release)
+# is what ships it. If one system fails, the draft still gets the others; run
+# "Re-run failed jobs" and it is added.
+#
+# Before a release, in this order: deploy Convex (packages/backend/convex:
+# bunx convex deploy), deploy the web app, then publish the draft.
+#
+# Secrets: TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD (empty). It is the key that
+# copies up to 0.2 trust, so it keeps its name. For a signed Mac app also
+# APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID,
+# APPLE_PASSWORD and APPLE_TEAM_ID.
+# Variables: VITE_CLERK_PUBLISHABLE_KEY, VITE_CONVEX_URL, VITE_WEB_APP_URL.
+name: Desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: Which systems to build
+        type: choice
+        default: all
+        options: [all, macos, windows, linux]
+
+concurrency:
+  # Two at once could each make a draft for the same version.
+  group: desktop-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.systems == 'all' && '["macos","windows","linux"]' || format('["{0}"]', inputs.systems)) }}
+    # The oldest Ubuntu there is, so the app starts on older systems too.
+    runs-on: ${{ matrix.system == 'macos' && 'macos-latest' || matrix.system == 'windows' && 'windows-latest' || 'ubuntu-22.04' }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-native
+    env:
+      KONTINUE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+      KONTINUE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
+      KONTINUE_WEB_APP_URL: ${{ vars.VITE_WEB_APP_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: What it needs
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          for name in KONTINUE_CLERK_PUBLISHABLE_KEY KONTINUE_CONVEX_URL KONTINUE_WEB_APP_URL; do
+            [ -n "${!name}" ] || { echo "::error::Set the repository variable VITE_${name#KONTINUE_}"; exit 1; }
+          done
+          [ -n "$KEY" ] || { echo "::error::Set the secret TAURI_SIGNING_PRIVATE_KEY, or no installed copy can update"; exit 1; }
+      - name: Agents still start here
+        run: node package/smoke-agents.mjs
+      - name: Linux libraries
+        if: matrix.system == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y $(cat package/linux-libraries.txt) rpm
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: matrix.system == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-native -> target
+          key: release
+      - run: command -v cargo-packager || cargo install cargo-packager --version 0.11.8 --locked
+      - name: Build the installers
+        env:
+          KONTINUE_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          KONTINUE_SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: package/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kontinue-${{ matrix.system }}
+          path: apps/desktop-native/target/ship/*
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Draft release
+    needs: build
+    # Also when one system failed: the others are still worth having.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kontinue-*
+          path: ship
+          merge-multiple: true
+      - run: apps/desktop-native/package/release.sh ship
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

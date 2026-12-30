@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { messageSource, researchKind, webCapability, webSurface, webTier } from "./lib/validators";
 
 export default defineSchema({
 	users: defineTable({
@@ -8,7 +9,13 @@ export default defineSchema({
 		name: v.optional(v.string()),
 		imageUrl: v.optional(v.string()),
 		subscriptionStatus: v.optional(v.string()), // 'active', 'canceled'
-		plan: v.optional(v.string()), // free, starter_plan, plus_plan, pro_plan, max_plan
+		// free, starter_plan, plus_plan, pro_plan, max_plan. Like the status and the
+		// two fields below, only ever written by users.syncBilling.
+		plan: v.optional(v.string()),
+		/** The address Clerk verified. `email` is what the app sent at sign-up. */
+		verifiedEmail: v.optional(v.string()),
+		/** When our server last checked the plan with Clerk. */
+		planVerifiedAt: v.optional(v.number()),
 		memoryUsedBytes: v.optional(v.number()),
 		memoryLimitBytes: v.optional(v.number()),
 		fileStorageUsedBytes: v.optional(v.number()),
@@ -95,10 +102,11 @@ export default defineSchema({
 				model: v.optional(v.string()),
 				tokenCount: v.optional(v.number()),
 				isImported: v.optional(v.boolean()),
-				// Kode IDE: official-docs citations that grounded the answer.
-				sources: v.optional(
-					v.array(v.object({ title: v.string(), url: v.string() })),
-				),
+				// Pages the answer is based on, and how they were found.
+				sources: v.optional(v.array(messageSource)),
+				research: v.optional(researchKind),
+				// Both messages of a deep research turn (webResearchRuns.ts).
+				researchRunId: v.optional(v.id("webResearchRuns")),
 				// Kode IDE: the agent's plan/todo list for this turn.
 				todos: v.optional(
 					v.array(
@@ -744,6 +752,121 @@ export default defineSchema({
 		expiresAt: v.number(),
 	}).index("by_query_key", ["queryKey"]),
 
+	// ── Web research (webResearch.ts) ───────────────────────
+	// One row per request to Exa, cached answers included. Written only by the
+	// server. The question itself is not kept.
+	webResearchUsage: defineTable({
+		ownerId: v.id("users"),
+		tier: webTier, // the plan at the time
+		capability: webCapability,
+		endpoint: v.string(),
+		surface: webSurface,
+		automatic: v.boolean(), // nobody asked; the question needed it
+		chatId: v.optional(v.string()),
+		// The same operation sent twice is counted once.
+		operationId: v.string(),
+		status: v.union(
+			v.literal("pending"),
+			v.literal("succeeded"),
+			v.literal("cached"),
+			v.literal("failed"),
+		),
+		units: v.number(),
+		credits: v.number(),
+		costMicros: v.number(), // Exa's own figure once the request is done
+		periodStartMs: v.number(),
+		requestId: v.optional(v.string()),
+		error: v.optional(v.string()),
+		createdAt: v.number(),
+		completedAt: v.optional(v.number()),
+	})
+		.index("by_ownerId_and_operationId", ["ownerId", "operationId"])
+		.index("by_ownerId_and_createdAt", ["ownerId", "createdAt"])
+		.index("by_status_and_createdAt", ["status", "createdAt"]),
+
+	// Running totals per person and month: what limits are checked against.
+	webResearchMonthly: defineTable({
+		ownerId: v.id("users"),
+		periodStartMs: v.number(),
+		tier: webTier,
+		used: v.record(v.string(), v.number()),
+		requests: v.number(),
+		costMicros: v.number(),
+		updatedAt: v.number(),
+	})
+		.index("by_ownerId_and_periodStartMs", ["ownerId", "periodStartMs"])
+		.index("by_periodStartMs_and_costMicros", ["periodStartMs", "costMicros"]),
+
+	// Totals per day, plan and capability, for the admin page.
+	webResearchDaily: defineTable({
+		dayMs: v.number(),
+		tier: webTier,
+		capability: webCapability,
+		requests: v.number(),
+		cached: v.number(),
+		failed: v.number(),
+		units: v.number(),
+		costMicros: v.number(),
+	}).index("by_dayMs_and_tier_and_capability", ["dayMs", "tier", "capability"]),
+
+	// Results reused for an identical request. Only quick and web searches are
+	// shared; deep search and page reads carry the owner in their key.
+	webResearchCache: defineTable({
+		key: v.string(),
+		results: v.array(
+			v.object({
+				title: v.string(),
+				url: v.string(),
+				text: v.string(),
+				publishedDate: v.optional(v.string()),
+			}),
+		),
+		expiresAt: v.number(),
+	})
+		.index("by_key", ["key"])
+		.index("by_expiresAt", ["expiresAt"]),
+
+	// Deep research reports, from the request to the finished text.
+	webResearchRuns: defineTable({
+		ownerId: v.id("users"),
+		usageId: v.id("webResearchUsage"),
+		chatId: v.optional(v.id("chats")),
+		query: v.string(),
+		status: v.union(
+			v.literal("queued"),
+			v.literal("running"),
+			v.literal("completed"),
+			v.literal("failed"),
+			v.literal("cancelled"),
+		),
+		exaRunId: v.optional(v.string()),
+		searches: v.optional(v.number()),
+		report: v.optional(v.string()),
+		sources: v.optional(v.array(messageSource)),
+		error: v.optional(v.string()),
+		createdAt: v.number(),
+		completedAt: v.optional(v.number()),
+	})
+		.index("by_ownerId_and_status", ["ownerId", "status"])
+		.index("by_ownerId_and_createdAt", ["ownerId", "createdAt"])
+		.index("by_usageId", ["usageId"])
+		.index("by_chatId", ["chatId"]),
+
+	// An admin's changes to the limits and policy in @repo/core/web-research.
+	webResearchConfig: defineTable({
+		limits: v.optional(v.record(v.string(), v.record(v.string(), v.number()))),
+		disabled: v.optional(v.array(v.string())),
+		policy: v.optional(
+			v.object({
+				perMinute: v.optional(v.number()),
+				maxActiveRuns: v.optional(v.number()),
+				cacheMinutes: v.optional(v.number()),
+			}),
+		),
+		updatedBy: v.string(),
+		updatedAt: v.number(),
+	}),
+
 	userSettings: defineTable({
 		ownerId: v.id("users"),
 		defaultModel: v.string(),
@@ -983,10 +1106,17 @@ export default defineSchema({
 		.index("by_next_brief", ["nextBriefAt"])
 		.index("by_next_watch", ["nextWatchAt"]),
 
-	// The assistant's inbox: briefs, heads-ups, and actions waiting for approval.
+	// The conversation with the assistant: its briefs, heads-ups and actions
+	// waiting for approval, what the user wrote ("user") and its answers ("reply").
 	assistantItems: defineTable({
 		ownerId: v.id("users"),
-		kind: v.union(v.literal("brief"), v.literal("alert"), v.literal("action")),
+		kind: v.union(
+			v.literal("brief"),
+			v.literal("alert"),
+			v.literal("action"),
+			v.literal("user"),
+			v.literal("reply"),
+		),
 		status: v.union(
 			v.literal("new"),
 			v.literal("seen"),
@@ -1010,6 +1140,13 @@ export default defineSchema({
 		),
 		result: v.optional(v.string()),
 		dedupeKey: v.optional(v.string()),
+		// The message of the assistant that a "user" message answers.
+		about: v.optional(v.id("assistantItems")),
+		// What a "reply" is doing right now, e.g. "Reading Gmail". Set once the
+		// web app has taken it on, gone when it is written.
+		working: v.optional(v.string()),
+		// When a "reply" was last asked for: each try has its own time limit.
+		askedAt: v.optional(v.number()),
 		createdAt: v.number(),
 		updatedAt: v.number(),
 	})

@@ -1,0 +1,15 @@
+[package]
+name = "kontinue-ui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The interface of Kontinue AI for desktop, compiled from the .slint files here"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+slint = { version = "1.19.1", features = ["unstable-winit-030"] }
+
+[build-dependencies]
+slint-build = "1.19.1"

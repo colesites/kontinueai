@@ -1,0 +1,453 @@
+// Notifications and Automations, with the forms Automations opens.
+import { Web } from "web.slint";
+import { Theme, Icons, Faces } from "theme.slint";
+import { App, Over, Page } from "state.slint";
+import { Work } from "workstate.slint";
+import { Places, ToastRow, AutomationRow, QueueRow, HookRow } from "placestate.slint";
+import { Icon, IconButton, Button, Select, BoxField, Area, Segmented, Switch, Dialog, Buttons, Press, Quiet } from "parts.slint";
+import { Bots } from "botstate.slint";
+import { PageFrame, PageTop, PageTabs, Boxed, BoxLine, Tag } from "page.slint";
+
+component Link inherits Press {
+    in property <string> text;
+    label: text;
+    height: 20px;
+    horizontal-stretch: 0;
+    Text { text: root.text; color: root.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+}
+
+component Rule inherits Rectangle { height: 1px; background: Theme.edge; }
+component Label inherits Text { color: Theme.muted; font-size: Theme.label; }
+
+// ── Automations ─────────────────────────────────────────────────────────────
+
+component Automation inherits Rectangle {
+    in property <AutomationRow> item;
+    height: 67px;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                if item.face >= 0: Image { width: 20px; height: 20px; source: Faces.of(item.face); }
+                if item.face < 0: Icon { source: item.project ? Icons.folder : Icons.due; size: 16px; tint: Theme.muted; }
+            }
+        }
+        TouchArea {
+            horizontal-stretch: 1;
+            accessible-role: button;
+            accessible-label: item.name;
+            accessible-action-default => { self.clicked(); }
+            clicked => { Places.edit-automation(item.id, -1); }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text { height: 20px; text: item.name; color: Theme.text; font-size: Theme.body; font-weight: 500; overflow: elide; vertical-alignment: center; }
+                Text { height: 18px; text: item.about; color: Theme.muted; font-size: Theme.label; overflow: elide; vertical-alignment: center; }
+            }
+        }
+        if item.last != "": VerticalLayout { alignment: center; Link { text: "Last run"; clicked => { Places.open-thread(item.last); } } }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 14px; icon: Icons.play; label: "Run " + item.name + " now"; clicked => { Places.run-automation(item.id); } } }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.rename; label: "Edit " + item.name; clicked => { Places.edit-automation(item.id, -1); } } }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.delete; label: "Delete " + item.name; clicked => { Places.drop-automation(item.id); } } }
+        VerticalLayout { alignment: center; Switch { label: item.name + " on"; on: item.on; clicked => { Places.flip-automation(item.id, !item.on); } } }
+    }
+    Rule { x: 0; y: parent.height - 1px; width: 100%; }
+}
+
+
+component Ideas inherits VerticalLayout {
+    in property <length> wide;
+    padding-top: 80px;
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            width: min(520px, root.wide - 40px);
+            Text { height: 21px; text: "Work that starts itself"; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; }
+            Rectangle { height: 4px; }
+            Text { height: 20px; text: "Pick one to start from, or write your own."; color: Theme.muted; font-size: Theme.body; vertical-alignment: center; }
+            Rectangle { height: 20px; }
+            Boxed {
+                for idea[at] in Places.ideas: VerticalLayout {
+                    if at > 0: BoxLine { }
+                    one := TouchArea {
+                        height: 63px;
+                        accessible-role: button;
+                        accessible-label: idea.name + ", " + idea.about;
+                        accessible-action-default => { self.clicked(); }
+                        clicked => { Places.edit-automation("", at); }
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 16px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { height: 20px; text: idea.name; color: Theme.text; font-size: Theme.body; font-weight: 500; vertical-alignment: center; }
+                                Text { height: 18px; text: idea.about; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                            }
+                            VerticalLayout { alignment: center; Icon { source: Icons.add; size: 14px; tint: one.has-hover ? Theme.text : Theme.muted; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A box with a name and a button over it.
+component Section2 inherits VerticalLayout {
+    in property <string> title;
+    in property <string> action;
+    in property <bool> primary;
+    callback acted();
+    spacing: 12px;
+    padding-bottom: 40px;
+    alignment: start;
+    HorizontalLayout {
+        height: 32px;
+        Text { text: root.title; color: Theme.text; font-size: Theme.lead; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+        if root.action != "": VerticalLayout { alignment: center; Button { tall: root.primary ? 28px : 32px; primary: root.primary; icon: Icons.add; text: root.action; clicked => { root.acted(); } } }
+    }
+    @children
+}
+
+component Nothing inherits VerticalLayout {
+    in property <string> title;
+    in property <string> about;
+    padding: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 2px;
+    if root.title != "": Text { text: root.title; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+    Text { text: root.about; color: Theme.muted; font-size: root.title != "" ? Theme.label : Theme.body; wrap: word-wrap; }
+}
+
+component QueueForm inherits VerticalLayout {
+    in property <bool> none;
+    callback done();
+    function list(name: string, at: Point) { Work.list-menu(name, ""); App.show(Over.work-before, at); }
+    padding: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Label { width: 64px; text: "Thread"; vertical-alignment: center; }
+        Select { width: 260px; text: Places.thread; clicked => { root.list("prompt-thread", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout { alignment: start; padding-top: 8px; Label { width: 64px; text: "Prompt"; } }
+        Area { init => { self.take-keyboard(); } horizontal-stretch: 1; tall: 80px; text <=> Places.prompt; placeholder: "What should the agent do?"; edited => { Places.typed(); } escaped => { root.done(); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Label { width: 64px; text: "When"; vertical-alignment: center; }
+        Select { width: 150px; text: Places.date; clicked => { root.list("prompt-day", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+        BoxField { width: 92px; text <=> Places.time; wrong: Places.time-bad; placeholder: "9:00 AM"; edited => { Places.typed(); } }
+        for label[at] in ["In 1 hour", "In 3 hours", "Tomorrow 9 AM"]: VerticalLayout { alignment: center; Link { text: label; clicked => { Places.preset(at); } } }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 6px;
+        Button { text: "Cancel"; clicked => { root.done(); } }
+        Button { primary: true; text: "Queue"; enabled: Places.ready; clicked => { Places.save-prompt(); root.done(); } }
+    }
+}
+
+component Queued inherits HorizontalLayout {
+    in property <QueueRow> item;
+    padding: 14px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        spacing: 3px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 8px;
+            Text { max-width: 400px; text: item.title; color: Theme.text; font-size: Theme.body; font-weight: 500; overflow: elide; vertical-alignment: center; }
+            Tag { text: item.reason; tone: item.tone; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Text { text: item.words; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; wrap: word-wrap; overflow: elide; max-height: 39px; }
+        Text { text: item.when; color: Theme.faint; font-size: Theme.label; }
+    }
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: "Open"; clicked => { Places.open-thread(item.chat); } }
+            if !item.due: Button { text: "Send now"; clicked => { Places.send-now(item.id); } }
+            VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; tint: Theme.faint; icon: Icons.close; label: "Cancel"; clicked => { Places.unqueue(item.id); } } }
+        }
+    }
+}
+
+/// A value to paste elsewhere, with a copy button.
+component CopyField inherits Rectangle {
+    in property <string> value;
+    in property <bool> hidden;
+    in property <bool> hides;
+    callback flipped();
+    property <bool> copied;
+    width: 340px;
+    height: 30px;
+    border-radius: Theme.medium;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    background: Theme.pane;
+    HorizontalLayout {
+        padding-left: 12px;
+        Text { text: root.hidden ? "••••••••••••••••••••••••••••••••" : root.value; color: Theme.muted; font-family: Theme.mono; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        if root.hides: VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; tint: Theme.faint; icon: root.hidden ? Icons.eye : Icons.eye-off; label: root.hidden ? "Show" : "Hide"; clicked => { root.flipped(); } } }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; tint: Theme.faint; icon: root.copied ? Icons.check : Icons.copy; label: "Copy"; clicked => { Places.copy(root.value); root.copied = true; } } }
+    }
+    Timer { interval: 1.5s; running: root.copied; triggered => { root.copied = false; } }
+}
+
+component HookLine inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> about;
+    in property <bool> careful;
+    padding: 12px;
+    padding-left: 14px;
+    padding-right: 14px;
+    spacing: 24px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text { text: root.title; color: Theme.text; font-size: Theme.body; font-weight: 500; }
+        if root.about != "": Text { text: root.about; color: root.careful ? Theme.caution : Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+    }
+    VerticalLayout { alignment: center; @children }
+}
+
+component Hook inherits VerticalLayout {
+    in property <HookRow> item;
+    function list(name: string, at: Point) { Work.list-menu(name, item.id); App.show(Over.work-before, at); }
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 12px;
+        TouchArea {
+            horizontal-stretch: 1;
+            accessible-role: button;
+            accessible-label: item.name;
+            accessible-expandable: true;
+            accessible-expanded: item.open;
+            accessible-action-default => { self.clicked(); }
+            clicked => { Places.flip-hook(item.id); }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout { alignment: center; Icon { source: item.open ? Icons.down : Icons.right; size: 13px; tint: Theme.faint; } }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text { height: 20px; text: item.name; color: Theme.text; font-size: Theme.body; font-weight: 500; overflow: elide; vertical-alignment: center; }
+                    Text { height: 18px; text: item.about; color: Theme.muted; font-size: Theme.label; overflow: elide; vertical-alignment: center; }
+                }
+            }
+        }
+        VerticalLayout { alignment: center; Switch { label: "Use " + item.name; on: item.on; clicked => { Places.set-hook(item.id, "enabled", item.on ? "" : "on"); } } }
+        VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 14px; tint: Theme.faint; icon: Icons.more; label: "More for " + item.name; clicked => { root.list("hook", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 32px }); } } }
+    }
+    if item.open: HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-bottom: 16px;
+        Rectangle {
+            border-radius: Theme.large;
+            border-width: 1px;
+            border-color: Theme.edge;
+            VerticalLayout {
+                if item.told != "": Text { min-height: 44px; text: "  " + item.told; color: Theme.muted; font-size: Theme.body; wrap: word-wrap; vertical-alignment: center; }
+                if item.told != "": Rule { }
+                HookLine { title: "Link"; about: "The payload URL, sent as JSON"; CopyField { value: item.link; } }
+                Rule { }
+                if item.secret != "": HookLine { title: "Secret"; about: "GitHub's Secret, GitLab's Secret token"; CopyField { value: item.secret; hides: true; hidden: !item.shown; flipped => { Places.set-hook(item.id, "show", ""); } } }
+                if item.secret != "": Rule { }
+                HookLine { title: "Only accept signed calls"; about: item.signed ? "" : "Anyone with the link can start a thread."; careful: true; Switch { label: "Only accept signed calls"; on: item.signed; clicked => { Places.set-hook(item.id, "signed", item.signed ? "" : "on"); } } }
+                Rule { }
+                HookLine { title: "Reacts to"; reacts := Button { max-width: 340px; text: item.reacts; clicked => { root.list("hook-kinds", { x: reacts.absolute-position.x + reacts.width, y: reacts.absolute-position.y + 36px }); } } }
+                Rule { }
+                HookLine { title: "On branches"; about: "Separate them with commas, like main, release/*"; BoxField { width: 208px; text: item.branches; placeholder: "Any"; edited(words) => { Places.set-hook(item.id, "branches", words); } } }
+                Rule { }
+                HookLine { title: "From people"; about: "Set this for public repositories, where anyone can open an issue"; BoxField { width: 208px; text: item.authors; placeholder: "Anyone"; edited(words) => { Places.set-hook(item.id, "authors", words); } } }
+            }
+        }
+    }
+}
+
+export component AutomationsPage inherits PageFrame {
+    property <bool> adding;
+    PageTop {
+        title: "Automations";
+        Rectangle { horizontal-stretch: 1; }
+        if Places.automation-tab == 0: VerticalLayout { alignment: center; Button { text: "New bot"; clicked => { Bots.open(""); } } }
+        if Places.automation-tab == 0: VerticalLayout { alignment: center; Button { primary: true; icon: Icons.add; text: "New automation"; clicked => { Places.edit-automation("", -1); } } }
+    }
+    property <int> tab: Places.automation-tab;
+    changed tab => { root.adding = false; }
+    Timer { interval: 15s; running: true; triggered => { Places.refresh(); } }
+    PageTabs { tabs: [{ label: "Schedules", count: Places.automations.length }, { label: "Queued prompts", count: Places.queue.length }, { label: "Webhooks" }]; at <=> Places.automation-tab; }
+    list := Flickable {
+        vertical-stretch: 1;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        preferred-width: 0px;
+        max-width: 100000px;
+        content-height: max(self.height, rows.preferred-height);
+        mouse-drag-pan-enabled: false;
+        rows := VerticalLayout {
+            alignment: start;
+            if Places.automation-tab == 0: VerticalLayout {
+                for row in Places.automations: Automation { item: row; }
+                if Places.automations.length == 0: Ideas { wide: list.width; }
+            }
+            if Places.automation-tab > 0: HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    width: min(792px, list.width - 48px);
+                    padding-top: 32px;
+                    if Places.automation-tab == 1: Section2 {
+                        title: "Queued prompts";
+                        action: root.adding ? "" : "Queue a prompt";
+                        acted => { Places.new-prompt(); root.adding = true; }
+                        Boxed {
+                            if root.adding && Places.thread != "": QueueForm { done => { root.adding = false; } }
+                            if root.adding && Places.thread == "": Nothing { title: "No threads yet"; about: "A queued prompt goes to a thread you already have."; }
+                            if Places.queue.length == 0 && !root.adding: Nothing { title: "Nothing queued"; about: "Prompts for later, and ones waiting for a limit to reset."; }
+                            for row[at] in Places.queue: VerticalLayout { if at > 0 || root.adding: BoxLine { } Queued { item: row; } }
+                        }
+                    }
+                    if Places.automation-tab == 2: Section2 {
+                        title: "Webhooks";
+                        action: "New webhook";
+                        primary: true;
+                        acted => { Places.new-hook(); }
+                        Boxed {
+                            if !Places.hooks-known: Nothing { about: "Loading"; }
+                            if Places.hooks-known && Places.hooks.length == 0: Nothing { about: "None yet. A webhook is a link that starts a thread when GitHub, GitLab, your CI or anything else calls it."; }
+                            for row[at] in Places.hooks: VerticalLayout { if at > 0: BoxLine { } Hook { item: row; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AutomationForm inherits Dialog {
+    title: Places.form-id != "" ? "Edit automation" : "New automation";
+    about: "It runs in the background, even while you work on something else.";
+    wide: 560px;
+    close => { App.over = Over.none; }
+    function list(name: string, at: Point) { App.under = Over.automation; Work.list-menu(name, ""); App.show(Over.work-before, at); }
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 12px;
+        spacing: 16px;
+        VerticalLayout { spacing: 6px; Label { text: "Name"; } BoxField { init => { self.take-keyboard(); } tall: 36px; text-size: Theme.body; text <=> Places.name; placeholder: "Update dependencies"; edited => { Places.typed(); } escaped => { root.close(); } } }
+        VerticalLayout { spacing: 6px; Label { text: "What should the agent do?"; } Area { tall: 112px; soft: true; text <=> Places.prompt; edited => { Places.typed(); } escaped => { root.close(); } } }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Segmented { options: ["Hourly", "Daily", "Weekdays", "Weekly"]; value: Places.repeat; picked(at) => { Places.pick-repeat(at); } } }
+            if Places.repeat == 3: Select { width: 120px; text: Places.day; clicked => { root.list("form-day", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+            BoxField { width: 92px; text <=> Places.time; wrong: Places.time-bad; placeholder: "9:00 AM"; edited => { Places.typed(); } }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            if Places.has-bots: Select { max-width: 200px; text: Places.bot != "" ? Places.bot : "A new thread each time"; clicked => { root.list("form-bot", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+            if Places.bot == "": Select { max-width: 170px; text: Places.project; clicked => { root.list("form-project", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+            if Places.bot == "": Select { max-width: 150px; text: Places.mode; clicked => { root.list("form-mode", { x: self.absolute-position.x + self.width, y: self.absolute-position.y + 36px }); } }
+        }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { root.close(); } }
+        Button { primary: true; text: Places.form-id != "" ? "Save" : "Create"; enabled: Places.ready; clicked => { Places.save-automation(); } }
+    }
+}
+
+export component HookForm inherits Dialog {
+    title: "New webhook";
+    wide: 640px;
+    close => { App.over = Over.none; }
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 12px;
+        spacing: 16px;
+        VerticalLayout { spacing: 6px; Text { text: "Name"; color: Theme.text; font-size: Theme.label; font-weight: 500; } BoxField { init => { self.take-keyboard(); } tall: 36px; text-size: Theme.body; text <=> Places.name; placeholder: "CI failures"; escaped => { root.close(); } accepted => { Places.save-hook(); } } }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Project"; color: Theme.text; font-size: Theme.label; font-weight: 500; }
+            HorizontalLayout { alignment: start; Select { width: 220px; text: Places.project; clicked => { App.under = Over.hook; Work.list-menu("form-project", ""); App.show(Over.work-before, { x: self.absolute-position.x + 288px, y: self.absolute-position.y + 36px }); } } }
+        }
+        VerticalLayout { spacing: 6px; Text { text: "What to do"; color: Theme.text; font-size: Theme.label; font-weight: 500; } Area { tall: 80px; soft: true; text <=> Places.prompt; placeholder: "Fix the failing test and open a pull request"; escaped => { root.close(); } } }
+        if Places.problem != "": Text { text: Places.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+    }
+    Buttons {
+        Button { text: "Cancel"; clicked => { root.close(); } }
+        Button { primary: true; text: "Create"; enabled: !Places.busy; clicked => { Places.save-hook(); } }
+    }
+}
+
+// ── In the corner ───────────────────────────────────────────────────────────
+
+component Toast inherits Rectangle {
+    in property <ToastRow> item;
+    height: said.preferred-height + 24px;
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: Theme.edge-strong;
+    background: Theme.pane-glass;
+    backdrop-blur: 28px;
+    drop-shadow-blur: 30px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: Theme.dark ? transparent : #0000002e;
+    Icon { x: 12px; y: 14px; size: 14px; source: item.kind == 0 ? Icons.good : item.kind == 1 ? Icons.warn : item.kind == 2 ? Icons.usage : Icons.help; tint: item.kind == 0 ? Theme.success : item.kind == 1 ? Theme.danger : Theme.caution; }
+    TouchArea {
+        x: 36px;
+        width: parent.width - 78px;
+        accessible-role: button;
+        accessible-label: item.title + ", " + item.body;
+        accessible-action-default => { self.clicked(); }
+        clicked => { Places.open-toast(item.id, item.chat); }
+    }
+    said := VerticalLayout {
+        x: 36px;
+        y: 12px;
+        width: parent.width - 78px;
+        height: self.preferred-height;
+        Text { height: 20px; text: item.title; color: Theme.text; font-size: Theme.body; font-weight: 500; overflow: elide; vertical-alignment: center; }
+        Text { text: item.body; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; overflow: elide; max-height: 36px; accessible-role: text; accessible-live-region: polite; }
+    }
+    IconButton { x: parent.width - 32px; y: 12px; size: 20px; icon-size: 13px; tint: Theme.faint; icon: Icons.close; label: "Dismiss"; clicked => { Places.drop-toast(item.id); } }
+}
+
+export component Toasts inherits Rectangle {
+    /// The web page on screen, which would hide them.
+    in property <int> page;
+    // Above the line that says what went wrong, when there is one.
+    if Places.toasts.length > 0: VerticalLayout {
+        x: root.page == 2 ? 50px : max(50px, root.width - (root.page == 1 ? Web.aside : 0px) - self.width - 12px);
+        y: root.height - self.height - (App.notice != "" && root.page != 2 ? 104px : 40px);
+        width: root.page == 2 ? 276px : 320px;
+        height: self.preferred-height;
+        spacing: 8px;
+        for toast in Places.toasts: Toast { item: toast; }
+    }
+}

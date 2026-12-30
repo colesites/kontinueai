@@ -1,6 +1,6 @@
 /**
  * Coding agents Kontinue desktop can run, and the ones whose past sessions it
- * can open. Source: apps/desktop/src/lib/agent-catalog.json and the session
+ * can open. Source: apps/desktop-native/engine/data/agent-catalog.json and the session
  * importer. Update this file when the app gains or drops one.
  */
 export interface CodingAgent {

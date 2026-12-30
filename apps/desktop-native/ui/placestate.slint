@@ -1,0 +1,105 @@
+// The screens beside Workspaces and Chat: what their lists hold. Rust fills it
+// (src/ui/places.rs).
+
+export struct PlaceTab { label: string, count: int }
+
+/// `kind`: 0 finished, 1 failed, 2 a limit, 3 waits for you.
+export struct NoticeRow { id: string, chat: string, title: string, project: string, body: string, said: string, logo: string, /** The heading above it. */ day: string, when: string, kind: int, read: bool, opens: bool }
+/// A thread that waits for you, answered from here. Without `choices` it is a
+/// yes or no; `long` ones are answered in the thread.
+export struct NeedsRow { chat: string, ask: string, title: string, project: string, logo: string, words: string, choices: [string], long: bool }
+
+export struct AutomationRow { id: string, name: string, about: string, face: int, project: bool, last: string, on: bool }
+export struct StartIdea { name: string, about: string }
+/// `tone`: 0 plain, 1 waits for a limit, 2 mends a pull request.
+export struct QueueRow { id: string, chat: string, title: string, reason: string, tone: int, words: string, when: string, due: bool }
+export struct HookRow {
+    id: string, name: string, about: string, on: bool, open: bool, told: string, link: string, secret: string, shown: bool,
+    signed: bool, reacts: string, branches: string, authors: string,
+}
+
+/// Something a thread reported while you were elsewhere in the app.
+export struct ToastRow { id: string, chat: string, title: string, body: string, kind: int }
+
+export global Places {
+    in property <[ToastRow]> toasts;
+    callback open-toast(id: string, chat: string);
+    callback drop-toast(id: string);
+    /// Times on the screen may have passed.
+    callback refresh();
+
+    // The rail.
+    in property <bool> shows-chat: true;
+    in property <bool> shows-notifications: true;
+    in property <bool> shows-tasks: true;
+    in property <bool> shows-automations: true;
+    in property <bool> shows-plugins: true;
+    in property <bool> shows-assistant: true;
+    in property <bool> shows-canvas: true;
+    in property <int> assistant-count;
+    in property <bool> hides;
+    in property <bool> remote;
+    in property <bool> unread;
+
+    // Notifications.
+    /// The list stands where the sidebar is, with your threads beside it.
+    in-out property <bool> activity;
+    /// 0 all, 1 unread, 2 waits for you.
+    in-out property <int> notice-tab;
+    in-out property <string> notice-words;
+    in property <string> notice-project;
+    callback drop-notice(id: string);
+    in property <int> unread-count;
+    in property <[NoticeRow]> notices;
+    in property <[NeedsRow]> needs;
+    callback notice-tabbed();
+    callback open-notice(id: string, chat: string);
+    callback read-all();
+    callback clear-notices();
+    callback decide(chat: string, ask: string, yes: bool);
+    callback choose(chat: string, ask: string, at: int);
+
+    // Automations.
+    in-out property <int> automation-tab;
+    in property <[AutomationRow]> automations;
+    in property <[StartIdea]> ideas;
+    in property <[QueueRow]> queue;
+    in property <[HookRow]> hooks;
+    in property <bool> hooks-known;
+    callback edit-automation(id: string, idea: int);
+    callback run-automation(id: string);
+    callback drop-automation(id: string);
+    callback flip-automation(id: string, on: bool);
+    callback open-thread(chat: string);
+    callback send-now(id: string);
+    callback unqueue(id: string);
+    callback flip-hook(id: string);
+    callback set-hook(id: string, what: string, value: string);
+    callback copy(words: string);
+
+    // The form over it: an automation, a prompt for later, or a webhook.
+    in property <string> form-id;
+    in-out property <string> name;
+    in-out property <string> prompt;
+    in-out property <string> time;
+    in property <bool> time-bad;
+    in property <int> repeat;
+    in property <string> day;
+    in property <string> bot;
+    in property <bool> has-bots;
+    in property <string> project;
+    in property <string> mode;
+    in property <string> thread;
+    in property <string> date;
+    in property <bool> ready;
+    in property <bool> busy;
+    in property <string> problem;
+    callback typed();
+    callback pick-repeat(at: int);
+    callback save-automation();
+    callback new-prompt();
+    callback preset(at: int);
+    callback save-prompt();
+    callback new-hook();
+    callback save-hook();
+}

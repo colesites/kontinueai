@@ -10,6 +10,8 @@ export interface PendingChatDraft {
   text: string;
   model?: string;
   webSearchEnabled?: boolean;
+  /** Start a research report with this prompt instead of a chat turn. */
+  deepResearch?: boolean;
   attachments?: PendingAttachment[];
   /** Image options picked on the home composer, applied to the first send. */
   imageAspectRatio?: string;

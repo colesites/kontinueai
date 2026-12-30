@@ -7,43 +7,62 @@ import {
 	MAX_PLAN_ID,
 	PLUS_PLAN_ID,
 	type PlanTier,
+	persistedPlanForTier,
+	planTierFromPersisted,
 	PRO_PLAN_ID,
 	resolvePlanTierFromBillingSignals,
 	STARTER_PLAN_ID,
 } from "@repo/core/plan-tier";
-import { fetchQuery } from "convex/nextjs";
+import { fetchMutation } from "convex/nextjs";
 
-export async function getUserPlanTier(
+type HasPlan = (args: { plan: string }) => boolean;
+
+/** The plan Clerk vouches for, and the email address it verified. */
+export async function getVerifiedBilling(
 	clerkUserId: string,
-	hasPlan?: (args: { plan: string }) => boolean,
-	convexToken?: string,
-): Promise<PlanTier> {
-	const hasStarterPlan = hasPlan?.({ plan: STARTER_PLAN_ID }) ?? false;
-	const hasPlusPlan = hasPlan?.({ plan: PLUS_PLAN_ID }) ?? false;
-	const hasProPlan = hasPlan?.({ plan: PRO_PLAN_ID }) ?? false;
-	const hasMaxPlan = hasPlan?.({ plan: MAX_PLAN_ID }) ?? false;
-
+	hasPlan?: HasPlan,
+): Promise<{ tier: PlanTier; email?: string }> {
 	const client = await clerkClient();
 	const user = await client.users.getUser(clerkUserId);
+	const primary = user.primaryEmailAddress;
+	return {
+		tier: resolvePlanTierFromBillingSignals({
+			hasStarterPlan: hasPlan?.({ plan: STARTER_PLAN_ID }) ?? false,
+			hasPlusPlan: hasPlan?.({ plan: PLUS_PLAN_ID }) ?? false,
+			hasProPlan: hasPlan?.({ plan: PRO_PLAN_ID }) ?? false,
+			hasMaxPlan: hasPlan?.({ plan: MAX_PLAN_ID }) ?? false,
+			billingUser: user as unknown as BillingUserLike,
+		}),
+		...(primary?.verification?.status === "verified"
+			? { email: primary.emailAddress }
+			: {}),
+	};
+}
 
-	let persistedPlan: string | null = null;
-	if (convexToken) {
-		try {
-			const current = await fetchQuery(convexApi.users.getCurrentUser, {}, { token: convexToken });
-			persistedPlan = current?.plan ?? null;
-		} catch {
-			persistedPlan = null;
-		}
+/**
+ * The plan that applies to this person: what Clerk vouches for, or a whitelist
+ * grant. It is saved in Convex on the way, which is how the limits Convex
+ * checks itself stay right even for apps that never ask for a sync.
+ */
+export async function getUserPlanTier(
+	clerkUserId: string,
+	hasPlan?: HasPlan,
+	convexToken?: string,
+): Promise<PlanTier> {
+	const { tier, email } = await getVerifiedBilling(clerkUserId, hasPlan);
+	const secret = process.env.KODE_SERVER_SECRET;
+	if (!convexToken || !secret) return tier;
+	try {
+		const { plan } = await fetchMutation(
+			convexApi.users.syncBilling,
+			{ secret, plan: persistedPlanForTier(tier), ...(email ? { email } : {}) },
+			{ token: convexToken },
+		);
+		return planTierFromPersisted(plan);
+	} catch (error) {
+		console.error("[billing] could not save the plan", error);
+		return tier;
 	}
-
-	return resolvePlanTierFromBillingSignals({
-		hasStarterPlan,
-		hasPlusPlan,
-		hasProPlan,
-		hasMaxPlan,
-		billingUser: user as unknown as BillingUserLike,
-		persistedPlan,
-	});
 }
 
 export function getTokenLimitsByTier(options: {

@@ -27,15 +27,6 @@
         "cd apps/launch-video && bun scripts/sync-assets.ts && bunx remotion studio --port 3005 --no-open"
       ],
       "port": 3005
-    },
-    {
-      "name": "desktop",
-      "runtimeExecutable": "bash",
-      "runtimeArgs": [
-        "-lc",
-        "cd apps/desktop && bunx vite"
-      ],
-      "port": 1420
     }
   ]
 }

@@ -16,6 +16,7 @@ import { useChatMessageTransformer } from "../hooks/useChatMessageTransformer";
 import { useChatMessaging } from "../hooks/useChatMessaging";
 import { useChatPersistence } from "../hooks/useChatPersistence";
 import { useChatState } from "../hooks/useChatState";
+import { useDeepResearch } from "../hooks/useDeepResearch";
 import { useImportParamCleanup } from "../hooks/useImportParamCleanup";
 import { useScrollManagement } from "../hooks/useScrollManagement";
 import { isLikelyImageGenerationRequest } from "../lib/generation";
@@ -29,6 +30,7 @@ import { ChatInputContainer } from "./ChatInputContainer";
 // Components
 import { ChatMessageList } from "./ChatMessageList";
 import { ChatStatusView } from "./ChatStatusView";
+import { ResearchRunCard } from "./ResearchRunCard";
 import { TemporaryChatNotice, useTemporaryChatCleanup } from "./TemporaryChat";
 
 const MEMORY_LIMIT_ALERT_KEY = "kontinue.memory-limit-alert-shown";
@@ -149,6 +151,10 @@ function ChatClientContent() {
 		}),
 	});
 
+	// Deep research is for one question at a time, so it turns itself off.
+	const research = useDeepResearch(chatId);
+	const [deepResearch, setDeepResearch] = useState(false);
+
 	const {
 		aiMessages,
 		status,
@@ -190,6 +196,7 @@ function ChatClientContent() {
 		status,
 		consumeDraft: chatState.consumeDraft,
 		handleSend,
+		startResearch: research.start,
 		displayMessages,
 		selectedModel: chatState.selectedModel,
 		persistAssistantTurn,
@@ -251,6 +258,7 @@ function ChatClientContent() {
 					onScrollToTop={scrollToTop}
 					onScrollToBottom={scrollToBottom}
 					messagesEndRef={messagesEndRef}
+					footer={<ResearchRunCard research={research} />}
 				/>
 			</div>
 
@@ -261,7 +269,13 @@ function ChatClientContent() {
 				showScrollToTopButton={showScrollToTopButton}
 				onScrollToBottom={scrollToBottom}
 				onScrollToTop={scrollToTop}
-				onSend={handleSend}
+				onSend={(content, files) => {
+					if (!deepResearch) return handleSend(content, files);
+					setDeepResearch(false);
+					void research.start(content);
+				}}
+				deepResearch={deepResearch}
+				onDeepResearchChange={setDeepResearch}
 				isLoading={status === "submitted" || status === "streaming"}
 				disabled={isBackgroundImporting}
 				onStop={stop}

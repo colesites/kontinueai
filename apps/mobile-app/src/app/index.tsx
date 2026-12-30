@@ -21,6 +21,7 @@ import { getImportStrategy } from "@repo/core/import-strategy";
 import { ArrowUpRight, Link2 } from "lucide-react-native";
 
 import { ChatInput } from "@/components/chat/chat-input";
+import { useResearchAllowance } from "@/components/chat/research";
 import { useSidebar } from "@/components/sidebar/sidebar-context";
 import { withAlpha } from "@/components/chat/markdown";
 import { useTheme } from "@/components/theme-provider";
@@ -102,6 +103,8 @@ export default function HomeScreen() {
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const { isDark, primary, mutedForeground, primaryForeground, tokens } = useTheme();
   const webSearchAvailable = isPaidPlan || isKaiModel(selectedModel);
+  const [deepResearch, setDeepResearch] = useState(false);
+  const reports = useResearchAllowance();
   const detectedProvider = importUrl.trim()
     ? detectProvider(importUrl.trim())
     : "unknown";
@@ -127,6 +130,13 @@ export default function HomeScreen() {
     async (prompt: string) => {
       if (isCreatingChat || (!prompt.trim() && attachments.length === 0))
         return;
+      if (deepResearch && attachments.length > 0) {
+        toast.error("Deep research can't read attachments", {
+          description: "Remove them, or turn deep research off.",
+        });
+        setComposerValue(prompt);
+        return;
+      }
       setIsCreatingChat(true);
       if (voice.isListening) void voice.toggle();
       try {
@@ -147,6 +157,7 @@ export default function HomeScreen() {
           text: prompt.trim(),
           model: selectedModel,
           webSearchEnabled: webSearchEnabled && webSearchAvailable,
+          deepResearch,
           attachments,
           imageAspectRatio,
           imageSize,
@@ -168,6 +179,7 @@ export default function HomeScreen() {
       agentId,
       attachments,
       createChat,
+      deepResearch,
       imageAspectRatio,
       imageSize,
       isCreatingChat,
@@ -501,6 +513,16 @@ export default function HomeScreen() {
             webSearchAvailable={webSearchAvailable}
             webSearchEnabled={webSearchEnabled}
             onWebSearchToggle={toggleWebSearch}
+            deepResearch={
+              reports.offered
+                ? {
+                    enabled: deepResearch,
+                    note: reports.note,
+                    onToggle: () =>
+                      setDeepResearch(deepResearch ? false : reports.check()),
+                  }
+                : undefined
+            }
             agentId={agentId}
             onAgentChange={setAgentId}
             attachments={attachments}

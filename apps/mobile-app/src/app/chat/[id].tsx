@@ -44,6 +44,8 @@ import {
 import {
   buildSearchFallbackContent,
   collectPerplexitySearchResults,
+  collectResearch,
+  savedResearchPart,
 } from "@repo/core/chat-search-results";
 import {
   type ChatErrorKind,
@@ -66,6 +68,11 @@ import {
   ChatMessage,
   type DisplayMessage,
 } from "@/components/chat/chat-message";
+import {
+  ResearchRunCard,
+  useDeepResearch,
+  useResearchAllowance,
+} from "@/components/chat/research";
 import { ModelSelector } from "@/components/chat/model-selector";
 import { withAlpha } from "@/components/chat/markdown";
 import { useSidebar } from "@/components/sidebar/sidebar-context";
@@ -113,6 +120,7 @@ const EMPTY_STREAMING_MESSAGE: DisplayMessage = {
   clockData: null,
   emailDraft: null,
   generatedFiles: [],
+  research: null,
 };
 
 // Shown once per app session, like web's once-per-browser memory alert.
@@ -149,7 +157,14 @@ function toDisplayMessage(
     clockData: isUser ? null : collectClockDataFromParts(message.parts),
     emailDraft: isUser ? null : collectEmailDraftFromParts(message.parts),
     generatedFiles: isUser ? [] : collectGeneratedFilesFromParts(message.parts),
+    research: isUser ? null : collectResearch(message.parts),
   };
+}
+
+/** A saved message's sources, as the part `collectResearch` reads. */
+function researchParts(metadata: Parameters<typeof savedResearchPart>[0]) {
+  const part = savedResearchPart(metadata);
+  return part ? [part] : [];
 }
 
 type ChatErrorState = {
@@ -198,6 +213,9 @@ export default function ConversationScreen() {
   // Mirrors web gating: paid plans use the gateway search tool; K-AI has its
   // own server-side search pipeline so it's available on every tier.
   const webSearchAvailable = isPaidPlan || isKaiModel(selectedModel);
+  const research = useDeepResearch(chatId);
+  const reports = useResearchAllowance();
+  const [deepResearch, setDeepResearch] = useState(false);
   const [imageAspectRatio, setImageAspectRatio] = useState("auto");
   const [imageSize, setImageSize] = useState<string | null>(null);
   const [composerValue, setComposerValue] = useState("");
@@ -318,12 +336,39 @@ export default function ConversationScreen() {
               parts: [
                 { type: "text" as const, text: m.content },
                 ...persistedFiles,
+                ...researchParts(m.metadata),
               ],
             };
           }),
       );
     }
   }, [dbMessages, chatFiles, aiMessages.length, setMessages]);
+
+  // Deep research runs on the server, which writes its question and its report
+  // into the chat. Add them here when they arrive (web useChatLifecycle).
+  useEffect(() => {
+    if (!dbMessages || aiMessages.length === 0) return;
+    if (status === "submitted" || status === "streaming") return;
+    const shown = new Set(aiMessages.map((message) => message.id));
+    const arrived = dbMessages.filter(
+      (message) =>
+        message.role !== "system" &&
+        message.metadata?.researchRunId &&
+        !shown.has(message._id),
+    );
+    if (arrived.length === 0) return;
+    setMessages((current) => [
+      ...current,
+      ...arrived.map((message) => ({
+        id: message._id as string,
+        role: message.role as "user" | "assistant",
+        parts: [
+          { type: "text" as const, text: message.content },
+          ...researchParts(message.metadata),
+        ],
+      })),
+    ]);
+  }, [dbMessages, aiMessages, status, setMessages]);
 
   const requestBody = useCallback(
     (
@@ -395,6 +440,19 @@ export default function ConversationScreen() {
       webSearchEnabled,
     ],
   );
+
+  const startResearch = async (question: string) => {
+    if (attachments.length > 0) {
+      toast.error("Deep research can't read attachments", {
+        description: "Remove them, or turn deep research off.",
+      });
+      setComposerValue(question);
+      return;
+    }
+    scrollToBottom();
+    if (await research.start(question)) setDeepResearch(false);
+    else setComposerValue(question);
+  };
 
   const handleAttachFile = useCallback(() => {
     pickDocumentAttachments(attachments.length)
@@ -545,6 +603,7 @@ export default function ConversationScreen() {
         setImageAspectRatio(imageOptions.aspectRatio);
         setImageSize(imageOptions.size);
       }
+      if (draft.deepResearch) return void startResearch(draft.text);
       void handleSend(
         draft.text,
         draft.model,
@@ -612,6 +671,14 @@ export default function ConversationScreen() {
       role: "assistant",
       content,
       model: selectedModel,
+      ...(display.research?.sources.length
+        ? {
+            research: display.research.kind,
+            sources: display.research.sources
+              .slice(0, 30)
+              .map(({ title, url, snippet }) => ({ title, url, snippet })),
+          }
+        : {}),
     })
       .then(async (messageId) => {
         const token = generatedImages.length ? await getToken() : null;
@@ -849,6 +916,8 @@ export default function ConversationScreen() {
               />
             ) : null}
 
+            {isStreaming ? null : <ResearchRunCard research={research} />}
+
             {chatError ? (
               <ChatErrorCard
                 error={chatError}
@@ -899,7 +968,9 @@ export default function ConversationScreen() {
               placeholder="Reply…"
               selectedModel={selectedModel}
               onModelChange={setSelectedModel}
-              onSend={(text) => void handleSend(text)}
+              onSend={(text) =>
+                void (deepResearch ? startResearch(text) : handleSend(text))
+              }
               disabled={isStreaming || isBackgroundImporting || chat === null}
               isLoading={isStreaming}
               onStop={() => stop()}
@@ -915,6 +986,16 @@ export default function ConversationScreen() {
               webSearchAvailable={webSearchAvailable}
               webSearchEnabled={webSearchEnabled}
               onWebSearchToggle={toggleWebSearch}
+              deepResearch={
+                reports.offered
+                  ? {
+                      enabled: deepResearch,
+                      note: reports.note,
+                      onToggle: () =>
+                        setDeepResearch(deepResearch ? false : reports.check()),
+                    }
+                  : undefined
+              }
               agentId={agentId}
               onAgentChange={setAgentId}
               imageAspectRatio={imageAspectRatio}

@@ -2,8 +2,8 @@ import type { ModelOption } from "./models";
 
 export const XAI_MODELS: ModelOption[] = [
     {
-        id: "spacexai/grok-voice-think-fast-2.0",
-        name: "Grok Voice Think Fast 2.0",
+        id: "spacexai/grok-voice-3.0",
+        name: "Grok Voice 3.0",
         provider: "xai",
         description: "Realtime low-latency voice model with fast reasoning",
         modality: "realtime",
@@ -31,18 +31,6 @@ export const XAI_MODELS: ModelOption[] = [
         name: "Grok 4.3",
         provider: "xai",
         description: "Grok 4.3 is a new model matching the scale of Grok 4.20",
-    },
-    {
-        id: "spacexai/grok-4.1-fast-reasoning",
-        name: "Grok 4.1 Fast Reasoning",
-        provider: "xai",
-        description: "High-speed reasoning model with native tool-calling and structured outputs",
-    },
-    {
-        id: "spacexai/grok-build-0.1",
-        name: "Grok Build 0.1",
-        provider: "xai",
-        description: "Specialized agentic coding model optimized for real-time repository development",
     },
     {
         id: "spacexai/grok-4.20-multi-agent",

@@ -115,10 +115,10 @@ describe("AI model catalog", () => {
 			expect.arrayContaining(["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-r1"]),
 		);
 		expect(XAI_MODELS.map((m) => m.id)).toEqual(
-			expect.arrayContaining(["spacexai/grok-4.7", "spacexai/grok-build-0.1"]),
+			expect.arrayContaining(["spacexai/grok-4.7", "spacexai/grok-4.6"]),
 		);
 		expect(MOONSHOTAI_MODELS.map((m) => m.id)).toEqual(
-			expect.arrayContaining(["moonshotai/kimi-k3", "moonshotai/kimi-k2.7-code"]),
+			expect.arrayContaining(["moonshotai/kimi-k3", "moonshotai/kimi-k2.6"]),
 		);
 		expect(MINIMAX_MODELS.map((m) => m.id)).toEqual(
 			expect.arrayContaining(["minimax/minimax-m3", "minimax/minimax-m2.5"]),

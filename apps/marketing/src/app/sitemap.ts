@@ -24,6 +24,7 @@ const pages: Record<string, string> = {
 	"/security": "2026-07-16",
 	"/press": "2026-08-24",
 	"/download": "2026-11-12",
+	"/launches": "2026-12-30",
 	// "/authors/aderibigbe-adedamola": "2026-08-24",
 	"/legal/privacy-policy": "2026-07-16",
 	"/legal/terms-of-service": "2026-07-17",

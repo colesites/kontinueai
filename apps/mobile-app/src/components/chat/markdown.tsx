@@ -54,7 +54,7 @@ function domainOf(href: string): string {
   }
 }
 
-function openLink(url: string) {
+export function openLink(url: string) {
   if (!/^https?:\/\//i.test(url)) return;
   void WebBrowser.openBrowserAsync(url, {
     presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,

@@ -1,0 +1,3 @@
+# The same files on every system: Git on Windows would change their line ends,
+# and some of them are built into the app.
+* text=auto eol=lf

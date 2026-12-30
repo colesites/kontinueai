@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Design</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font:12px/16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
+:root{--ground:#f1f1f1;--text:#171717;--muted:#737373;--live:#0b6bd3;--danger:#d13438;--on-live:#fff}
+:root.dark{--ground:#1a1a1a;--text:#f2f2f2;--muted:#8a8a8a;--live:#62aeff;--danger:#ff6b63;--on-live:#0a0a0a}
+#ground{position:fixed;inset:0;background:var(--ground);overflow:hidden;outline:none;touch-action:none}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+#world iframe{position:absolute;display:block;border:0;background:#fff;pointer-events:none}
+#over{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#over .name{position:absolute;height:20px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);pointer-events:auto;cursor:default}
+#over .name:hover,#over .name.on{color:var(--live)}
+#over .name i{font-style:normal;color:var(--live);margin-left:6px}
+#over .box{position:absolute;border:1px solid var(--live)}
+#over .box.hover{opacity:.7}
+#over .box.also{border-style:dashed;opacity:.55}
+#over .grip{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border:1px solid var(--live);background:#fff;border-radius:2px;pointer-events:auto}
+#over .round{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border:1px solid var(--live);background:#fff;border-radius:50%;pointer-events:auto;cursor:default}
+#over .tag{position:absolute;transform:translateX(-50%);padding:1px 6px;border-radius:6px;background:var(--live);color:var(--on-live);white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}
+#over .far{background:var(--danger);color:#fff}
+#over .line{position:absolute;background:var(--live);border-radius:2px}
+#over .guide{position:absolute;background:var(--danger)}
+#over .space{position:absolute;background:color-mix(in srgb,var(--live) 22%,transparent);pointer-events:auto}
+#over .draw{position:absolute;border:1px solid var(--live);background:color-mix(in srgb,var(--live) 10%,transparent)}
+#empty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:var(--muted);text-align:center;font-size:13px;line-height:20px;pointer-events:none}
+:root.play #over,:root.play #empty{display:none}
+</style>
+</head>
+<body>
+<div id="ground" tabindex="0" aria-label="Design canvas"><div id="world"></div><div id="over"></div><div id="empty" hidden></div></div>
+<script>/*MEASURE*/</script>
+<script>/*CSS*/</script>
+<script>/*CANVAS*/</script>
+</body>
+</html>

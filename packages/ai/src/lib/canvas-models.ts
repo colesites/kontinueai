@@ -145,7 +145,7 @@ export const IMAGE_MODELS: CanvasModel[] = [
 
 	// Google
 	{
-		id: "google/gemini-3.1-flash-image-preview",
+		id: "google/gemini-3.1-flash-image",
 		maxReferenceImages: 8,
 		name: "Nano Banana 2",
 		provider: "Google",
@@ -171,14 +171,6 @@ export const IMAGE_MODELS: CanvasModel[] = [
 
 	// OpenAI
 	{
-		id: "openai/gpt-5-pro",
-		maxReferenceImages: 4,
-		name: "GPT 5 Pro",
-		provider: "OpenAI",
-		capability: "image",
-		description: "Pro-tier GPT 5 generation.",
-	},
-	{
 		id: "openai/gpt-5",
 		maxReferenceImages: 4,
 		name: "GPT 5",
@@ -201,30 +193,6 @@ export const IMAGE_MODELS: CanvasModel[] = [
 		provider: "OpenAI",
 		capability: "image",
 		description: "Advanced reasoning-based image generation.",
-	},
-	{
-		id: "openai/gpt-image-1.5",
-		maxReferenceImages: 8,
-		name: "GPT Image 1.5",
-		provider: "OpenAI",
-		capability: "image",
-		description: "OpenAI's image generation model 1.5.",
-	},
-	{
-		id: "openai/gpt-image-1",
-		maxReferenceImages: 8,
-		name: "GPT Image 1",
-		provider: "OpenAI",
-		capability: "image",
-		description: "Core GPT image generation.",
-	},
-	{
-		id: "openai/gpt-image-1-mini",
-		maxReferenceImages: 8,
-		name: "GPT Image 1 Mini",
-		provider: "OpenAI",
-		capability: "image",
-		description: "Fast, compact image generation from OpenAI.",
 	},
 
 	// Black Forest Labs
@@ -472,18 +440,6 @@ export const VIDEO_MODELS: CanvasModel[] = [
 
 	// ByteDance
 	{
-		id: "bytedance/seedance-v1.5-pro",
-		name: "Seedance 1.5 Pro",
-		provider: "ByteDance",
-		capability: "video",
-		description: "High-quality video from ByteDance.",
-		resolutions: [
-			{ value: "854x480", label: "480P" },
-			{ value: "1280x720", label: "720P" },
-			{ value: "1920x1080", label: "1080P" },
-		],
-	},
-	{
 		id: "bytedance/seedance-v1.0-pro",
 		name: "Seedance 1.0 Pro",
 		provider: "ByteDance",
@@ -538,28 +494,6 @@ export const VIDEO_MODELS: CanvasModel[] = [
 		provider: "Google",
 		capability: "video",
 		description: "Fast 3.1 generation from Google.",
-		resolutions: [
-			{ value: "1280x720", label: "720P" },
-			{ value: "1920x1080", label: "1080P" },
-		],
-	},
-	{
-		id: "google/veo-3.0-generate-001",
-		name: "Veo 3.0",
-		provider: "Google",
-		capability: "video",
-		description: "Google's 3.0 generation video model.",
-		resolutions: [
-			{ value: "1280x720", label: "720P" },
-			{ value: "1920x1080", label: "1080P" },
-		],
-	},
-	{
-		id: "google/veo-3.0-fast-generate-001",
-		name: "Veo 3.0 Fast",
-		provider: "Google",
-		capability: "video",
-		description: "Fast 3.0 generation from Google.",
 		resolutions: [
 			{ value: "1280x720", label: "720P" },
 			{ value: "1920x1080", label: "1080P" },

@@ -52,6 +52,7 @@ export function useHomePageActions() {
 	const [imageAspectRatio, setImageAspectRatio] = useState("auto");
 	const [imageSize, setImageSize] = useState<string | null>(null);
 	const [agentId, setAgentId] = useState<string | null>(null);
+	const [deepResearch, setDeepResearch] = useState(false);
 	const [isCreatingChat, setIsCreatingChat] = useState(false);
 	// Temporary chat: not in history, search or memory; deleted when you leave.
 	const [temporary, setTemporary] = useState(false);
@@ -122,6 +123,7 @@ export function useHomePageActions() {
 						isPaidPlan || isKaiModel(selectedModel) ? webSearchEnabled : false,
 					imageAspectRatio,
 					imageSize,
+					deepResearch,
 				});
 
 				// Carry the selected agent into the new chat (ChatClient reads ?agent=).
@@ -141,6 +143,7 @@ export function useHomePageActions() {
 		[
 			agentId,
 			createChat,
+			deepResearch,
 			imageAspectRatio,
 			imageSize,
 			isCreatingChat,
@@ -217,6 +220,8 @@ export function useHomePageActions() {
 		webSearchEnabled:
 			isPaidPlan || isKaiModel(selectedModel) ? webSearchEnabled : false,
 		toggleWebSearch,
+		deepResearch,
+		setDeepResearch,
 		reasoningEnabled,
 		toggleReasoning,
 		imageAspectRatio,

@@ -1,0 +1,168 @@
+// The Environment dialog: what a project's terminals and agents get.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { Env, EnvVar } from "envstate.slint";
+import { Icon, IconButton, Button, Field, Dialog, Buttons, Segmented, Select, Switch, Spinner, Press, BoxField } from "parts.slint";
+
+component Heading inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> note;
+    alignment: start;
+    spacing: 6px;
+    Text { text: root.text; color: Theme.text; font-size: Theme.label; font-weight: 500; vertical-alignment: center; }
+    if note != "": Text { text: root.note; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; }
+}
+
+component Boxed inherits Rectangle {
+    border-radius: Theme.large;
+    border-width: 1px;
+    border-color: Theme.edge;
+}
+
+component VariableRow inherits HorizontalLayout {
+    in property <EnvVar> variable;
+    in property <int> at;
+    spacing: 6px;
+    name := BoxField { width: 232px; mono: true; text: variable.name; wrong: variable.bad; placeholder: "NAME"; edited(text) => { Env.type-variable(at, text, value.text); } }
+    value := BoxField { horizontal-stretch: 1; mono: true; text: variable.value; placeholder: "value"; edited(text) => { Env.type-variable(at, name.text, text); } }
+    VerticalLayout { alignment: center; IconButton { size: 28px; icon-size: 13px; icon: Icons.close; label: "Remove"; clicked => { Env.drop-variable(at); } } }
+}
+
+export component EnvironmentDialog inherits Dialog {
+    title: "Environment";
+    wide: 620px;
+    property <bool> more;
+    close => { if (!Env.saving) { App.over = Over.none; } }
+    function list(name: string, subject: string, at: Point) { App.under = Over.environment; Work.list-menu(name, subject); App.show(Over.work, { x: at.x, y: at.y }); }
+    Flickable {
+        height: min(root.height * 0.85 - 120px, all.preferred-height);
+        content-height: all.preferred-height;
+        mouse-drag-pan-enabled: false;
+        all := VerticalLayout {
+            padding: 20px;
+            padding-top: 12px;
+            spacing: 20px;
+            VerticalLayout {
+                spacing: 6px;
+                Heading { text: "Name"; }
+                BoxField { tall: 36px; text-size: Theme.body; text <=> Env.name; placeholder: ""; }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Heading { text: "Folder"; }
+                Boxed {
+                    VerticalLayout {
+                        HorizontalLayout {
+                            height: 44px;
+                            padding-left: 14px;
+                            padding-right: 6px;
+                            spacing: 10px;
+                            VerticalLayout { alignment: center; Icon { source: Icons.folder; size: 14px; tint: Theme.muted; } }
+                            Text { text: Env.folder; color: Theme.text; font-size: Theme.body; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                branch := Press {
+                                    label: "Branch";
+                                    height: 28px;
+                                    horizontal-stretch: 0;
+                                    clicked => { root.list("branch", Work.root, { x: self.absolute-position.x + self.width - 320px, y: self.absolute-position.y + 32px }); }
+                                    Rectangle { border-radius: Theme.round; background: branch.hover ? Theme.hover : transparent; }
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
+                                        VerticalLayout { alignment: center; Icon { source: Icons.branch; size: 12px; tint: branch.hover ? Theme.text : Theme.muted; } }
+                                        Text { text: Work.branch != "" ? Work.branch : "Branch"; color: branch.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                                        VerticalLayout { alignment: center; Icon { source: Icons.down; size: 11px; tint: Theme.muted; } }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.edge; }
+                        HorizontalLayout {
+                            height: 44px;
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            Text { text: "Move to a new worktree"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+                            VerticalLayout { alignment: center; Switch { label: "Move to a new worktree"; on: Env.worktree; clicked => { Env.worktree = !Env.worktree; } } }
+                        }
+                        if Env.worktree: Rectangle { height: 1px; background: Theme.edge; }
+                        if Env.worktree: VerticalLayout { padding: 12px; padding-left: 14px; padding-right: 14px; BoxField { init => { self.take-keyboard(); } text <=> Env.worktree-branch; placeholder: "Branch for the worktree"; } }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Heading { text: "Set up new worktrees"; }
+                BoxField { mono: true; text <=> Env.setup; placeholder: "bun install"; }
+                HorizontalLayout {
+                    alignment: start;
+                    Text { text: "Runs in each new worktree before its agent starts. "; color: Theme.muted; font-size: Theme.label; }
+                    Text { text: "$KONTINUE_PROJECT"; color: Theme.muted; font-size: Theme.label; font-family: Theme.mono; }
+                    Text { text: " is this folder."; color: Theme.muted; font-size: Theme.label; }
+                }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 24px;
+                    Heading { text: "Variables"; note: Env.count > 0 ? Env.count : ""; horizontal-stretch: 1; }
+                    add := Press {
+                        label: "Add a variable";
+                        horizontal-stretch: 0;
+                        clicked => { Env.add-variable(); }
+                        Rectangle { border-radius: Theme.small; background: add.hover ? Theme.hover : transparent; }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 4px;
+                            VerticalLayout { alignment: center; Icon { source: Icons.add; size: 12px; tint: add.hover ? Theme.text : Theme.muted; } }
+                            Text { text: "Add"; color: add.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                        }
+                    }
+                }
+                for variable[at] in Env.variables: VariableRow { variable: variable; at: at; }
+                if Env.variables.length == 0: Text { text: "Terminals and agents in this folder get these. They stay on this computer."; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+            }
+            Boxed {
+                VerticalLayout {
+                    fold := Press {
+                        label: "Kode in this folder";
+                        height: 44px;
+                        clicked => { root.more = !root.more; }
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 8px;
+                            VerticalLayout { alignment: center; Icon { source: root.more ? Icons.down : Icons.right; size: 13px; tint: Theme.faint; } }
+                            Text { text: "Kode in this folder"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: Env.changed-settings == 0 ? "Same as Settings" : Env.changed-settings + " changed"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+                        }
+                    }
+                    if root.more: Rectangle { height: 1px; background: Theme.edge; }
+                    if root.more: VerticalLayout {
+                        padding: 6px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        for setting in Env.settings: HorizontalLayout {
+                            height: 44px;
+                            Text { text: setting.label; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+                            VerticalLayout { alignment: center; Select { min-width: 170px; text: setting.value != "" ? setting.value : "Same as Settings"; clicked => { root.list("scoped", setting.id, { x: self.absolute-position.x + self.width - 288px, y: self.absolute-position.y + 36px }); } } }
+                        }
+                        HorizontalLayout {
+                            height: 44px;
+                            Text { text: "Keep it"; color: Theme.text; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+                            VerticalLayout { alignment: center; Segmented { options: ["On this computer", "In the project"]; value: Env.target; picked(at) => { Env.target = at; } } }
+                        }
+                    }
+                }
+            }
+            if Env.problem != "": Text { text: Env.problem; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+        }
+    }
+    Buttons {
+        Button { text: "Cancel"; enabled: !Env.saving; clicked => { App.over = Over.none; } }
+        Button { primary: true; text: Env.saving ? "Saving" : "Save"; enabled: !Env.saving; clicked => { Env.save(); } }
+    }
+}

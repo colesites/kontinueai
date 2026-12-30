@@ -1,0 +1,183 @@
+// The dialogs of the settings pages: adding an agent, and the most to spend in a month.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { Sets, NewAgent, AgentPick } from "setstate.slint";
+import { Icon, Logo, IconButton, Button, Dialog, Buttons, Select, Press, BoxField, Field, Spinner } from "parts.slint";
+
+component AgentRow inherits Rectangle {
+    in property <AgentPick> one;
+    property <bool> lit: touch.hover || away.hover;
+    height: one.heading != "" ? 39px : 52px;
+    if one.heading != "": Text { x: 10px; y: 16px; text: one.heading; color: Theme.faint; font-size: Theme.label; }
+    Rectangle { visible: one.heading == ""; border-radius: 12px; background: root.lit && !one.off ? Theme.hover : transparent; }
+    touch := Press { visible: one.heading == ""; label: one.name; enabled: !one.off && one.heading == ""; clicked => { NewAgent.pick(one.id); } }
+    if one.heading == "": HorizontalLayout {
+        opacity: one.off ? 0.5 : 1;
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Theme.round;
+                border-width: 1px;
+                border-color: Theme.edge;
+                background: Theme.pane;
+                if one.logo != "": Logo { provider: one.logo; size: 16px; }
+                if one.logo == "": Icon { source: Icons.terminal; size: 15px; tint: Theme.muted; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            Text { text: one.name; color: Theme.text; font-size: Theme.body; font-weight: 500; overflow: elide; }
+            Text { text: one.about; color: Theme.muted; font-size: Theme.label; overflow: elide; }
+        }
+        if one.link != "": Rectangle { width: 28px; }
+        if !one.off: VerticalLayout { alignment: center; Icon { source: Icons.right; size: 14px; tint: Theme.faint; } }
+    }
+    away := IconButton {
+        x: parent.width - self.width - 34px;
+        y: (parent.height - self.height) / 2;
+        visible: one.link != "" && root.lit;
+        size: 28px;
+        icon-size: 13px;
+        tint: Theme.faint;
+        icon: Icons.outside;
+        label: one.name + " website";
+        clicked => { NewAgent.open(one.link); }
+    }
+}
+
+component Asked inherits VerticalLayout {
+    in property <string> label;
+    in property <string> about;
+    in property <string> problem;
+    alignment: start;
+    Text { text: label; color: Theme.text; font-size: Theme.label; font-weight: 500; }
+    Rectangle { height: 6px; }
+    @children
+    if about != "" || problem != "": Rectangle { height: 6px; }
+    if about != "" || problem != "": Text { text: problem != "" ? problem : about; color: problem != "" ? Theme.danger : Theme.muted; font-size: Theme.label; wrap: word-wrap; }
+}
+
+component Quietly inherits Press {
+    in property <string> text;
+    in property <image> icon;
+    label: text;
+    height: 32px;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; Icon { source: root.icon; size: 13px; tint: root.hover ? Theme.text : Theme.muted; } }
+        Text { text: root.text; color: root.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+    }
+}
+
+component Form inherits VerticalLayout {
+    padding: 20px;
+    padding-top: 12px;
+    spacing: 16px;
+    Asked { label: "Name"; BoxField { init => { self.take-keyboard(); } tall: 36px; text-size: Theme.body; text <=> NewAgent.name; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } escaped => { App.over = Over.none; } } }
+    if NewAgent.method != "": Asked {
+        label: "Sign-in method";
+        HorizontalLayout {
+            alignment: start;
+            way := Select { min-width: 260px; text: NewAgent.method; clicked => { App.under = Over.agent; Work.list-menu("new-agent", "method"); App.show(Over.work-before, { x: way.absolute-position.x + way.width, y: way.absolute-position.y + 36px }); } }
+        }
+    }
+    if NewAgent.has-key: Asked { label: "API key"; about: NewAgent.key-about; BoxField { tall: 36px; mono: true; secret: true; text <=> NewAgent.key; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if NewAgent.method != "": Asked { label: "Google Cloud project"; about: "Only for Workspace accounts and Vertex AI."; BoxField { tall: 36px; mono: true; placeholder: "my-project-id"; text <=> NewAgent.project; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if NewAgent.has-region: Asked { label: "Region"; BoxField { tall: 36px; mono: true; placeholder: "us-central1"; text <=> NewAgent.region; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if NewAgent.folder-label != "": Asked { label: NewAgent.folder-label; about: NewAgent.folder-about; BoxField { tall: 36px; mono: true; placeholder: NewAgent.folder-hint; text <=> NewAgent.folder; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if NewAgent.has-command: Asked { label: "Command"; about: "Starts the agent in ACP mode."; BoxField { tall: 36px; mono: true; placeholder: "my-agent --acp"; text <=> NewAgent.command; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if NewAgent.more && NewAgent.has-program: Asked { label: "Program"; about: "A command or full path."; BoxField { tall: 36px; mono: true; placeholder: "Found automatically"; text <=> NewAgent.program; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if NewAgent.more: Asked { label: "Extra arguments"; BoxField { tall: 36px; mono: true; placeholder: "None"; text <=> NewAgent.arguments; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if NewAgent.more: Asked { label: "Id"; about: "Can't be changed later."; problem: NewAgent.id-problem; BoxField { tall: 36px; mono: true; wrong: NewAgent.id-problem != ""; text <=> NewAgent.agent-id; edited => { NewAgent.typed(); } accepted => { NewAgent.save(); } } }
+    if !NewAgent.more: HorizontalLayout {
+        alignment: start;
+        more := Press {
+            label: "More options";
+            height: 18px;
+            clicked => { NewAgent.more = true; NewAgent.typed(); }
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout { alignment: center; Icon { source: Icons.right; size: 12px; tint: more.hover ? Theme.text : Theme.muted; } }
+                Text { text: "More options"; color: more.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+            }
+        }
+    }
+    if NewAgent.failed != "": Text { text: NewAgent.failed; color: Theme.danger; font-size: Theme.label; wrap: word-wrap; }
+}
+
+export component AgentDialog inherits Dialog {
+    title: NewAgent.title;
+    wide: 560px;
+    close => { App.over = Over.none; }
+    if !NewAgent.picked: VerticalLayout {
+        height: min(620px, root.height * 0.86) - 48px;
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 12px;
+            padding-bottom: 8px;
+            Field { init => { self.take-keyboard(); } tall: 36px; icon: Icons.search; placeholder: "Search agents"; text <=> NewAgent.words; edited => { NewAgent.search(); } escaped => { root.close(); } }
+        }
+        list := ListView {
+            vertical-stretch: 1;
+            for one in NewAgent.all: HorizontalLayout { width: list.visible-width; padding-left: 12px; padding-right: 12px; AgentRow { one: one; } }
+        }
+        if NewAgent.problem != "": HorizontalLayout {
+            padding: 12px;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-bottom: 16px;
+            spacing: 12px;
+            Text { horizontal-stretch: 1; min-width: 0px; text: "Couldn't load more agents. " + NewAgent.problem; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; vertical-alignment: center; }
+            VerticalLayout { alignment: center; Button { text: "Try again"; clicked => { NewAgent.again(); } } }
+        }
+        if NewAgent.loading: HorizontalLayout {
+            padding: 16px;
+            padding-left: 22px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; Spinner { size: 13px; } }
+            Text { horizontal-stretch: 1; text: "Loading more agents"; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+        }
+        if NewAgent.empty != "": VerticalLayout { padding: 12px; padding-left: 22px; padding-bottom: 24px; Text { text: NewAgent.empty; color: Theme.muted; font-size: Theme.body; } }
+    }
+    if NewAgent.picked: Flickable {
+        height: min(root.height * 0.85 - 110px, form.preferred-height);
+        content-width: self.width;
+        content-height: form.preferred-height;
+        mouse-drag-pan-enabled: false;
+        form := Form { width: parent.width; }
+    }
+    if NewAgent.picked: HorizontalLayout {
+        padding-left: 12px;
+        if !NewAgent.only: VerticalLayout { alignment: start; Quietly { text: "All agents"; icon: Icons.back; clicked => { NewAgent.back(); } } }
+        Rectangle { horizontal-stretch: 1; }
+        Buttons {
+            Button { text: "Cancel"; clicked => { root.close(); } }
+            Button { primary: true; text: NewAgent.saving ? "Adding" : "Add"; enabled: NewAgent.ready && !NewAgent.saving; clicked => { NewAgent.save(); } }
+        }
+    }
+}
+
+export component LimitDialog inherits Dialog {
+    title: "Monthly credit limit";
+    about: "The most Kode can spend from your credits in a month. 0 never uses them.";
+    wide: 440px;
+    close => { App.over = Over.none; }
+    VerticalLayout { padding: 20px; padding-top: 12px; BoxField { init => { self.take-keyboard(); self.select-all(); } tall: 36px; text-size: Theme.body; text <=> Sets.limit; accepted => { Sets.keep-limit(Sets.limit); } escaped => { root.close(); } } }
+    Buttons {
+        Button { text: "Cancel"; clicked => { root.close(); } }
+        Button { primary: true; text: "Save"; enabled: Sets.limit.is-float(); clicked => { Sets.keep-limit(Sets.limit); } }
+    }
+}

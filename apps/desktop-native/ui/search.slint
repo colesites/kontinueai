@@ -1,0 +1,269 @@
+// Search: one box for all you have, with a look at what is under the arrow keys
+// before you open it. Filled by src/ui/search.rs.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Mood } from "workstate.slint";
+import { MoodDot } from "thread.slint";
+import { Icon, IconButton, Logo, Press, Spinner, Card } from "parts.slint";
+
+export enum FindKind { heading, row }
+/// Its words come in three parts, so that what you typed stands out.
+export struct FindRow {
+    kind: FindKind, heading: string,
+    before: string, hit: string, after: string,
+    /// A line under it: where it was said, or the line of code.
+    line-before: string, line-hit: string, line-after: string, code: bool,
+    note: string, keys: string, logo: string, icon: image, mood: Mood,
+    /// What Return does, and with ⌘; "" for nothing.
+    does: string, does-too: string,
+}
+export struct FindScope { id: string, name: string, icon: image, count: string }
+export struct FindSaid { you: bool, before: string, hit: string, after: string }
+export struct FindCode { number: string, text: styled-text, hit: bool }
+export struct FindFact { icon: image, text: string }
+/// What you would open.
+export struct FindLook { known: bool, title: string, about: string, logo: string, icon: image, facts: [FindFact], said: [FindSaid], code: [FindCode], empty: string }
+
+export global Find {
+    in-out property <string> words;
+    in property <[FindScope]> scopes;
+    in property <int> scope;
+    in property <[FindRow]> rows;
+    in-out property <int> active: -1;
+    in property <FindLook> look;
+    in property <bool> busy;
+    /// The row was chosen with the pointer, so the list stays where it is.
+    in-out property <bool> pointing;
+    callback open();
+    callback typed(words: string);
+    callback narrow(scope: int);
+    callback step(by: int);
+    callback choose(at: int, too: bool);
+    callback point(at: int);
+}
+
+component Key inherits Rectangle {
+    in property <string> text;
+    height: 18px; width: max(18px, name.preferred-width + 10px); border-radius: 5px; background: Theme.selected;
+    name := Text { text: root.text; color: Theme.muted; font-size: Theme.caption; }
+}
+
+component Hint inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> text;
+    spacing: 6px;
+    VerticalLayout { alignment: center; Key { text: root.keys; } }
+    Text { text: root.text; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; }
+}
+
+component Scope inherits Press {
+    in property <FindScope> item;
+    in property <bool> on;
+    label: item.name;
+    checkable: true; checked: root.on;
+    around: 13px;
+    height: 26px;
+    Rectangle {
+        border-radius: 13px;
+        background: root.on ? Theme.primary : root.hover ? Theme.selected : Theme.hover;
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 11px; spacing: 6px;
+            VerticalLayout { alignment: center; Icon { source: item.icon; size: 12px; tint: root.on ? Theme.on-primary : Theme.muted; } }
+            Text { text: item.name; color: root.on ? Theme.on-primary : Theme.muted; font-size: Theme.label; font-weight: root.on ? 600 : 400; vertical-alignment: center; }
+            if item.count != "": Text { text: item.count; color: root.on ? Theme.on-primary.with-alpha(0.6) : Theme.faint; font-size: Theme.caption; vertical-alignment: center; }
+        }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <FindRow> item;
+    in property <bool> on;
+    callback chosen(too: bool);
+    callback pointed();
+    property <bool> two: item.line-before + item.line-hit + item.line-after != "";
+    height: item.kind == FindKind.heading ? 30px : root.two ? 50px : 36px;
+    if item.kind == FindKind.heading: Text { x: 12px; y: 10px; text: item.heading; color: Theme.faint; font-size: Theme.label; }
+    if item.kind != FindKind.heading: Rectangle {
+        border-radius: Theme.round;
+        background: root.on ? Theme.selected : transparent;
+        accessible-role: list-item;
+        accessible-label: item.before + item.hit + item.after;
+        accessible-item-selected: root.on;
+        accessible-action-default => { root.chosen(false); }
+        touch := TouchArea {
+            moved => { root.pointed(); }
+            changed has-hover => { if (self.has-hover) { root.pointed(); } }
+            clicked => { root.chosen(false); }
+        }
+        HorizontalLayout {
+            padding-left: 12px; padding-right: 12px; spacing: 11px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px; height: 18px;
+                    if item.logo != "": Logo { provider: item.logo; size: 15px; }
+                    if item.logo == "": Icon { source: item.icon; size: 15px; tint: root.on ? Theme.text : Theme.muted; }
+                    if item.mood != Mood.none: MoodDot { x: 11px; y: 11px; mood: item.mood; }
+                }
+            }
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0px;
+                HorizontalLayout {
+                    if item.before != "": Text { text: item.before; color: Theme.text; font-size: Theme.body; }
+                    if item.hit != "": Text { text: item.hit; color: Theme.live; font-size: Theme.body; font-weight: 600; }
+                    Text { text: item.after; color: Theme.text; font-size: Theme.body; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                }
+                if root.two: HorizontalLayout {
+                    if item.line-before != "": Text { text: item.line-before; color: Theme.faint; font-size: Theme.label; font-family: item.code ? Theme.mono : Theme.sans; }
+                    if item.line-hit != "": Text { text: item.line-hit; color: Theme.live; font-size: Theme.label; font-weight: 600; font-family: item.code ? Theme.mono : Theme.sans; }
+                    Text { text: item.line-after; color: Theme.faint; font-size: Theme.label; font-family: item.code ? Theme.mono : Theme.sans; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                }
+            }
+            if item.note != "": Text { text: item.note; color: Theme.faint; font-size: Theme.label; vertical-alignment: center; overflow: elide; max-width: 170px; }
+            if item.keys != "": VerticalLayout { alignment: center; Key { text: item.keys; } }
+        }
+    }
+}
+
+component Look inherits Rectangle {
+    in property <FindLook> look;
+    clip: true;
+    VerticalLayout {
+        padding: 18px; padding-top: 16px; spacing: 10px;
+        HorizontalLayout {
+            spacing: 9px;
+            VerticalLayout { alignment: start; padding-top: 1px; Rectangle { width: 18px; height: 18px; if look.logo != "": Logo { provider: look.logo; size: 16px; } if look.logo == "": Icon { source: look.icon; size: 16px; tint: Theme.text; } } }
+            VerticalLayout {
+                spacing: 3px; horizontal-stretch: 1;
+                Text { text: look.title; color: Theme.text; font-size: Theme.lead; font-weight: 600; wrap: word-wrap; min-width: 0px; }
+                if look.about != "": Text { text: look.about; color: Theme.muted; font-size: Theme.label; wrap: word-wrap; min-width: 0px; }
+            }
+        }
+        for fact in look.facts: HorizontalLayout {
+            height: 18px; spacing: 8px;
+            VerticalLayout { alignment: center; Icon { source: fact.icon; size: 13px; tint: Theme.faint; } }
+            Text { text: fact.text; color: Theme.muted; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        }
+        if look.said.length + look.code.length > 0: Rectangle { height: 1px; background: Theme.edge; }
+        for one in look.said: HorizontalLayout {
+            alignment: one.you ? end : start;
+            Rectangle {
+                width: min(look-width, words.preferred-width + (one.you ? 22px : 0px));
+                property <length> look-width: root.width - 36px - (one.you ? 26px : 0px);
+                height: words.preferred-height + (one.you ? 14px : 0px);
+                border-radius: 12px;
+                background: one.you ? Theme.selected : transparent;
+                words := Text { x: one.you ? 11px : 0px; width: parent.width - (one.you ? 22px : 0px); text: one.before + one.hit + one.after; color: one.you ? Theme.text : Theme.muted; font-size: Theme.label; wrap: word-wrap; overflow: elide; max-height: 120px; }
+            }
+        }
+        if look.code.length > 0: VerticalLayout {
+            for line in look.code: Rectangle {
+                height: 19px; border-radius: 5px; background: line.hit ? Theme.live.with-alpha(0.16) : transparent;
+                clip: true;
+                HorizontalLayout {
+                    padding-left: 4px; spacing: 10px;
+                    Text { width: 30px; text: line.number; color: Theme.faint; font-size: Theme.caption; font-family: Theme.mono; horizontal-alignment: right; vertical-alignment: center; }
+                    StyledText { text: line.text; default-color: Theme.code-text; default-font-size: Theme.caption; default-font-family: Theme.mono; vertical-alignment: center; }
+                }
+            }
+        }
+        if look.empty != "": Text { text: look.empty; color: Theme.faint; font-size: Theme.label; wrap: word-wrap; }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+export component SearchCard inherits Rectangle {
+    property <bool> wide: root.width > 940px;
+    property <bool> looks: root.wide && Find.look.known && Find.rows.length > 0;
+    function shut() { App.over = Over.none; }
+    /// Keeps the chosen row in view.
+    property <int> at: Find.active;
+    Rectangle { background: Theme.dark ? #00000066 : #14141830; }
+    TouchArea { clicked => { root.shut(); } }
+    Card {
+        width: min(root.wide ? 880px : 640px, root.width - 32px);
+        height: body.preferred-height;
+        y: max(24px, root.height * 0.11);
+        border-radius: 20px;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: "Search";
+        TouchArea { }
+        body := VerticalLayout {
+            HorizontalLayout {
+                height: 58px; padding-left: 20px; padding-right: 16px; spacing: 13px;
+                VerticalLayout { alignment: center; Rectangle { width: 18px; height: 18px; if !Find.busy: Icon { source: Icons.search; size: 18px; tint: Theme.muted; } if Find.busy: Spinner { size: 16px; } } }
+                Rectangle {
+                    horizontal-stretch: 1; clip: true;
+                    if words.text == "" && words.preedit-text == "": Text { x: 0; width: 100%; height: 100%; text: "Search or ask anything"; color: Theme.faint; font-size: 18px; vertical-alignment: center; }
+                    words := TextInput {
+                        width: 100%; height: 100%; vertical-alignment: center;
+                        text: Find.words;
+                        color: Theme.text; font-size: 18px;
+                        selection-background-color: Theme.selection; selection-foreground-color: Theme.text;
+                        accessible-role: text-input; accessible-label: "Search";
+                        init => { Find.open(); self.focus(); self.select-all(); }
+                        edited => { Find.words = self.text; Find.typed(self.text); list.content-y = 0px; }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) { if (self.text != "") { self.text = ""; Find.words = ""; Find.typed(""); } else { root.shut(); } return accept; }
+                            if (event.text == Key.DownArrow) { Find.step(1); return accept; }
+                            if (event.text == Key.UpArrow) { Find.step(-1); return accept; }
+                            if (event.text == Key.Return) { Find.choose(Find.active, event.modifiers.control); return accept; }
+                            if (event.text == Key.Tab) { Find.narrow(mod(Find.scope + 1, Find.scopes.length)); return accept; }
+                            if (event.text == Key.Backtab) { Find.narrow(mod(Find.scope + Find.scopes.length - 1, Find.scopes.length)); return accept; }
+                            if (event.text == Key.Backspace && self.text == "" && Find.scope > 0) { Find.narrow(0); return accept; }
+                            reject
+                        }
+                    }
+                }
+                if words.text != "": VerticalLayout { alignment: center; IconButton { size: 24px; icon: Icons.close; label: "Clear"; clicked => { words.text = ""; Find.words = ""; Find.typed(""); words.focus(); } } }
+            }
+            HorizontalLayout {
+                height: 38px; padding-left: 14px; padding-right: 14px; padding-bottom: 12px; spacing: 6px; alignment: start;
+                for one[index] in Find.scopes: Scope { item: one; on: index == Find.scope; clicked => { Find.narrow(index); words.focus(); } }
+            }
+            Rectangle { height: 1px; background: Theme.edge; }
+            HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: Find.rows.length == 0 ? 96px : min(456px, max(root.looks ? 360px : 0px, list.content-height));
+                    list := Flickable {
+                        width: 100%; height: 100%;
+                        content-width: self.width;
+                        content-height: all.preferred-height;
+                        mouse-drag-pan-enabled: false;
+                        all := VerticalLayout {
+                            padding: 8px;
+                            for one[index] in Find.rows: Row {
+                                item: one; on: Find.active == index;
+                                chosen(too) => { Find.choose(index, too); }
+                                pointed => { if (Find.active != index) { Find.point(index); } }
+                                property <bool> seen: self.on;
+                                changed seen => {
+                                    if (self.seen && !Find.pointing) {
+                                        if (self.y + self.height + 8px + list.content-y > list.height) { list.content-y = list.height - self.y - self.height - 8px; }
+                                        if (self.y + list.content-y < 34px) { list.content-y = min(0px, 34px - self.y); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if Find.rows.length == 0: Text { text: Find.busy ? "Looking" : "Nothing matches."; color: Theme.muted; font-size: Theme.body; }
+                }
+                if root.looks: Rectangle { width: 1px; background: Theme.edge; }
+                if root.looks: Look { width: 348px; look: Find.look; }
+            }
+            Rectangle { height: 1px; background: Theme.edge; }
+            HorizontalLayout {
+                height: 40px; padding-left: 16px; padding-right: 16px; spacing: 16px;
+                property <FindRow> now: Find.active >= 0 && Find.active < Find.rows.length ? Find.rows[Find.active] : { does: "" };
+                if now.does != "": Hint { keys: Theme.overlay ? "↩" : "Enter"; text: now.does; }
+                if now.does-too != "": Hint { keys: Theme.overlay ? "⌘↩" : "Ctrl+Enter"; text: now.does-too; }
+                Rectangle { horizontal-stretch: 1; }
+                Hint { keys: "tab"; text: "Narrow it down"; }
+                Hint { keys: "esc"; text: "Close"; }
+            }
+        }
+    }
+}

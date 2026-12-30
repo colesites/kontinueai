@@ -1,0 +1,401 @@
+// Canvas: make images and videos, and browse what others published.
+import { Theme, Icons } from "theme.slint";
+import { App, Over } from "state.slint";
+import { Work } from "workstate.slint";
+import { CanvasUi, CanvasCard } from "canvasstate.slint";
+import { Icon, IconButton, Button, Press, Area, Segmented, Spinner, Glass, Select, SendButton } from "parts.slint";
+import { PageFrame, PageTop, PageSources, PageSearch } from "page.slint";
+
+/// On a picture, so always light on dark.
+component OnPicture inherits Press {
+    in property <string> text;
+    in property <image> icon;
+    in property <brush> ink: #ffffff;
+    in property <length> tall: 28px;
+    height: tall;
+    horizontal-stretch: 0;
+    around: tall / 2;
+    Rectangle {
+        border-radius: root.tall / 2;
+        background: root.hover ? #000000d9 : #00000080;
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: root.text == "" ? (root.tall - 14px) / 2 : 10px; padding-right: self.padding-left; spacing: 5px;
+            if root.icon.width > 0: VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; tint: root.ink; } }
+            if root.text != "": Text { text: root.text; color: #ffffff; font-size: Theme.label; font-weight: 500; vertical-alignment: center; overflow: elide; }
+        }
+    }
+}
+
+/// A shape such as 16:9, drawn.
+component Shape inherits Rectangle {
+    in property <string> ratio;
+    property <bool> wide: ratio == "16:9" || ratio == "3:2" || ratio == "4:3" || ratio == "21:9" || ratio == "2:1" || ratio == "5:4";
+    property <bool> even: ratio == "1:1";
+    width: 14px;
+    height: 14px;
+    Rectangle {
+        width: root.even ? 11px : root.wide ? 14px : 8px;
+        height: root.even ? 11px : root.wide ? (root.ratio == "21:9" ? 6px : root.ratio == "16:9" ? 8px : 10px) : (root.ratio == "2:3" || root.ratio == "3:4" || root.ratio == "4:5" ? 12px : 14px);
+        border-radius: 2px;
+        border-width: 1.4px;
+        border-color: Theme.muted;
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <CanvasCard> item;
+    property <bool> inside: first.hover || again.hover || like.hover;
+    property <bool> near: touch.has-hover || root.inside;
+    property <bool> plays: CanvasUi.playing == item.id && CanvasUi.frame.width > 0;
+    border-radius: 10px;
+    background: Theme.raised;
+    clip: true;
+    // A video starts when you stay on it, not when you pass over it.
+    Timer { interval: 220ms; running: item.video && CanvasUi.films && root.near && CanvasUi.playing != item.id && App.over == Over.none; triggered => { CanvasUi.point(item.id); } }
+    changed near => { if (!root.near && CanvasUi.playing == item.id && App.over == Over.none) { CanvasUi.point(""); } }
+    touch := TouchArea {
+        enabled: !item.making;
+        mouse-cursor: item.making ? default : pointer;
+        accessible-role: button;
+        accessible-label: item.prompt;
+        accessible-action-default => { self.clicked(); }
+        clicked => { App.show(Over.creation, { x: 0px, y: 0px }); CanvasUi.open(item.id); }
+    }
+    if item.has-thumb: Image {
+        width: 100%; height: 100%; source: item.thumb; image-fit: cover;
+        opacity: 0;
+        init => { self.opacity = 1; }
+        animate opacity { duration: 220ms; easing: ease-out; }
+    }
+    if root.plays: Image { width: 100%; height: 100%; source: CanvasUi.frame; image-fit: cover; }
+    if !item.has-thumb && !item.making: Rectangle {
+        background: Theme.text.with-alpha(0.05);
+        if !item.missing && (!item.video || CanvasUi.films): Rectangle { background: Theme.text; opacity: 0.02 + 0.035 * abs(sin(animation-tick() / 1s * 150deg)); }
+        if item.missing || (item.video && !CanvasUi.films): Text { x: 16px; width: parent.width - 32px; height: min(parent.height - 32px, 72px); text: item.line; color: Theme.muted; font-size: Theme.label; line-height-factor: Theme.relaxed; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; overflow: elide; }
+    }
+    if item.making: Rectangle {
+        background: Theme.card;
+        Rectangle { width: 100%; height: 100%; background: @radial-gradient(circle, Theme.text.with-alpha(0.09) 0%, Theme.text.with-alpha(0) 100%); opacity: 0.35 + 0.65 * abs(sin(animation-tick() / 1s * 70deg)); }
+        VerticalLayout {
+            alignment: center; spacing: 10px;
+            HorizontalLayout { alignment: center; Spinner { size: 18px; } }
+            Text { text: CanvasUi.progress != "" ? CanvasUi.progress : CanvasUi.mode == 0 ? "Making your image" : "Making your video"; color: Theme.muted; font-size: Theme.label; horizontal-alignment: center; }
+        }
+    }
+    if item.video && !item.making: Rectangle {
+        x: parent.width - self.width - 8px; y: 8px; width: said.preferred-width; height: 22px; border-radius: 11px; background: #00000080;
+        visible: !root.near;
+        said := HorizontalLayout {
+            padding-left: 8px; padding-right: 9px; spacing: 4px;
+            VerticalLayout { alignment: center; Icon { source: Icons.play; size: 9px; tint: #ffffff; } }
+            Text { text: item.length != "" ? item.length : "Video"; color: #ffffff; font-size: Theme.caption; font-weight: 500; vertical-alignment: center; }
+        }
+    }
+    // What it says about itself while you point at it.
+    Rectangle {
+        y: parent.height - self.height;
+        height: min(parent.height, 96px);
+        opacity: root.near && !item.making ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+        background: @linear-gradient(180deg, #00000000 0%, #000000cc 100%);
+        VerticalLayout {
+            alignment: end; padding: 12px; padding-bottom: 11px; spacing: 6px;
+            Text { text: item.line; color: #ffffff; font-size: Theme.label; font-weight: 500; overflow: elide; }
+            HorizontalLayout {
+                height: 16px; spacing: 6px;
+                if item.face.width > 0: Rectangle { width: 16px; height: 16px; border-radius: 8px; clip: true; Image { width: 100%; height: 100%; source: item.face; image-fit: cover; } }
+                Text { text: item.mine ? (item.published ? "Published" : "Only you") : item.who; color: #ffffffcc; font-size: Theme.caption; vertical-alignment: center; overflow: elide; min-width: 0px; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: item.model; color: #ffffff99; font-size: Theme.caption; vertical-alignment: center; overflow: elide; min-width: 0px; }
+            }
+        }
+    }
+    HorizontalLayout {
+        visible: root.near && !item.making;
+        x: 8px; y: 8px; width: parent.width - 16px; height: 28px; spacing: 5px;
+        first := OnPicture {
+            visible: item.mine && root.near;
+            width: item.mine ? self.preferred-width : 0px;
+            text: item.busy ? "Saving" : item.published ? "Unpublish" : "Publish";
+            label: self.text; enabled: item.mine && !item.busy;
+            clicked => { CanvasUi.publish(item.id); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        again := OnPicture { visible: root.near && !item.making; icon: Icons.again; label: "Use its words"; clicked => { CanvasUi.again(item.id, "words"); } }
+        like := OnPicture { visible: root.near && !item.making; icon: item.liked ? Icons.heart-full : Icons.heart; ink: item.liked ? #ff5a5f : #ffffff; text: item.likes > 0 ? item.likes : ""; label: item.liked ? "Unlike" : "Like"; clicked => { CanvasUi.like(item.id); } }
+    }
+}
+
+/// Something to try, for when you have made nothing yet.
+component Try inherits Press {
+    in property <string> text;
+    label: text;
+    height: 34px;
+    around: 17px;
+    horizontal-stretch: 0;
+    clicked => { CanvasUi.prompt = root.text; CanvasUi.writing += 1; }
+    Rectangle { border-radius: 17px; border-width: 1px; border-color: root.hover ? Theme.edge-focus : Theme.edge-strong; background: root.hover ? Theme.hover : transparent; }
+    HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: root.text; color: root.hover ? Theme.text : Theme.muted; font-size: Theme.label; vertical-alignment: center; } }
+}
+
+export component CanvasPage inherits PageFrame {
+    property <bool> small: root.width < 830px;
+    init => { CanvasUi.tabbed(CanvasUi.tab); }
+    PageTop {
+        title: "Canvas";
+        PageSources { sources: [{ label: "Community", icon: Icons.web }, { label: "Yours", icon: Icons.picture }]; at <=> CanvasUi.tab; picked(at) => { CanvasUi.tabbed(at); } }
+        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+        find := PageSearch { min-width: 84px; max-width: 240px; horizontal-stretch: 0; preferred-width: 200px; y: 8px; placeholder: "Search"; text <=> CanvasUi.words; edited => { CanvasUi.sifted(); } }
+        VerticalLayout { alignment: center; horizontal-stretch: 0; Segmented { options: ["All", "Images", "Videos"]; value: CanvasUi.kind; picked(at) => { CanvasUi.kind = at; CanvasUi.sifted(); } } }
+        if CanvasUi.tab == 0: VerticalLayout { alignment: center; horizontal-stretch: 0; Segmented { options: ["Popular", "New"]; value: CanvasUi.order; picked(at) => { CanvasUi.order = at; CanvasUi.ordered(); } } }
+        // In a small window they are in the box below.
+        if CanvasUi.credits != "" && !root.small: VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            Rectangle {
+                height: 30px; border-radius: 15px; background: Theme.hover;
+                HorizontalLayout { padding-left: 11px; padding-right: 13px; spacing: 6px; VerticalLayout { alignment: center; Icon { source: Icons.credits; size: 13px; tint: Theme.muted; } } Text { text: CanvasUi.credits; color: Theme.text; font-size: Theme.label; font-weight: 500; vertical-alignment: center; } }
+            }
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        view := Flickable {
+            property <length> inner: self.width - 32px;
+            init => { CanvasUi.room(self.inner); }
+            changed inner => { CanvasUi.room(self.inner); }
+            width: 100%; height: 100%;
+            content-width: self.width;
+            content-height: max(self.height, 16px + CanvasUi.tall + (CanvasUi.more ? 52px : 0px) + dock.height + 48px);
+            mouse-drag-pan-enabled: false;
+            for item in CanvasUi.shown: Tile {
+                // Only those near what you see are drawn.
+                visible: item.y + item.tall + 400px > -view.content-y && item.y - 400px < view.height - view.content-y;
+                x: 16px + item.x; y: 16px + item.y;
+                width: item.wide; height: item.tall;
+                item: item;
+            }
+            if CanvasUi.more: HorizontalLayout { y: 16px + CanvasUi.tall + 12px; width: parent.width; height: 32px; alignment: center; Button { text: "Load more"; clicked => { CanvasUi.load-more(); } } }
+        }
+        if CanvasUi.shown.length == 0 && CanvasUi.loading: Rectangle { height: parent.height - 150px; Spinner { size: 16px; } }
+        if CanvasUi.shown.length == 0 && !CanvasUi.loading: VerticalLayout {
+            y: 0px; height: parent.height - dock.height - 30px;
+            alignment: center; spacing: 6px;
+            HorizontalLayout { alignment: center; Icon { source: CanvasUi.empty ? Icons.picture : Icons.search; size: 26px; tint: Theme.muted; } }
+            Text { text: !CanvasUi.empty ? "Nothing matches" : CanvasUi.tab == 0 ? "Nothing here yet" : "Make your first one"; color: Theme.text; font-size: Theme.lead; font-weight: 600; horizontal-alignment: center; }
+            Text { text: !CanvasUi.empty ? "Try other words, or show images and videos." : CanvasUi.tab == 0 ? "What people publish from Canvas shows here." : "Describe it below, or start with one of these."; color: Theme.muted; font-size: Theme.body; horizontal-alignment: center; }
+            if CanvasUi.empty && CanvasUi.tab == 1: VerticalLayout {
+                padding-top: 14px; spacing: 8px;
+                HorizontalLayout { alignment: center; spacing: 8px; Try { text: "A paper boat on a rainy street, soft light"; } Try { text: "An app icon of a small robot, flat and white"; } }
+                HorizontalLayout { alignment: center; spacing: 8px; Try { text: "A quiet kitchen at sunrise, film photo"; } Try { text: "Waves from above, slow and calm"; } }
+            }
+        }
+        // The box floats over the pictures, like the one for messages.
+        dock := Rectangle {
+            width: min(780px, parent.width - 40px);
+            height: box.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 18px;
+            Glass { writes: true; width: 100%; height: 100%; around: 20px; line: field.focused ? Theme.edge-focus : Theme.edge-strong; pressed => { field.take-keyboard(); } }
+            box := VerticalLayout {
+                padding: 10px; spacing: 6px;
+                if CanvasUi.starts.length > 0: HorizontalLayout {
+                    alignment: start; padding-left: 4px; padding-top: 3px; spacing: 8px;
+                    for start[at] in CanvasUi.starts: Rectangle {
+                        width: 56px; height: 56px; border-radius: 10px; background: Theme.hover;
+                        Rectangle { border-radius: 10px; clip: true; Image { width: 100%; height: 100%; source: start.picture; image-fit: cover; } }
+                        if !start.ready: Icon { source: Icons.picture; size: 16px; tint: Theme.muted; }
+                        off := Press {
+                            x: parent.width - 13px; y: -5px; width: 18px; height: 18px; around: 9px;
+                            label: "Remove the picture";
+                            clicked => { CanvasUi.detach(at); }
+                            Rectangle { border-radius: 9px; background: off.hover ? Theme.text : Theme.selected; border-width: 1px; border-color: Theme.edge-strong; Icon { source: Icons.close; size: 10px; tint: off.hover ? Theme.pane : Theme.text; } }
+                        }
+                    }
+                }
+                field := Area { tall: 46px; bare: true; sends: true; placeholder: CanvasUi.starts.length > 0 ? (CanvasUi.mode == 0 ? "Say what should change" : "Say what should happen") : CanvasUi.mode == 0 ? "Describe an image" : "Describe a video"; text <=> CanvasUi.prompt; sent => { CanvasUi.send(); } }
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout { alignment: center; IconButton { size: 30px; icon-size: 15px; icon: Icons.add; tint: Theme.muted; enabled: CanvasUi.can-start; label: "Start from pictures"; clicked => { CanvasUi.attach(); } } }
+                    VerticalLayout { alignment: center; Segmented { options: ["Image", "Video"]; icons: [Icons.picture, Icons.film]; value: CanvasUi.mode; picked(at) => { CanvasUi.mode = at; CanvasUi.moded(at); } } }
+                    VerticalLayout {
+                        alignment: center;
+                        shape := Press {
+                            height: 30px; horizontal-stretch: 0; label: "Shape " + CanvasUi.ratio;
+                            clicked => { Work.list-menu("canvas-ratio", ""); App.show(Over.work-above, { x: shape.absolute-position.x, y: shape.absolute-position.y - 6px }); }
+                            Rectangle { border-radius: Theme.medium; background: shape.hover ? Theme.hover : transparent; }
+                            HorizontalLayout { padding-left: 9px; padding-right: 9px; spacing: 7px; VerticalLayout { alignment: center; Shape { ratio: CanvasUi.ratio; } } Text { text: CanvasUi.ratio; color: Theme.text; font-size: Theme.label; vertical-alignment: center; } }
+                        }
+                    }
+                    if CanvasUi.mode == 1: VerticalLayout {
+                        alignment: center;
+                        long := Press {
+                            height: 30px; horizontal-stretch: 0; label: "Length " + CanvasUi.length;
+                            clicked => { Work.list-menu("canvas-length", ""); App.show(Over.work-above, { x: long.absolute-position.x, y: long.absolute-position.y - 6px }); }
+                            Rectangle { border-radius: Theme.medium; background: long.hover ? Theme.hover : transparent; }
+                            HorizontalLayout { padding-left: 9px; padding-right: 9px; spacing: 7px; VerticalLayout { alignment: center; Icon { source: Icons.clock; size: 13px; tint: Theme.muted; } } Text { text: CanvasUi.length; color: Theme.text; font-size: Theme.label; vertical-alignment: center; } }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.small && CanvasUi.credits != "": VerticalLayout { alignment: center; HorizontalLayout { padding-right: 6px; Text { text: CanvasUi.credits; color: Theme.muted; font-size: Theme.label; } } }
+                    VerticalLayout { alignment: center; with := Select { tall: 30px; text: CanvasUi.model; clicked => { Work.list-menu("canvas-model", ""); App.show(Over.work-above, { x: with.absolute-position.x, y: with.absolute-position.y - 6px }); } } }
+                    VerticalLayout { alignment: center; SendButton { ready: CanvasUi.prompt != "" && !CanvasUi.generating; label: CanvasUi.mode == 0 ? "Make the image" : "Make the video"; clicked => { CanvasUi.send(); } } }
+                }
+            }
+        }
+    }
+    property <int> asked: CanvasUi.writing;
+    changed asked => { field.take-keyboard(); }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    height: 26px;
+    Text { width: 84px; text: root.name; color: #ffffff80; font-size: Theme.label; vertical-alignment: center; }
+    Text { text: root.value; color: #ffffffe6; font-size: Theme.label; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+}
+
+/// One thing you can do with what is open.
+component Deed inherits Press {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> main;
+    in property <brush> ink: root.main ? #0a0a0a : #ffffff;
+    label: text;
+    height: 34px;
+    around: Theme.medium;
+    Rectangle { border-radius: Theme.medium; background: root.main ? (root.hover ? #e6e6e6 : #ffffff) : root.hover ? #ffffff24 : #ffffff14; animate background { duration: Theme.quick; } }
+    HorizontalLayout {
+        alignment: center; spacing: 7px; padding-left: 10px; padding-right: 10px;
+        VerticalLayout { alignment: center; Icon { source: root.icon; size: 14px; tint: root.ink; } }
+        if root.text != "": Text { text: root.text; color: root.main ? #0a0a0a : #ffffff; font-size: Theme.label; font-weight: 500; vertical-alignment: center; overflow: elide; }
+    }
+}
+
+component Around inherits Press {
+    in property <image> icon;
+    width: 40px;
+    height: 40px;
+    around: 20px;
+    Rectangle { border-radius: 20px; background: root.hover ? #ffffff29 : #ffffff12; animate background { duration: Theme.quick; } }
+    Icon { source: root.icon; size: 18px; tint: #ffffff; }
+}
+
+/// One of them, over the whole window: the picture on the left, everything about it on the right.
+export component CreationView inherits Rectangle {
+    property <CanvasCard> it: CanvasUi.expanded;
+    property <bool> narrow: root.width < 900px;
+    property <length> side: root.narrow ? 0px : 320px;
+    background: #000000e0;
+    backdrop-blur: 24px;
+    TouchArea { clicked => { CanvasUi.shut(); } }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { CanvasUi.shut(); return accept; }
+            if (event.text == Key.LeftArrow) { CanvasUi.step(-1); return accept; }
+            if (event.text == Key.RightArrow) { CanvasUi.step(1); return accept; }
+            if (event.text == Key.Space && it.video) { CanvasUi.play-pause(); return accept; }
+            return reject;
+        }
+        stage := Rectangle {
+            x: 0px;
+            width: parent.width - root.side;
+            height: parent.height - (root.narrow ? 200px : 0px);
+            property <length> roomy: self.width - 144px;
+            property <length> tall: self.height - 112px;
+            property <length> wide: min(self.roomy, self.tall * CanvasUi.shape);
+            Rectangle {
+                width: stage.wide;
+                height: stage.wide / CanvasUi.shape;
+                border-radius: 12px;
+                clip: true;
+                background: #111111;
+                TouchArea { clicked => { if (it.video && CanvasUi.films) { CanvasUi.play-pause(); } } }
+                if it.has-thumb: Image { width: 100%; height: 100%; source: it.thumb; image-fit: cover; }
+                if CanvasUi.has-picture: Image { width: 100%; height: 100%; source: CanvasUi.picture; image-fit: contain; }
+                if it.video && CanvasUi.playing == it.id && CanvasUi.frame.width > 0: Image { width: 100%; height: 100%; source: CanvasUi.frame; image-fit: contain; }
+                if (!it.video && !CanvasUi.has-picture) || (it.video && CanvasUi.films && CanvasUi.frame.width == 0): Rectangle { x: parent.width - 34px; y: 12px; width: 22px; height: 22px; Spinner { size: 16px; tint: #ffffff; } }
+                if it.video && !CanvasUi.films: VerticalLayout { alignment: center; HorizontalLayout { alignment: center; Button { primary: true; icon: Icons.play; text: "Play in your browser"; clicked => { CanvasUi.play(it.id); } } } }
+                if it.video && CanvasUi.films && !CanvasUi.running: Rectangle { width: 60px; height: 60px; border-radius: 30px; background: #000000a6; Icon { source: Icons.play; size: 22px; tint: #ffffff; } }
+            }
+            if it.video && CanvasUi.films: HorizontalLayout {
+                y: parent.height - 48px; x: (parent.width - self.width) / 2; width: min(parent.width - 144px, max(340px, stage.wide)); height: 32px; spacing: 12px;
+                Around { width: 32px; height: 32px; label: CanvasUi.running ? "Pause" : "Play"; icon: CanvasUi.running ? Icons.pause : Icons.play; clicked => { CanvasUi.play-pause(); } }
+                bar := Rectangle {
+                    horizontal-stretch: 1;
+                    Rectangle { height: 4px; border-radius: 2px; background: #ffffff33; }
+                    Rectangle { x: 0; height: 4px; border-radius: 2px; width: parent.width * CanvasUi.at; background: #ffffff; }
+                    Rectangle { x: parent.width * CanvasUi.at - 6px; width: 12px; height: 12px; border-radius: 6px; background: #ffffff; visible: scrub.has-hover || scrub.pressed; }
+                    scrub := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { CanvasUi.seek(max(0, min(1, self.mouse-x / self.width))); }
+                        moved => { if (self.pressed) { CanvasUi.seek(max(0, min(1, self.mouse-x / self.width))); } }
+                    }
+                }
+                Text { width: 78px; text: CanvasUi.clock; color: #ffffffcc; font-size: Theme.label; vertical-alignment: center; horizontal-alignment: right; }
+                Around { width: 32px; height: 32px; label: CanvasUi.muted ? "Sound on" : "Sound off"; icon: CanvasUi.muted ? Icons.sound-off : Icons.sound; clicked => { CanvasUi.mute(); } }
+            }
+            Around { x: 18px; y: (parent.height - self.height) / 2; label: "Previous"; icon: Icons.left; clicked => { CanvasUi.step(-1); } }
+            Around { x: parent.width - 58px; y: (parent.height - self.height) / 2; label: "Next"; icon: Icons.right; clicked => { CanvasUi.step(1); } }
+        }
+        about := Rectangle {
+            x: root.narrow ? 0px : parent.width - root.side;
+            y: root.narrow ? parent.height - 200px : 0px;
+            width: root.narrow ? parent.width : root.side;
+            height: root.narrow ? 200px : parent.height;
+            background: #0d0d0d;
+            Rectangle { x: 0; width: root.narrow ? parent.width : 1px; y: 0; height: root.narrow ? 1px : parent.height; background: #ffffff1a; }
+            TouchArea { }
+            VerticalLayout {
+                padding: 20px;
+                padding-top: 18px;
+                spacing: 12px;
+                HorizontalLayout {
+                    height: 32px; spacing: 10px;
+                    if it.face.width > 0: VerticalLayout { alignment: center; Rectangle { width: 28px; height: 28px; border-radius: 14px; clip: true; Image { width: 100%; height: 100%; source: it.face; image-fit: cover; } } }
+                    VerticalLayout { alignment: center; horizontal-stretch: 1; min-width: 0px; Text { text: it.who; color: #ffffff; font-size: Theme.body; font-weight: 600; overflow: elide; } Text { text: it.mine ? (it.published ? "Published, " : "Only you, ") + it.created : it.created; color: #ffffff80; font-size: Theme.caption; } }
+                    VerticalLayout { alignment: center; Deed { height: 32px; ink: it.liked ? #ff5a5f : #ffffff; icon: it.liked ? Icons.heart-full : Icons.heart; text: it.likes > 0 ? it.likes : ""; label: it.liked ? "Unlike" : "Like"; clicked => { CanvasUi.like(it.id); } } }
+                    VerticalLayout { alignment: center; Around { width: 32px; height: 32px; label: "Close"; icon: Icons.close; clicked => { CanvasUi.shut(); } } }
+                }
+                words := Flickable {
+                    height: root.narrow ? 38px : min(said.preferred-height, max(80px, about.height - 460px));
+                    content-width: self.width;
+                    content-height: said.preferred-height;
+                    said := Text { width: parent.width; text: it.prompt; color: #ffffffe6; font-size: Theme.body; line-height-factor: Theme.relaxed; wrap: word-wrap; }
+                }
+                if !root.narrow: VerticalLayout {
+                    Rectangle { height: 1px; background: #ffffff1a; }
+                    Rectangle { height: 8px; }
+                    Fact { name: "Made with"; value: it.model; }
+                    Fact { name: "Shape"; value: it.ratio; }
+                    if it.length != "": Fact { name: "Length"; value: it.length; }
+                }
+                if !root.narrow: Rectangle { vertical-stretch: 1; min-height: 0px; }
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Deed { main: true; horizontal-stretch: 1; icon: Icons.again; text: "Use its words"; clicked => { CanvasUi.again(it.id, "words"); } }
+                        if !it.video: Deed { horizontal-stretch: 1; icon: Icons.film; text: "Animate it"; clicked => { CanvasUi.again(it.id, "video"); } }
+                    }
+                    if !it.video: HorizontalLayout {
+                        spacing: 8px;
+                        Deed { horizontal-stretch: 1; icon: Icons.edit; text: "Change it"; clicked => { CanvasUi.again(it.id, "image"); } }
+                        Deed { horizontal-stretch: 1; icon: Icons.code; text: "Use in a thread"; clicked => { CanvasUi.hand-over(it.id); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Deed { horizontal-stretch: 1; icon: Icons.download; label: "Save the file"; clicked => { CanvasUi.save-file(it.id); } }
+                        Deed { horizontal-stretch: 1; icon: Icons.copy; label: "Copy its words"; clicked => { CanvasUi.words-copied(it.id); } }
+                        Deed { horizontal-stretch: 1; icon: Icons.link; label: "Copy a link"; clicked => { CanvasUi.share(it.id); } }
+                        if it.mine: Deed { horizontal-stretch: 1; icon: it.published ? Icons.eye-off : Icons.web; label: it.published ? "Unpublish" : "Publish to Community"; enabled: !it.busy; clicked => { CanvasUi.publish(it.id); } }
+                        if it.mine: Deed { horizontal-stretch: 1; icon: Icons.delete; ink: #ff6b6b; label: "Delete"; clicked => { CanvasUi.delete(it.id); } }
+                    }
+                }
+            }
+        }
+    }
+}

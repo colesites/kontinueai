@@ -29,6 +29,7 @@ import {
   Plug,
   Plus,
   Square,
+  Telescope,
   X,
 } from "lucide-react-native";
 import { AGENTS } from "@repo/ai/lib/agents";
@@ -89,6 +90,8 @@ type ChatInputProps = {
   webSearchAvailable?: boolean;
   webSearchEnabled?: boolean;
   onWebSearchToggle?: () => void;
+  /** The next message starts a research report. Absent where it isn't offered. */
+  deepResearch?: { enabled: boolean; note: string; onToggle: () => void };
   /** Agent persona switcher in the "+" menu (drill-in, like web). */
   agentId?: string | null;
   onAgentChange?: (agentId: string | null) => void;
@@ -120,6 +123,7 @@ export function ChatInput({
   webSearchAvailable = false,
   webSearchEnabled = false,
   onWebSearchToggle,
+  deepResearch,
   agentId = null,
   onAgentChange,
   imageAspectRatio = "auto",
@@ -341,6 +345,23 @@ export function ChatInput({
           </View>
         ) : null}
 
+        {deepResearch?.enabled ? (
+          <View className="mb-1 flex-row px-1">
+            <Pressable
+              onPress={deepResearch.onToggle}
+              accessibilityRole="button"
+              accessibilityLabel="Turn off deep research"
+              className="min-h-11 flex-row items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-3 active:opacity-80"
+            >
+              <Icon as={Telescope} size={11} className="text-primary" />
+              <Text className="text-[11px] font-medium text-primary">
+                Deep research
+              </Text>
+              <Icon as={X} size={10} className="text-primary/70" />
+            </Pressable>
+          </View>
+        ) : null}
+
         <TextInput
           value={value}
           onChangeText={setValue}
@@ -476,6 +497,22 @@ export function ChatInput({
                     onWebSearchToggle?.();
                     closeMenu();
                   }}
+                />
+              ) : null}
+              {deepResearch ? (
+                <DropdownItem
+                  icon={Telescope}
+                  label="Deep research"
+                  active={deepResearch.enabled}
+                  onPress={() => {
+                    deepResearch.onToggle();
+                    closeMenu();
+                  }}
+                  trailing={
+                    <Text className="text-[11px] text-muted-foreground">
+                      {deepResearch.enabled ? "On" : deepResearch.note}
+                    </Text>
+                  }
                 />
               ) : null}
               {canReason ? (

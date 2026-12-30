@@ -1,0 +1,38 @@
+// A project's variables, setup, scripts and own settings.
+// Rust keeps them (src/ui/environments.rs).
+
+export struct EnvVar { name: string, value: string, bad: bool }
+export struct EnvScript { name: string, command: string }
+/// One of Kode's settings here, and what it is; "" when it is the same as in Settings.
+export struct EnvSetting { id: string, label: string, value: string }
+
+export global Env {
+    // Commands you run often.
+    in property <[EnvScript]> scripts;
+    in property <[EnvScript]> offers;
+    in-out property <bool> adding;
+    callback ask-offers();
+    callback add-script(name: string, command: string);
+    callback drop-script(at: int);
+    callback run-script(at: int);
+
+    // The dialog.
+    in-out property <string> name;
+    in-out property <string> setup;
+    in-out property <bool> worktree;
+    in-out property <string> worktree-branch;
+    in property <string> folder;
+    in property <string> branch;
+    in property <[EnvVar]> variables;
+    in property <int> count;
+    in property <[EnvSetting]> settings;
+    in property <int> changed-settings;
+    in-out property <int> target;
+    in property <bool> saving;
+    in property <string> problem;
+    callback open();
+    callback add-variable();
+    callback drop-variable(at: int);
+    callback type-variable(at: int, name: string, value: string);
+    callback save();
+}
