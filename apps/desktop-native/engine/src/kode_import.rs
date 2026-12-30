@@ -2874,7 +2874,11 @@ mod tests {
         std::fs::write(path, contents).unwrap();
     }
 
+    /// A path as it stands in JSON; Windows has backslashes in its own.
+    fn quoted(path: &str) -> String { path.replace('\\', "\\\\") }
+
     fn claude_fixture(cwd: &str, title: &str, prompt: &str) -> String {
+        let cwd = quoted(cwd);
         [
             format!(
                 r#"{{"type":"custom-title","customTitle":"{title}","sessionId":"sess-{title}"}}"#
@@ -2890,6 +2894,7 @@ mod tests {
     }
 
     fn codex_fixture(cwd: &str, prompt: &str) -> String {
+        let cwd = quoted(cwd);
         [
             format!(
                 r#"{{"type":"session_meta","timestamp":"2026-01-02T10:00:00.000Z","payload":{{"id":"codex-1","cwd":"{cwd}","timestamp":"2026-01-02T10:00:00.000Z"}}}}"#
@@ -2941,6 +2946,7 @@ mod tests {
         // Codex sometimes puts a >96 KB internal context message before the real
         // prompt. The scan should fall back to a larger bounded read.
         let huge_internal = "x".repeat(120_000);
+        let alpha_quoted = quoted(&alpha_path);
         let alpha_codex_large = home
             .join(".codex")
             .join("sessions")
@@ -2952,10 +2958,10 @@ mod tests {
             &alpha_codex_large,
             &[
                 format!(
-                    r#"{{"type":"session_meta","timestamp":"2026-01-03T10:00:00.000Z","payload":{{"id":"codex-large","cwd":"{alpha_path}","timestamp":"2026-01-03T10:00:00.000Z"}}}}"#
+                    r#"{{"type":"session_meta","timestamp":"2026-01-03T10:00:00.000Z","payload":{{"id":"codex-large","cwd":"{alpha_quoted}","timestamp":"2026-01-03T10:00:00.000Z"}}}}"#
                 ),
                 format!(
-                    r##"{{"type":"response_item","timestamp":"2026-01-03T10:00:01.000Z","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"# AGENTS.md instructions for {alpha_path}\n<INSTRUCTIONS>{huge_internal}</INSTRUCTIONS>"}}]}}}}"##
+                    r##"{{"type":"response_item","timestamp":"2026-01-03T10:00:01.000Z","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"# AGENTS.md instructions for {alpha_quoted}\n<INSTRUCTIONS>{huge_internal}</INSTRUCTIONS>"}}]}}}}"##
                 ),
                 r###"{"type":"response_item","timestamp":"2026-01-03T10:00:02.000Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"## My request:\nBig real request"}]}}"###.to_string(),
             ]

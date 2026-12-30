@@ -475,7 +475,8 @@ mod tests {
         let array: Vec<String> = serde_json::from_str(line.trim_start_matches("notify = ")).unwrap();
         let status = Command::new(&array[0])
             .args(&array[1..])
-            .arg(r#"{"type":"agent-turn-complete","thread-id":"t1","cwd":"/p"}"#)
+            // With a space, as real ones have: Git's sh on Windows takes {a,b} apart without.
+            .arg(r#"{"type":"agent-turn-complete","thread-id":"t1","cwd":"/my project"}"#)
             .status()
             .unwrap();
         assert!(status.success());

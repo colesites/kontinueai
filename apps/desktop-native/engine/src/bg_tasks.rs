@@ -637,11 +637,12 @@ mod tests {
     #[test]
     fn runs_reads_and_stops_a_background_task() {
         let dir = std::env::temp_dir();
+        let line = if cfg!(windows) { "echo ready on http://localhost:4321& ping -n 31 127.0.0.1 >nul" } else { "echo 'ready on http://localhost:4321'; sleep 30" };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
             let info = kode_bg_start(
                 dir.to_string_lossy().to_string(),
-                "echo 'ready on http://localhost:4321'; sleep 30".into(),
+                line.into(),
                 None,
                 Some("chat-1".into()),
                 None,

@@ -257,8 +257,10 @@ mod tests {
         let result = restore(&target, &bundle).unwrap();
         assert!(result.cloned, "{:?}", result.warnings);
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
-        assert_eq!(std::fs::read_to_string(target.join("a.txt")).unwrap(), "one\ntwo\n");
-        assert_eq!(std::fs::read_to_string(target.join("new.txt")).unwrap(), "fresh\n");
+        // Git on Windows writes its own line ends.
+        let there = |name: &str| std::fs::read_to_string(target.join(name)).unwrap().replace("\r\n", "\n");
+        assert_eq!(there("a.txt"), "one\ntwo\n");
+        assert_eq!(there("new.txt"), "fresh\n");
         assert!(target.join("staged.txt").exists());
         assert!(!target.join("secret.env").exists());
 

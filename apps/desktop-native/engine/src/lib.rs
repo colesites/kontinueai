@@ -1032,8 +1032,9 @@ mod safe_join_tests {
         assert!(safe_join(&root, &sneaky).is_err());
 
         // Only Full access reads outside the project.
-        assert!(read_target(&root, "/etc/hosts", false).unwrap_err().contains("Full access"));
-        assert_eq!(read_target(&root, "/etc/hosts", true).unwrap(), PathBuf::from("/etc/hosts"));
+        let elsewhere = if cfg!(windows) { r"C:\Windows\win.ini" } else { "/etc/hosts" };
+        assert!(read_target(&root, elsewhere, false).unwrap_err().contains("Full access"));
+        assert_eq!(read_target(&root, elsewhere, true).unwrap(), PathBuf::from(elsewhere));
         assert!(read_target(&root, "../outside.txt", true).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }

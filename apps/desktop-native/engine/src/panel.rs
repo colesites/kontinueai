@@ -482,7 +482,8 @@ pub fn panel_git_branches(root: String) -> Result<GitBranches, String> {
         .ok()
         .map(|b| b.trim().to_string())
         .filter(|b| !b.is_empty());
-    let branches = git_ok(&root, &["branch", "--format=%(refname:short)", "--sort=-committerdate"])?
+    // `git branch` also lists "(HEAD detached at …)", which is no branch.
+    let branches = git_ok(&root, &["for-each-ref", "--format=%(refname:lstrip=2)", "--sort=-committerdate", "refs/heads"])?
         .lines()
         .map(|line| line.trim().to_string())
         .filter(|line| !line.is_empty())
@@ -1238,6 +1239,8 @@ mod tests {
         std::fs::create_dir_all(&kept).unwrap();
         let root = repo.to_string_lossy().to_string();
         git_ok(&root, &["init", "-q", "-b", "main"]).unwrap();
+        // Git on Windows changes line ends unless told not to.
+        git_ok(&root, &["config", "core.autocrlf", "false"]).unwrap();
         git_ok(&root, &["config", "user.email", "t@example.com"]).unwrap();
         git_ok(&root, &["config", "user.name", "Test"]).unwrap();
         std::fs::write(repo.join("src/a.txt"), "one\n").unwrap();
@@ -1283,6 +1286,7 @@ mod tests {
 
     #[test]
     fn worktrees_and_branches_stay_separate() {
+        crate::system::prepare();
         let dir = std::env::temp_dir().join(format!("kontinue-wt-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let repo = dir.join("repo");
@@ -1326,16 +1330,33 @@ mod tests {
         assert_eq!(pr_url("no link here"), None);
     }
 
-    // Runs against this repository's own working tree.
     #[test]
-    fn lists_branches_for_this_repo() {
-        let branches = panel_git_branches(env!("CARGO_MANIFEST_DIR").to_string()).expect("branches");
-        assert!(branches.is_repo);
-        assert!(!branches.branches.is_empty());
-        assert!(branches.current.is_some());
-        assert!(valid_branch(env!("CARGO_MANIFEST_DIR"), "bad name..").is_err());
+    fn lists_branches_on_one_and_off_all_of_them() {
+        let dir = std::env::temp_dir().join(format!("kontinue-branches-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["-c", "user.email=t@example.com", "-c", "user.name=Test", "commit", "-q", "--allow-empty", "-m", "first"],
+            &["branch", "feat/cart"],
+        ] {
+            git_ok(&root, args).unwrap();
+        }
+        let look = || {
+            let mut found = panel_git_branches(root.clone()).unwrap();
+            assert!(found.is_repo);
+            found.branches.sort();
+            (found.current, found.branches)
+        };
+        let both = vec!["feat/cart".to_string(), "main".to_string()];
+        assert_eq!(look(), (Some("main".to_string()), both.clone()));
+        git_ok(&root, &["checkout", "-q", "--detach"]).unwrap();
+        assert_eq!(look(), (None, both));
+        assert!(valid_branch(&root, "bad name..").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Runs against this repository's own working tree.
     #[test]
     fn reads_status_and_diff_for_this_repo() {
         let root = env!("CARGO_MANIFEST_DIR").to_string();
