@@ -15,19 +15,40 @@ export const RELEASES_URL = `${REPO_URL}/releases`;
 
 export type DesktopPlatform =
 	| "mac"
+	| "mac-intel"
 	| "windows"
 	| "linux"
 	| "linux-deb"
 	| "linux-rpm";
 
-/** Which release file each download link serves. */
-const INSTALLERS: Record<DesktopPlatform, RegExp> = {
-	mac: /_universal\.dmg$/,
-	windows: /_x64-setup\.exe$/,
-	linux: /\.AppImage$/,
-	"linux-deb": /\.deb$/,
-	"linux-rpm": /\.rpm$/,
+/**
+ * Which release file each download link serves, best first. Up to 0.2 one Mac
+ * file held both chips.
+ */
+const INSTALLERS: Record<DesktopPlatform, RegExp[]> = {
+	mac: [/_aarch64\.dmg$/, /_universal\.dmg$/],
+	"mac-intel": [/_x64\.dmg$/, /_universal\.dmg$/],
+	windows: [/_x64-setup\.exe$/],
+	linux: [/\.AppImage$/],
+	"linux-deb": [/\.deb$/],
+	"linux-rpm": [/\.rpm$/],
 };
+
+/** The release file for each platform, out of all the files in a release. */
+export function installersIn<T extends { name: string }>(
+	assets: T[],
+): Partial<Record<DesktopPlatform, T>> {
+	const found: Partial<Record<DesktopPlatform, T>> = {};
+	for (const [platform, patterns] of Object.entries(INSTALLERS) as [
+		DesktopPlatform,
+		RegExp[],
+	][]) {
+		for (const pattern of patterns) {
+			found[platform] ??= assets.find((item) => pattern.test(item.name));
+		}
+	}
+	return found;
+}
 
 /** Files people download to install (not update bundles, signatures or latest.json). */
 const COUNTED = /(\.dmg|-setup\.exe|\.msi|\.AppImage|\.deb|\.rpm)$/;
@@ -100,11 +121,9 @@ async function loadDesktopRelease(): Promise<DesktopRelease | null> {
 	)[0];
 
 	const files: DesktopRelease["files"] = {};
-	for (const [platform, pattern] of Object.entries(INSTALLERS) as [
-		DesktopPlatform,
-		RegExp,
-	][]) {
-		const asset = latest.assets.find((item) => pattern.test(item.name));
+	for (const [platform, asset] of Object.entries(
+		installersIn(latest.assets),
+	) as [DesktopPlatform, GitHubAsset | undefined][]) {
 		if (asset)
 			files[platform] = { url: asset.browser_download_url, size: asset.size };
 	}

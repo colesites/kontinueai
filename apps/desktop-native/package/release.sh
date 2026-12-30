@@ -4,6 +4,7 @@
 # Systems can come one after another: the list holds whatever the draft has.
 # Publishing the draft on GitHub is what ships it. Needs gh, jq and GH_TOKEN.
 set -euo pipefail
+[ -n "$(ls "$1" 2>/dev/null)" ] || { echo "::error::No system was built, so there is nothing to release."; exit 1; }
 folder=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -28,7 +29,8 @@ for file in "$signed"/*.sig; do
     name=$(basename "$file" .sig)
     # Copies up to 0.2 look for the kind of installer they came from first.
     case "$name" in
-    *.app.tar.gz) for_whom="darwin-aarch64 darwin-x86_64 darwin-aarch64-app darwin-x86_64-app" ;;
+    *_aarch64.app.tar.gz) for_whom="darwin-aarch64 darwin-aarch64-app" ;;
+    *_x64.app.tar.gz) for_whom="darwin-x86_64 darwin-x86_64-app" ;;
     *-setup.exe) for_whom="windows-x86_64 windows-x86_64-nsis" ;;
     *.AppImage) for_whom="linux-x86_64 linux-x86_64-appimage" ;;
     *.deb) for_whom="linux-x86_64-deb" ;;

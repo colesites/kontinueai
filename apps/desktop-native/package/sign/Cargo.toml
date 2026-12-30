@@ -1,0 +1,18 @@
+[package]
+name = "kontinue-sign"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Signs the files that update installed copies of the desktop app"
+
+[[bin]]
+name = "kontinue-sign"
+path = "main.rs"
+
+[dependencies]
+base64 = "0.22"
+# Not newer: from 0.7.4 on, a key with an empty password counts as one that isn't
+# locked. Ours was made by Tauri, which locks it with the empty password.
+minisign = "=0.7.3"
+# What the app checks with.
+minisign-verify = "0.3"

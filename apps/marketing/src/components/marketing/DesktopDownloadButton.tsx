@@ -1,6 +1,6 @@
 "use client";
 
-// "Download for Mac / Windows / Linux": picks the visitor's system, links to
+// "Download for Mac / Windows / Linux": picks the visitor's system and chip, links to
 // /download/<platform> (which redirects to the latest installer, so the
 // download starts in place) and lists the other systems underneath.
 
@@ -13,11 +13,37 @@ import { cn } from "@/lib/utils";
 
 type Os = "mac" | "windows" | "linux" | "mobile" | "unknown";
 
-const LABEL: Record<"mac" | "windows" | "linux", string> = {
-	mac: "Mac",
+type Target = "mac" | "mac-intel" | "windows" | "linux";
+
+const TARGETS: Target[] = ["mac", "mac-intel", "windows", "linux"];
+
+const LABEL: Record<Target, string> = {
+	mac: "Mac (Apple silicon)",
+	"mac-intel": "Mac (Intel)",
 	windows: "Windows",
 	linux: "Linux",
 };
+
+const iconOf = (target: Target) => (target === "mac-intel" ? "mac" : target);
+
+/** Chromium browsers tell the chip; Safari and Firefox say "Intel" on every Mac. */
+async function hasIntelChip(): Promise<boolean> {
+	const { userAgentData } = navigator as Navigator & {
+		userAgentData?: {
+			getHighEntropyValues?: (
+				hints: string[],
+			) => Promise<{ architecture?: string }>;
+		};
+	};
+	try {
+		const values = await userAgentData?.getHighEntropyValues?.([
+			"architecture",
+		]);
+		return values?.architecture === "x86";
+	} catch {
+		return false;
+	}
+}
 
 function detectOs(): Os {
 	const nav = navigator as Navigator & {
@@ -58,12 +84,16 @@ export function DesktopDownloadButton({
 	location: string;
 }) {
 	const [os, setOs] = useState<Os>("unknown");
-	useEffect(() => setOs(detectOs()), []);
+	const [intel, setIntel] = useState(false);
+	useEffect(() => {
+		const found = detectOs();
+		setOs(found);
+		if (found === "mac") hasIntelChip().then(setIntel);
+	}, []);
 
-	const target = os === "windows" || os === "linux" ? os : "mac";
-	const others = (["mac", "windows", "linux"] as const).filter(
-		(item) => item !== target,
-	);
+	const target: Target =
+		os === "windows" || os === "linux" ? os : intel ? "mac-intel" : "mac";
+	const others = TARGETS.filter((item) => item !== target);
 
 	return (
 		<div
@@ -96,7 +126,7 @@ export function DesktopDownloadButton({
 								})
 							}
 						>
-							<OsIcon os={target} className="size-[1.1rem]" />
+							<OsIcon os={iconOf(target)} className="size-[1.1rem]" />
 							Download for {LABEL[target]}
 						</a>
 					</Button>
@@ -134,7 +164,7 @@ export function DesktopDownloadButton({
 					<span>Also for</span>
 					{others.map((item, index) => (
 						<span key={item} className="inline-flex items-center gap-1.5">
-							{index > 0 ? <span>and</span> : null}
+							{index === others.length - 1 ? <span>and</span> : null}
 							<a
 								href={`/download/${item}`}
 								download
@@ -146,9 +176,12 @@ export function DesktopDownloadButton({
 								}
 								className="inline-flex items-center gap-1 font-medium text-brand-strong hover:underline"
 							>
-								<OsIcon os={item} className="size-3.5 shrink-0" />
+								<OsIcon os={iconOf(item)} className="size-3.5 shrink-0" />
 								{LABEL[item]}
 							</a>
+							{index < others.length - 2 ? (
+								<span className="-ml-1.5">,</span>
+							) : null}
 						</span>
 					))}
 				</p>

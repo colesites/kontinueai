@@ -1,4 +1,4 @@
-// kontinueai.com/download/mac (windows, linux, linux-deb, linux-rpm): sends
+// kontinueai.com/download/mac (mac-intel, windows, linux, linux-deb, linux-rpm): sends
 // the browser straight to the latest installer on GitHub Releases, so the
 // download starts without leaving the page and links never change between
 // versions. Falls back to the releases page if the file isn't found.

@@ -37,10 +37,11 @@ const SYSTEMS: {
 		os: "mac",
 		name: "macOS",
 		builds: [
-			{ platform: "mac", title: "Apple silicon and Intel", kind: ".dmg" },
+			{ platform: "mac", title: "Apple silicon (M1 and later)", kind: ".dmg" },
+			{ platform: "mac-intel", title: "Intel", kind: ".dmg" },
 		],
 		firstTime:
-			'First time: drag Kontinue AI to Applications, then right-click it and choose Open. If macOS says it is damaged, run xattr -cr "/Applications/Kontinue AI.app" in Terminal.',
+			'Not sure which? Apple menu, About This Mac shows the chip. First time: drag Kontinue AI to Applications, then right-click it and choose Open. If macOS says it is damaged, run xattr -cr "/Applications/Kontinue AI.app" in Terminal.',
 	},
 	{
 		os: "windows",

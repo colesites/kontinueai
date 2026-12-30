@@ -1,5 +1,5 @@
 [workspace]
-members = ["ui", "engine", "host", "host/macros"]
+members = ["ui", "engine", "host", "host/macros", "package/sign"]
 
 [package]
 name = "kontinue-desktop"
@@ -142,6 +142,12 @@ opt-level = 2
 [profile.dev.package.fancy-regex]
 opt-level = 2
 [profile.dev.package.regex-automata]
+opt-level = 2
+
+# Opening the signing key is slow on purpose.
+[profile.dev.package.scrypt]
+opt-level = 2
+[profile.dev.package.salsa20]
 opt-level = 2
 
 # Pictures of pages are compared pixel by pixel.

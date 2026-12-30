@@ -15,7 +15,12 @@ cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 app="$out/Kontinue AI.app"
-image="$out/Kontinue.AI_${version}_universal.dmg"
+case "$(lipo -archs "$program")" in
+arm64) chip=aarch64 ;;
+x86_64) chip=x64 ;;
+*) echo "$program is for more than one chip, or none of a Mac." >&2; exit 1 ;;
+esac
+image="$out/Kontinue.AI_${version}_$chip.dmg"
 work=$(mktemp -d)
 keys=$work/build.keychain
 tidy() { security delete-keychain "$keys" 2>/dev/null || true; rm -rf "$work"; }
